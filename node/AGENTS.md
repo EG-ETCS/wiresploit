@@ -118,7 +118,9 @@ machine-specific path in code, scripts or docs.
   the Fluent Bit tag and is required: without it Fluent Bit tags the event
   `http.0`, answers 201 and drops it, so `sr2es.py` rejects the URL and `pi5la`
   leaves forwarding off. Environment overrides `node.conf`, and the
-  `--fluent-bit-url` flag overrides both.
+  `--fluent-bit-url` flag overrides both. An empty flag
+  (`--fluent-bit-url=`) turns forwarding off for that run even when a URL is
+  configured; the test page passes it when its forwarding switch is off.
 - Relative paths in `node.conf` resolve against the Node root.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given
   with `--sr2es PATH`; `sr2es.py` next to its own binary (the build folder);
@@ -245,6 +247,14 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   `sr2es.py` uses the same precedence. Elasticsearch credentials and index
   settings stay on the Core PC. No direct Elasticsearch client or credentials
   remain in the Node exporter.
+- `sr2es.py` sends each burst's events as **one JSON array per HTTP request**,
+  split into several requests only when one would pass
+  `FLUENT_BIT_MAX_REQUEST_BYTES` (512 KiB, half the Fluent Bit input's 1 MiB
+  buffer). Never split an event across requests. A burst counts as accepted
+  only when every request got a 2xx answer; any failure keeps its `.sr` and
+  `.ndjson`, and the whole burst is sent again later. That resend is safe
+  because Elasticsearch indexes each event under its `event_id`. There is no
+  `Idempotency-Key` header: Fluent Bit ignores it. See D-27 in `decisions.md`.
 - `web_ui/args.py` has two protocol lists with similar names and different
   jobs: `PROTOCOLS` (uart, i2c, spi) picks a **sigrok decoder** for the live and
   decode views; `SHIP_PROTOCOLS` (uart, raw) matches `sr2es.py`'s table and

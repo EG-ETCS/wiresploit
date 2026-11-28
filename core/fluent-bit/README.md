@@ -1,9 +1,10 @@
 # Fluent Bit on the Core PC
 
 This deployment runs Fluent Bit 5.2.1 on the Core PC. Raspberry Pi Nodes send
-one JSON event per HTTP request to the HTTP input. Fluent Bit writes accepted
-events to Elasticsearch and retains failed output chunks in a persistent
-filesystem volume while retrying.
+each burst's events as one JSON array per HTTP request to the HTTP input, split
+into several requests only above 512 KiB; the input makes one record of each
+element. Fluent Bit writes accepted events to Elasticsearch and retains failed
+output chunks in a persistent filesystem volume while retrying.
 
 ## Configure
 
@@ -52,9 +53,13 @@ docker compose -f compose.yaml run --rm fluent-bit --dry-run \
   -c /fluent-bit/etc/fluent-bit.conf
 ```
 
+`Buffer_Max_Size 1M` on the HTTP input is twice the largest request a Node
+sends (`FLUENT_BIT_MAX_REQUEST_BYTES`, 512 KiB). Keep that margin if either
+value changes.
+
 The Fluent Bit output uses `event_id` as Elasticsearch `_id` with the `index`
-operation. Replaying a Node event therefore replaces the same document instead
-of creating a duplicate. `Retry_Limit False`, full filesystem synchronization,
+operation. A Node that resends a burst after a failed request therefore
+replaces the same documents instead of creating duplicates. `Retry_Limit False`, full filesystem synchronization,
 and the persistent volume cover transient output failures and restarts. Fluent
 Bit copies chunks it classifies as unrecoverable to the `rejected/` directory.
 Other failures stay in the filesystem queue and retry indefinitely, so check

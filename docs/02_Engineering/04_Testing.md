@@ -76,7 +76,7 @@ C tests, in `node/capture/tests/unit/`:
 | `test_util` | `src/util.c`: SI number parsing, clock dividers, clock helpers |
 | `test_idle` | `src/idle.c`: activity scan on packed words |
 | `test_burst` | `src/burst.c`: the monitor-mode burst state machine |
-| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files |
+| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, and that a Fluent Bit URL without a tag path leaves forwarding off |
 
 `test_record` compiles `record.c` and `shipper.c` directly and replaces
 `capture_stream()` with a stub that feeds synthetic periods. The header
@@ -172,8 +172,14 @@ no decoder, so it always runs.
 
 No test requires a Fluent Bit or Elasticsearch service. `test_decode.py` runs
 `sr2es` with an empty `--fluent-bit-url`, so it writes event NDJSON without
-forwarding. `test_sr2es` mocks HTTP success, connection failure, rejection and
-retry behavior.
+forwarding. `test_sr2es` replaces the HTTP opener with a fake that records each
+request. It checks that a burst goes as one JSON-array request holding all its
+events, that a burst above the size cap is split into several requests in event
+order and never splits an event, that an array exactly at the cap is not split
+and an oversized event goes alone, that a URL without a tag path is rejected,
+that no `Idempotency-Key` header is sent, and that connection failures and
+HTTP 5xx are retried while HTTP 400 and redirects are not, with the burst's
+`.sr` and `.ndjson` kept after any failure.
 
 ### Run
 
@@ -317,6 +323,14 @@ Checked by hand on the same run, outside `test_pi.sh`:
   stand-in for the `_bulk` endpoint, and the accepted `.sr` files were deleted.
 - The web test page answers `GET /` with 200 from `<install_dir>/web_ui/`, and
   its defaults point into `<install_dir>`.
+
+!!! note "The monitor check predates D-26"
+    The `pi5la --monitor` check above used the direct Elasticsearch path
+    (`--es-url`, `_bulk`) that
+    [D-26](../03_Documentation/Node/decisions.md#d-26-nodes-forward-events-through-core-side-fluent-bit)
+    replaced. It is kept as history. It does not validate forwarding to Fluent
+    Bit (`--fluent-bit-url`, batched JSON-array requests, the tag path), which
+    has not yet run on a Pi against the Core PC.
 
 Add a row when a change to the capture path is checked on a Pi.
 

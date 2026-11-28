@@ -237,12 +237,17 @@ sigrok-cli -i capture.sr --show
 ## Fluent Bit forwarding (optional)
 
 ```bash
-# Set FLUENT_BIT_URL in node.conf, or export it to override the project config
+# Set FLUENT_BIT_URL in node.conf, or export it to override the project config.
+# No default; the /wiresploit.events tag path is required.
 export FLUENT_BIT_URL="http://<core-host>:9880/wiresploit.events"
-<install_dir>/bin/sr2es capture.sr --baud 115200                 # -> capture.sr.ndjson
+<install_dir>/bin/sr2es capture.sr --baud 115200 --fluent-bit-url ""   # NDJSON only
 <install_dir>/bin/sr2es capture.sr                                # forward to Fluent Bit
 <install_dir>/bin/sr2es --ship <install_dir>/captures/mon1       # retry local bursts
+<install_dir>/bin/pi5la --rate 2M --monitor <install_dir>/captures/mon1 --fluent-bit-url=   # no forwarding this run
 ```
+
+Each burst goes as one JSON-array request, split only above 512 KiB. A failed
+request keeps the burst's `.sr` and `.ndjson` for the next `--ship`.
 
 For the Core PC Fluent Bit deployment, see the
 [Core Fluent Bit guide](../Core/fluent_bit.md).

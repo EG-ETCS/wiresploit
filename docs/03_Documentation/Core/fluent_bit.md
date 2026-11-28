@@ -55,11 +55,16 @@ it to the host port `FLUENT_BIT_PORT` from `.env` (default 9880), and Node URLs
 use the host port. Restrict that port to the Node network with the Core PC
 firewall.
 
-Each HTTP request carries one JSON event with a stable `event_id`. Fluent Bit
-uses that field as Elasticsearch `_id` with the `index` operation, making
-retries idempotent. The HTTP input acknowledges accepted records with status
-201. The exporter keeps its `.sr` and `.ndjson` files until all events in a
-burst receive a successful response.
+Each HTTP request carries a JSON array of events, normally a whole burst, and
+the HTTP input makes one record of each element. The Node exporter splits a
+burst into several requests only when one would pass 512 KiB, half the input's
+`Buffer_Max_Size` of 1 MiB in `fluent-bit.conf`; keep that buffer at least
+twice the Node's `FLUENT_BIT_MAX_REQUEST_BYTES` if either changes. Every event
+carries a stable `event_id`, which Fluent Bit uses as Elasticsearch `_id` with
+the `index` operation, so a resent batch overwrites the same documents. The
+HTTP input acknowledges an accepted request with status 201. The exporter keeps
+its `.sr` and `.ndjson` files until every request for a burst gets a successful
+response, and sends the whole burst again after any failure.
 
 ## Core output
 

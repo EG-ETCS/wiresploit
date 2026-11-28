@@ -278,6 +278,8 @@ say something new: add a new one that replaces it, and mark the old one
 
 ### D-26. Nodes forward events through Core-side Fluent Bit
 
+- **Status:** Extended by D-27 (the URL rules and request batching).
+
 - **Decision:** Fluent Bit runs on the Core PC. Raspberry Pi Nodes send each
   decoded event to its HTTP input using `FLUENT_BIT_URL`, set in `node.conf`
   and overridable by the environment or `--fluent-bit-url`. Fluent Bit uses a
@@ -296,4 +298,50 @@ say something new: add a new one that replaces it, and mark the old one
   Bit then owns downstream retries. Chunks it classifies as unrecoverable are
   retained for investigation; other failures remain in its queue and retry
   indefinitely.
+- **Date:** 2026-11-28.
+
+### D-27. One batched request per burst, and a required tag path
+
+- **Status:** Extends D-26.
+
+- **Decision:**
+    - `FLUENT_BIT_URL` has no default. Until a Node sets it, nothing is
+      forwarded and bursts stay on disk.
+    - The URL must end with the Fluent Bit tag path, for example
+      `http://<core-host>:9880/wiresploit.events`. `sr2es.py` rejects a URL
+      with no path, and `pi5la`'s shipper warns once and leaves forwarding off.
+    - `sr2es.py` sends a burst's events as one compact JSON array per HTTP
+      request; Fluent Bit's HTTP input makes one record of each element. A
+      burst whose array would pass 512 KiB (`FLUENT_BIT_MAX_REQUEST_BYTES`) is
+      split into several requests, in event order. An event is never split.
+    - Each request is retried as before: 3 attempts with exponential backoff,
+      for connection errors and HTTP 408, 425, 429 and 5xx. If any request
+      fails for good, the burst's `.sr` and `.ndjson` stay, and a later sweep
+      sends the whole burst again.
+    - The per-event `Idempotency-Key` header is dropped.
+    - On the capture test page, the switch "Send each burst to Fluent Bit as
+      it ends" turns forwarding off: with it off in monitor mode, the page
+      passes `--fluent-bit-url=`, so `pi5la` forwards nothing even when a URL
+      is configured.
+- **Why:**
+    - **Tag path:** Fluent Bit's HTTP input takes the record tag from the URL
+      path. A URL with no path gets the tag `http.0`, which matches no output,
+      so Fluent Bit answers 201 and drops the event. `sr2es.py` would take the
+      201 as acceptance and delete the burst, so the data would be lost with
+      no error anywhere.
+    - **No default:** the old default was one team machine's address. A Node
+      that has not been configured must not send events to someone else's
+      machine.
+    - **Batching:** one request per event meant one HTTP round trip per
+      decoded message; one request per burst is the common case now. The burst
+      is already the shipper's unit of work, since its files are kept or
+      deleted together, so it is accepted or retried as a whole. Sending a
+      batch again after Fluent Bit accepted it is safe: Elasticsearch indexes
+      each event under its `event_id` as `_id` with the `index` operation, so
+      the resend overwrites the same document.
+    - **512 KiB:** half the HTTP input's 1 MiB `Buffer_Max_Size` in
+      `core/fluent-bit/fluent-bit.conf`, which leaves headroom; one event can
+      carry 64 KiB of payload hex.
+    - **`Idempotency-Key`:** Fluent Bit ignores it. `event_id` is what makes a
+      resend idempotent.
 - **Date:** 2026-11-28.

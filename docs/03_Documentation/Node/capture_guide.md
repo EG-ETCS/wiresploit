@@ -296,7 +296,7 @@ Above that, or for long sessions, use `--monitor`.
 | `--monitor DIR` | Record only while the bus is active: one `.sr` per burst in `DIR`, plus `index.json`. See [monitor mode](monitor_mode.md). |
 | `--silence-timeout` | Wait for the first level change on any captured channel, keeping `--pre` of lead-in, then stop once the line has been quiet this long. Every captured channel counts: tie unused buffer inputs to GND, or they may never go quiet. |
 | `--gap`, `--pre`, `--post` | Burst end, lead-in and tail. See [monitor mode, flags](monitor_mode.md#3-flags). `--pre` also sets the lead-in for `--silence-timeout`. |
-| `--fluent-bit-url URL` | Override the configured Fluent Bit HTTP input URL for this run. `--monitor` only. See [monitor mode, live forwarding](monitor_mode.md#9-live-forwarding-to-fluent-bit). |
+| `--fluent-bit-url URL` | Override the configured Fluent Bit HTTP input URL for this run. An empty value (`--fluent-bit-url=`) turns forwarding off. `--monitor` only. See [monitor mode, live forwarding](monitor_mode.md#9-live-forwarding-to-fluent-bit). |
 | `--protocol P` | What is on the bus, declared up front: `uart` (default) or `raw`. Recorded with every burst. |
 | `--decode-channel N` | Which captured channel to decode (default 0; unused by `raw`). |
 | `--baud N` | UART baud rate (default 115200). |
@@ -413,7 +413,8 @@ pulseview capture.sr
 ## Forwarding captures through Fluent Bit
 
 The Node exporter (`node/exporter/sr2es.py`) decodes captures into event
-documents and sends each event over HTTP to Fluent Bit running on the Core PC.
+documents and sends them over HTTP to Fluent Bit running on the Core PC, one
+JSON array of events per request.
 Fluent Bit buffers accepted events on disk, retries Elasticsearch delivery,
 and has a disabled placeholder for a future Core output. The Pi does not
 connect directly to Elasticsearch.
@@ -425,23 +426,41 @@ variable to override it:
 FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
 ```
 
+`FLUENT_BIT_URL` has no default, so nothing is forwarded until it is set. The
+URL must end with the Fluent Bit tag path (`/wiresploit.events`). Fluent Bit's
+HTTP input takes the record tag from the path; without one the tag is
+`http.0`, which matches no output, so Fluent Bit answers 201 and drops the
+events. `sr2es` therefore rejects a URL without a tag path, and `pi5la` prints
+a warning and leaves forwarding off.
+
 The precedence is command-line flag, environment variable, then `node.conf`.
 `pi5la` reads the project config when it starts the shipper, and `sr2es` uses
 the same URL for manual forwarding.
 
 ```bash
-sr2es capture.sr --baud 115200                              # writes capture.sr.ndjson
+sr2es capture.sr --baud 115200 --fluent-bit-url ""          # NDJSON only, no forwarding
 sr2es capture.sr --fluent-bit-url "http://<core-host>:9880/wiresploit.events"
 sr2es --ship <install_dir>/captures/mon1                    # retry local bursts
 ```
 
 With a configured URL, `pi5la --monitor DIR` forwards each finished burst from
 a separate `sr2es --ship DIR` process. Without a URL, bursts remain on disk.
-`sr2es` saves an NDJSON copy before forwarding. It removes the monitor `.sr` and
-`.ndjson` only after every event in the burst receives a successful HTTP
-response from Fluent Bit; raw bursts keep their `.sr` file. A stable `event_id`
-is sent with every event, so retrying after a partial request is idempotent in
-the Fluent Bit Elasticsearch output.
+`sr2es` saves an NDJSON copy before forwarding.
+
+- **One request per burst.** A burst's events go as one compact JSON array in
+  one HTTP request, and Fluent Bit makes one record of each element. Only a
+  burst whose array would pass 512 KiB (`FLUENT_BIT_MAX_REQUEST_BYTES`, half
+  the input's 1 MiB buffer) is split into several requests, in event order. An
+  event is never split.
+- **Retries.** Each request gets 3 attempts with backoff on connection errors
+  and HTTP 408, 425, 429 and 5xx. Other rejections are not retried.
+- **Acknowledgement.** `sr2es` removes the monitor `.sr` and `.ndjson` only
+  after every request for the burst gets a 2xx answer from Fluent Bit; raw
+  bursts keep their `.sr` file. After any failure both files stay, and a later
+  sweep sends the whole burst again.
+- **Resending is safe.** Every event carries a stable `event_id`, which the
+  Fluent Bit Elasticsearch output uses as `_id` with the `index` operation. A
+  batch sent twice overwrites the same documents instead of adding copies.
 
 Install and configure Fluent Bit on the Core PC using the
 [Core Fluent Bit guide](../Core/fluent_bit.md). Elasticsearch credentials and
@@ -579,7 +598,9 @@ What the page does:
   file. pi5la's own output (stall events, throughput, `silence timeout: …`,
   bursts) streams into the page, and rates above the proven 50 MB/s show a
   warning.
-- **Send to Fluent Bit**: in monitor mode, a switch turns on forwarding. Pick
+- **Send each burst to Fluent Bit as it ends**: in monitor mode, this switch
+  turns forwarding on or off. Requests are batched per burst, as described in
+  [Forwarding captures through Fluent Bit](#forwarding-captures-through-fluent-bit). Pick
   `UART` for one event per decoded message, or `Raw` for one event per burst
   with no decoder (the `.sr` files are then kept, since a raw event carries no
   payload). The URL comes from `node.conf` or the environment; index and
@@ -596,7 +617,8 @@ What the page does:
 
 Only one job runs at a time, since a capture holds `/dev/pio0`; a second Start
 is refused with a message. `web_ui/tests/test_args.py` covers the argument
-building, including that the URL comes from project configuration.
+building, including that the URL comes from project configuration and that the
+switch off passes `--fluent-bit-url=` in monitor mode.
 
 ---
 

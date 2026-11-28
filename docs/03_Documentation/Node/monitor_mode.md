@@ -289,6 +289,14 @@ pi5la --rate 2M --monitor <install_dir>/captures/mon1 \
       --protocol uart --decode-channel 0 --baud 115200
 ```
 
+`FLUENT_BIT_URL` has no default; until it is set, bursts stay on disk. The URL
+must end with the Fluent Bit tag path (`/wiresploit.events`): without it Fluent
+Bit tags the events `http.0`, which matches no output, answers 201 and drops
+them. `pi5la` therefore prints a warning at start and leaves forwarding off,
+and `sr2es` rejects the URL. An empty `--fluent-bit-url=` turns forwarding off
+for one run even when a URL is configured; the capture test page passes it
+when its forwarding switch is off.
+
 A message reaches Fluent Bit after `--gap` + `--post` + decode and forwarding
 time after the line falls quiet, plus the DMA period fill time from §6.
 
@@ -298,14 +306,21 @@ time after the line falls quiet, plus the DMA period fill time from §6.
 - **One shipper at a time.** A burst that closes while one is still working is
   left on disk, counted as `ship_deferred`; the next sweep finds it. There is no
   queue to lose: what is on disk *is* the work list.
-- **Retries preserve local files.** The exporter retries transient connection
-  failures with backoff. If forwarding still fails or Fluent Bit rejects an
-  event, the `.sr`, `.ndjson` and sidecar remain for another sweep.
-- **Stable event IDs make retries idempotent.** Each event has an `event_id`.
+- **One request per burst.** `sr2es` sends a burst's events as one compact
+  JSON array in one HTTP request; Fluent Bit makes one record of each element.
+  Only a burst whose array would pass 512 KiB (`FLUENT_BIT_MAX_REQUEST_BYTES`,
+  half the Fluent Bit input's 1 MiB buffer) is split into several requests, in
+  event order. An event is never split.
+- **Retries preserve local files.** Each request gets 3 attempts with
+  exponential backoff on connection errors and HTTP 408, 425, 429 and 5xx. If
+  any request still fails, or Fluent Bit rejects one, the `.sr`, `.ndjson` and
+  sidecar remain, and a later sweep sends the whole burst again.
+- **Stable event IDs make resends idempotent.** Each event has an `event_id`.
   The Core Fluent Bit config uses it as Elasticsearch `_id` with the `index`
-  operation, so retrying an accepted event does not add a duplicate document.
-- **A successful HTTP response is the acknowledgement.** Once every event in
-  a burst receives a 2xx response from Fluent Bit, its `.sr` and
+  operation, so sending a batch again after Fluent Bit accepted it overwrites
+  the same documents instead of adding duplicates.
+- **A successful HTTP response is the acknowledgement.** Once every request
+  for a burst gets a 2xx answer from Fluent Bit, its `.sr` and
   `.ndjson` go, and the sidecar is kept as the tombstone (`"shipped": true`).
   `--protocol raw` is the exception: its event carries no payload, so the
   `.sr` is the only copy of the waveform and stays.
@@ -321,7 +336,8 @@ Flags:
 - `--decode-channel` and `--baud` configure the
   decoder.
 - `--uart-type` (default `TTL-3V3`) and `--port` (default `chN`) label the line.
-- `--fluent-bit-url` overrides `FLUENT_BIT_URL`; `--sr2es PATH` overrides the script.
+- `--fluent-bit-url` overrides `FLUENT_BIT_URL`, and an empty value turns
+  forwarding off; `--sr2es PATH` overrides the script.
 
 You can retry a folder after the fact with `sr2es --ship DIR`. The Core output
 is disabled until its ingestion endpoint and acknowledgement contract are
