@@ -28,12 +28,13 @@ RELIABLE_BYTES_PER_S = 50e6  # findings_report.md §3.3: 50 MB/s ran clean 15/15
 
 CAPTURE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.sr$")
 MONITOR_DIR_RE = re.compile(r"^mon-\d{8}-\d{6}$")
+BURST_NAME_RE = re.compile(r"^burst-\d{1,9}\.sr$")   # one burst inside a session
 # Same rule as record_dut_id_is_valid in src/record.c and valid_dut_id in
 # node/exporter/sr2es.py.
 DUT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 DEFAULTS = {"gap": "100ms", "pre": "10ms", "post": "50ms", "max_size": "4G"}
 TRIGGERS = ("rising", "falling", "high", "low")
-PROTOCOLS = ("uart", "i2c", "spi")          # sigrok decoders, for the live/decode views
+PROTOCOLS = ("uart", "i2c", "spi")          # sigrok decoders, for the burst decode view
 SHIP_PROTOCOLS = ("uart", "raw")            # what sr2es can forward; see node/exporter/sr2es.py
 # One argv element with an empty value: pi5la then leaves forwarding off even
 # when FLUENT_BIT_URL is set in the environment or node.conf.
@@ -346,47 +347,6 @@ def forwarding_env(url):
         "forwarding_configured": bool(url),
         "forwarding_url_usable": bool(url) and url_is_usable(url),
     }
-
-
-def live_commands(form, pi5la="pi5la", sigrok="sigrok-cli"):
-    """
-    Build the two argv lists for live decoding: pi5la --stream piped into
-    sigrok-cli. Same pipeline as tools/uart-listen.sh, without the shell.
-
-    In the binary input, channels are named 0..7, not GPIO2..GPIO9.
-    """
-    rate_hz = parse_si(form.get("rate", ""), "rate")
-    if rate_hz < MIN_RATE_HZ or rate_hz > PIO_CLOCK_HZ:
-        raise InvalidInput("rate must be between %.0f Hz and 200 MHz" % MIN_RATE_HZ)
-    channels = _int(form.get("channels", 8), "channels", 1, 8)
-    if channels not in VALID_CHANNELS:
-        raise InvalidInput("channels must be 1, 2, 4 or 8, got %d" % channels)
-    base = _int(form.get("base_gpio", 2), "base GPIO", 0, MAX_GPIO - 1)
-    if base + channels > MAX_GPIO:
-        raise InvalidInput("GPIO %d..%d is past the last PIO GPIO" % (base, base + channels - 1))
-
-    capture = [
-        pi5la,
-        "--rate", form["rate"].strip(),
-        "--channels", str(channels),
-        "--base-gpio", str(base),
-        "--stream",
-    ]
-    decoder = _decoder_spec(form, channels, name=lambda ch: str(ch))
-    decode = [
-        sigrok,
-        "-I", "binary:numchannels=%d:samplerate=%d" % (channels, round(rate_hz)),
-        "-i", "-",
-        "-P", decoder,
-    ] + _annotation_args(form.get("protocol", "uart"))
-    warnings = []
-    warning = throughput_warning(rate_hz, channels)
-    if warning:
-        warnings.append(warning)
-    warnings.append(
-        "sigrok's decoders run in Python: above a few MSa/s the pipe falls behind and the "
-        "DMA ring overflows.")
-    return capture, decode, warnings
 
 
 def decode_command(path, form, channels=8, base_gpio=2, sigrok="sigrok-cli"):

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-Web UI for pi5la.
+Monitor test page for pi5la.
 
-Runs on the Pi and drives the existing binaries: pi5la for capture and live
-streaming, sigrok-cli for decoding. No authentication by design, so keep it on
+Runs on the Pi and drives the existing binaries: pi5la for monitor capture,
+sigrok-cli for decoding a saved burst. Monitor mode is the only capture mode
+on this page (D-31); continuous capture and live listening stay on the pi5la
+command line and uart-listen. No authentication by design, so keep it on
 a trusted network (see docs/03_Documentation/Node/capture_guide.md, "Capture test page").
 
     python3 <install_dir>/web_ui/app.py
@@ -58,11 +60,11 @@ STOP_GRACE_S = 10
 
 
 class Job:
-    """One running (or finished) capture or live decode."""
+    """One running (or finished) monitor session."""
 
     def __init__(self, kind, argv, out_name=None):
         self.id = "%d" % (time.time() * 1000)
-        self.kind = kind                 # "capture" or "live"
+        self.kind = kind                 # "monitor"
         self.argv = argv
         self.out_name = out_name
         self.started = time.time()
@@ -221,6 +223,10 @@ def create_app(runner, config=None):
     # will use. Only booleans reach the browser, never the URL.
     forwarding_url = config.get("FLUENT_BIT_URL") if config is not None else ""
     forwarding = argbuild.forwarding_env(forwarding_url)
+    # Shown in the top bar and as the DUT ID placeholder. Neither is secret.
+    node = {"node_name": (config.get("NODE_NAME") if config is not None else "")
+            or "wiresploit-node",
+            "dut_id": config.get("DUT_ID") if config is not None else ""}
 
     @app.get("/")
     def index():
@@ -229,16 +235,16 @@ def create_app(runner, config=None):
     # --- capture --------------------------------------------------------
     @app.post("/api/capture")
     def start_capture():
-        form = request.get_json(silent=True) or {}
-        monitor = argbuild._flag(form.get("monitor"))
-        name = argbuild.new_monitor_dir() if monitor else argbuild.new_capture_name()
+        form = dict(request.get_json(silent=True) or {})
+        form["monitor"] = True          # the only capture mode on this page
+        name = argbuild.new_monitor_dir()
         out_path = os.path.join(runner.captures_dir, name)
         try:
             argv, warnings = argbuild.capture_command(form, runner.pi5la, out_path)
         except argbuild.InvalidInput as e:
             return jsonify(error=str(e)), 400
 
-        job = Job("monitor" if monitor else "capture", argv, out_name=name)
+        job = Job("monitor", argv, out_name=name)
 
         def pipeline(job):
             proc = _spawn(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -254,41 +260,6 @@ def create_app(runner, config=None):
             return jsonify(error="cannot run %s: %s" % (runner.pi5la, e)), 500
         return jsonify(job=job.status(), warnings=warnings)
 
-    # --- live decode ----------------------------------------------------
-    @app.post("/api/live")
-    def start_live():
-        form = request.get_json(silent=True) or {}
-        try:
-            capture_argv, decode_argv, warnings = argbuild.live_commands(
-                form, runner.pi5la, runner.sigrok)
-        except argbuild.InvalidInput as e:
-            return jsonify(error=str(e)), 400
-
-        job = Job("live", capture_argv + ["|"] + decode_argv)
-
-        def pipeline(job):
-            producer = _spawn(capture_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            try:
-                consumer = _spawn(decode_argv, stdin=producer.stdout,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            except OSError:
-                producer.kill()
-                raise
-            producer.stdout.close()      # the consumer owns the read end now
-            job.procs += [producer, consumer]
-            job.emit("status", "started: %s | %s" % (" ".join(capture_argv),
-                                                     " ".join(decode_argv)))
-            return [_pump(job, producer.stderr, "status"),
-                    _pump(job, consumer.stdout, "decoded")]
-
-        try:
-            runner.start(job, pipeline)
-        except RuntimeError as e:
-            return jsonify(error=str(e)), 409
-        except OSError as e:
-            return jsonify(error="cannot start the pipeline: %s" % e), 500
-        return jsonify(job=job.status(), warnings=warnings)
-
     @app.post("/api/stop")
     def stop():
         return jsonify(stopped=runner.stop())
@@ -297,8 +268,8 @@ def create_app(runner, config=None):
     def status():
         job = runner.current()
         if job is None:
-            return jsonify(job=None, env=forwarding)
-        return jsonify(job=job.status(), lines=job.lines[-200:], env=forwarding)
+            return jsonify(job=None, env=forwarding, node=node)
+        return jsonify(job=job.status(), lines=job.lines[-200:], env=forwarding, node=node)
 
     @app.get("/api/events")
     def events():
@@ -359,12 +330,20 @@ def create_app(runner, config=None):
                 "name": "%s/%s" % (name, sr_name),
                 "size": os.stat(sr_path).st_size if here else 0,
                 "start_time": meta.get("start_time"),
+                "first_edge_time_ns": meta.get("first_edge_time_ns"),
                 "duration_s": meta.get("duration_s"),
                 "gap_before_s": meta.get("gap_before_s"),
                 "protocol": meta.get("protocol"),
+                "decode_channel": meta.get("decode_channel"),
+                "baud": meta.get("baud"),
+                "edges": meta.get("edges"),
+                "dut_id": meta.get("dut_id"),
+                "clock_synchronised": meta.get("clock_synchronised"),
+                "clock_max_error_us": meta.get("clock_max_error_us"),
                 "shipped": bool(meta.get("shipped")),
                 "shipped_docs": meta.get("shipped_docs"),
                 "on_disk": here,
+                "has_preview": os.path.isfile(sr_path + ".preview.json"),
             })
 
         # Sessions recorded before sidecars existed are described by index.json.
@@ -380,29 +359,69 @@ def create_app(runner, config=None):
                 "gap_before_s": b.get("gap_before_s"),
                 "shipped": False,
                 "on_disk": True,
+                "has_preview": False,
             })
         bursts.sort(key=lambda b: b["name"])
         return bursts
 
+    def session_summary(name, with_bursts):
+        """One monitor session, as the page shows it."""
+        path = os.path.join(runner.captures_dir, name)
+        index = read_index(path) or {}
+        bursts = list_bursts(path, name, index)
+        job = runner.current()
+        summary = {"kind": "monitor", "name": name,
+                   "mtime": os.stat(path).st_mtime,
+                   "size": sum(b["size"] for b in bursts),
+                   "samplerate_hz": index.get("samplerate_hz"),
+                   "channels": index.get("channels"),
+                   "base_gpio": index.get("base_gpio"),
+                   "started": index.get("started"),
+                   "burst_count": len(bursts),
+                   "running": bool(job and job.is_running() and job.out_name == name)}
+        if with_bursts:
+            summary["bursts"] = bursts
+        return summary
+
+    def find_session(name):
+        """The directory of a session the browser named, or None if it is not one."""
+        if not argbuild.MONITOR_DIR_RE.fullmatch(name or ""):
+            return None
+        path = os.path.join(runner.captures_dir, name)
+        return path if os.path.isdir(path) else None
+
     @app.get("/api/captures")
     def list_captures():
+        """Every monitor session, newest first. Older single-file captures are not listed."""
         items = []
         for name in sorted(os.listdir(runner.captures_dir), reverse=True):
-            path = os.path.join(runner.captures_dir, name)
-            if name.endswith(".sr") and os.path.isfile(path):
-                st = os.stat(path)
-                items.append({"kind": "file", "name": name, "size": st.st_size,
-                              "mtime": st.st_mtime})
-            elif argbuild.MONITOR_DIR_RE.fullmatch(name) and os.path.isdir(path):
-                index = read_index(path) or {}
-                bursts = list_bursts(path, name, index)
-                items.append({"kind": "monitor", "name": name,
-                              "mtime": os.stat(path).st_mtime,
-                              "size": sum(b["size"] for b in bursts),
-                              "samplerate_hz": index.get("samplerate_hz"),
-                              "channels": index.get("channels"),
-                              "bursts": bursts})
+            if find_session(name):
+                items.append(session_summary(name, with_bursts=False))
         return jsonify(captures=items)
+
+    @app.get("/api/sessions/<name>")
+    def get_session(name):
+        if not argbuild.MONITOR_DIR_RE.fullmatch(name or ""):
+            return jsonify(error="invalid session name"), 400
+        if find_session(name) is None:
+            return jsonify(error="no such session"), 404
+        return jsonify(session=session_summary(name, with_bursts=True))
+
+    @app.get("/api/sessions/<name>/bursts/<burst>/preview")
+    def get_preview(name, burst):
+        """The first decoded bytes of one burst, written by sr2es.py (D-31)."""
+        if not argbuild.MONITOR_DIR_RE.fullmatch(name or "") or \
+                not argbuild.BURST_NAME_RE.fullmatch(burst or ""):
+            return jsonify(error="invalid burst name"), 400
+        path = os.path.join(runner.captures_dir, name, burst + ".preview.json")
+        try:
+            with open(path) as f:
+                preview = json.load(f)
+        except FileNotFoundError:
+            return jsonify(error="no preview for this burst"), 404
+        except (OSError, ValueError):
+            return jsonify(error="the preview file cannot be read"), 500
+        return jsonify(preview=preview)
 
     @app.get("/api/captures/<path:ref>")
     def download(ref):
@@ -473,7 +492,7 @@ def main():
     config = _load_node_config()
     if config is None:
         sys.exit("app.py: not inside a Node folder (no node.conf.example above it)")
-    p = argparse.ArgumentParser(description="capture test page for pi5la")
+    p = argparse.ArgumentParser(description="monitor test page for pi5la")
     p.add_argument("--pi5la", default=config.get_pi5la_bin(),
                    help="path to the pi5la binary (default %(default)s)")
     p.add_argument("--sigrok", default=config.get("SIGROK_CLI"),
