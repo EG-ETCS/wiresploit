@@ -1,11 +1,15 @@
 """Unit tests for exporter/sr2es.py. Run: python3 -m pytest node/exporter/tests"""
 
+import http.client
+import io
 import json
 import os
 import sys
 import tempfile
 import time
 import unittest
+import urllib.error
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -21,9 +25,7 @@ class Opts:
     gap_bytes = 10.0
     uart_type = "TTL-3V3"
     port = None
-    index = sr2es.INDEX
-    es_url = None
-    insecure = False
+    fluent_bit_url = None
     sigrok = "sigrok-cli"
     current_file = "/captures/cap.sr"
 
@@ -89,8 +91,11 @@ class TestDocuments(unittest.TestCase):
         # 2 MSa/s, message starts 1000 samples (0.5 ms) into the capture.
         doc = sr2es.build_document(self.message(b"hi"), start_ns=1000000000 * 1000000000,
                                    rate_hz=2e6, opts=Opts(), extra_psf={})
-        self.assertEqual(sorted(doc), ["duration", "event_type", "length_bytes",
-                                       "payload_hex", "protocol", "psf", "timestamp"])
+        self.assertEqual(sorted(doc), ["duration", "event_id", "event_type",
+                                       "length_bytes", "payload_hex", "protocol",
+                                       "psf", "timestamp"])
+        self.assertEqual(doc["event_id"], sr2es.stable_event_id(
+            {key: value for key, value in doc.items() if key != "event_id"}))
         self.assertEqual(doc["protocol"], "UART")     # uppercase, like "TCP"
         self.assertEqual(doc["event_type"], "onboard")   # as the index already uses
         self.assertEqual(doc["payload_hex"], "6869")
@@ -194,12 +199,36 @@ class TestDocuments(unittest.TestCase):
         self.assertEqual(sr2es.epoch_nanos(1789986306.5) + 500000,
                          1789986306500500000)
 
+    def test_iso_nanos_zero_pads_single_digit_seconds(self):
+        self.assertEqual(sr2es.iso_nanos(8 * 10 ** 9),
+                         "1970-01-01T00:00:08.000000000Z")
+
+    def test_iso_nanos_preserves_all_nanosecond_digits(self):
+        self.assertEqual(sr2es.iso_nanos(8 * 10 ** 9 + 123456789),
+                         "1970-01-01T00:00:08.123456789Z")
+
+    def test_iso_nanos_is_explicitly_utc(self):
+        self.assertTrue(sr2es.iso_nanos(8 * 10 ** 9).endswith("Z"))
+
+    def test_timestamp_validation_accepts_date_nanos_format(self):
+        timestamp = "2026-11-28T12:45:08.123456789Z"
+        self.assertEqual(sr2es.validate_timestamp(timestamp), timestamp)
+
+    def test_timestamp_validation_rejects_unpadded_or_invalid_values(self):
+        for timestamp in (
+                "2026-11-28T12:45:8Z",
+                "2026-02-30T12:45:08Z",
+                "2026-11-28T12:45:08+00:00",
+                None):
+            with self.subTest(timestamp=timestamp), self.assertRaises(sr2es.Error):
+                sr2es.validate_timestamp(timestamp)
+
     def test_printable(self):
         self.assertEqual(sr2es.printable(b"ab\r\n\x00\xff"), "ab\\r\\n\\x00\\xff")
 
 
-class TestBulkFile(unittest.TestCase):
-    def test_ndjson_is_action_then_document(self):
+class TestEventFile(unittest.TestCase):
+    def test_ndjson_has_one_event_document_per_line(self):
         docs = [sr2es.build_document([{"start": 0, "end": 10, "byte": 0x41,
                                        "error": False, "text": "41"}],
                                      1e9, 2e6, Opts(), {})]
@@ -207,9 +236,10 @@ class TestBulkFile(unittest.TestCase):
             path = sr2es.write_ndjson(docs, os.path.join(d, "out.ndjson"))
             with open(path) as f:
                 lines = f.read().splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertEqual(json.loads(lines[0]), {"create": {"_index": "wiresploit-poc1"}})
-        self.assertEqual(json.loads(lines[1])["payload_hex"], "41")
+        self.assertEqual(len(lines), 1)
+        event = json.loads(lines[0])
+        self.assertEqual(event["payload_hex"], "41")
+        self.assertTrue(event["event_id"])
 
 
 class TestMetadata(unittest.TestCase):
@@ -309,7 +339,7 @@ class TestShipping(unittest.TestCase):
                 json.dump(body, f)
         if ndjson:
             with open(name + ".ndjson", "w") as f:
-                f.write('{"create": {"_index": "i"}}\n{"a": 1}\n')
+                f.write('{"a": 1}\n')
         return name
 
     def test_pending_finds_unshipped_bursts_in_order(self):
@@ -332,8 +362,8 @@ class TestShipping(unittest.TestCase):
             self.burst(d, 1, shipped=True)
             self.assertEqual(sr2es.pending_bursts(d), [])
 
-    def test_a_failed_upload_is_retried_without_decoding_again(self):
-        """.ndjson but no .sr: the decode worked, only the upload did not."""
+    def test_a_failed_forward_is_retried_without_decoding_again(self):
+        """.ndjson but no .sr: decoding worked, only forwarding did not."""
         with tempfile.TemporaryDirectory() as d:
             self.burst(d, 1, sr=False, sidecar=False, ndjson=True)
             work = sr2es.pending_bursts(d)
@@ -349,8 +379,7 @@ class TestShipping(unittest.TestCase):
             self.assertFalse(sr2es.pending_bursts(d)[0]["decode"])
 
     def test_ndjson_is_written_atomically(self):
-        """A shipper killed mid-write must not leave half a bulk file that the
-        next sweep would upload as though it were whole."""
+        """A killed shipper must not leave a partial event file for the next run."""
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "out.ndjson")
             docs = [sr2es.build_document([{"start": 0, "end": 10, "byte": 0x41,
@@ -378,7 +407,7 @@ class TestShipping(unittest.TestCase):
             os.utime(lock, (old, old))
             self.assertIsNotNone(sr2es.take_lock(sr))
 
-    def test_a_confirmed_upload_deletes_the_samples(self):
+    def test_fluent_bit_acknowledgement_deletes_the_samples(self):
         with tempfile.TemporaryDirectory() as d:
             sr = self.burst(d, 1, ndjson=True)
             sr2es.mark_shipped(sr, docs=3, keep_sr=False)
@@ -388,6 +417,17 @@ class TestShipping(unittest.TestCase):
             meta = sr2es.load_sidecar(sr)
         self.assertTrue(meta["shipped"])
         self.assertEqual(meta["shipped_docs"], 3)
+
+    def test_successful_forward_marks_burst_shipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1, ndjson=True)
+            opts = Opts()
+            opts.fluent_bit_url = "http://fluent-bit.example:8888/wiresploit"
+            with mock.patch.object(sr2es, "forward_ndjson", return_value=1):
+                self.assertEqual(sr2es.ship_directory(d, opts), 0)
+            self.assertFalse(os.path.exists(sr))
+            self.assertFalse(os.path.exists(sr + ".ndjson"))
+            self.assertTrue(sr2es.load_sidecar(sr)["shipped"])
 
     def test_a_raw_burst_keeps_its_samples(self):
         """A raw document carries no payload, so its .sr is the only copy."""
@@ -406,7 +446,7 @@ class TestShipping(unittest.TestCase):
             sr = self.burst(d, 1, protocol="raw")
             self.assertEqual(sr2es.declared_protocol(sr, opts), "raw")
 
-    def test_shipped_log_records_what_went(self):
+    def test_shipped_log_records_forwarding(self):
         with tempfile.TemporaryDirectory() as d:
             sr = self.burst(d, 1)
             sr2es.log_shipped(d, sr, 2, 7)
@@ -414,22 +454,143 @@ class TestShipping(unittest.TestCase):
                 line = json.loads(f.read().strip())
         self.assertEqual(line["burst"], "burst-0001.sr")
         self.assertEqual(line["documents"], 2)
+        self.assertEqual(line["destination"], "fluent-bit")
+
+    def test_failed_forward_keeps_capture_and_ndjson(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1, ndjson=True)
+            opts = Opts()
+            opts.fluent_bit_url = "http://fluent-bit.example:8888/wiresploit"
+            with mock.patch.object(sr2es, "forward_ndjson",
+                                   side_effect=sr2es.Error("connection refused",
+                                                           retryable=True)):
+                self.assertEqual(sr2es.ship_directory(d, opts), 1)
+            self.assertTrue(os.path.exists(sr))
+            self.assertTrue(os.path.exists(sr + ".ndjson"))
+            self.assertFalse(sr2es.load_sidecar(sr).get("shipped"))
+
+    def test_missing_url_is_a_clear_ship_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(sr2es.ship_directory(d, Opts()), 1)
 
 
-class TestAuth(unittest.TestCase):
-    def test_api_key_and_basic(self):
-        saved = {k: os.environ.pop(k, None) for k in ("ES_API_KEY", "ES_USER", "ES_PASSWORD")}
-        try:
-            self.assertIsNone(sr2es.auth_header())
-            os.environ["ES_USER"], os.environ["ES_PASSWORD"] = "u", "p"
-            self.assertEqual(sr2es.auth_header(), "Basic dTpw")
-            os.environ["ES_API_KEY"] = "abc123"
-            self.assertEqual(sr2es.auth_header(), "ApiKey abc123")   # API key wins
-        finally:
-            for k, v in saved.items():
-                os.environ.pop(k, None)
-                if v is not None:
-                    os.environ[k] = v
+class TestForwarding(unittest.TestCase):
+    class Response:
+        def __init__(self, status=201):
+            self.status = status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def getcode(self):
+            return self.status
+
+    def test_missing_and_invalid_urls_are_rejected(self):
+        for url in ("", "fluent-bit:8888", "ftp://fluent-bit:21",
+                    "http://fluent-bit.example:bad/events"):
+            with self.subTest(url=url), self.assertRaises(sr2es.Error):
+                sr2es.validate_fluent_bit_url(url)
+
+    def test_successful_http_acceptance_forwards_stable_id(self):
+        seen = {}
+
+        def open_url(request, timeout):
+            seen["request"] = request
+            seen["timeout"] = timeout
+            return self.Response(201)
+
+        doc = {"timestamp": "2026-01-01T00:00:00.000000000Z",
+               "event_type": "onboard", "protocol": "RAW", "psf": {"burst": "b1"}}
+        status = sr2es.forward_document(
+            doc, "http://fluent-bit.example:8888/wiresploit", urlopen=open_url)
+        event = json.loads(seen["request"].data.decode("utf-8"))
+        self.assertEqual(status, 201)
+        self.assertEqual(event["event_id"], sr2es.stable_event_id(doc))
+        self.assertEqual(seen["request"].get_header("Content-type"), "application/json")
+        self.assertEqual(seen["request"].get_header("Idempotency-key"), event["event_id"])
+
+    def test_invalid_timestamp_is_rejected_before_http_request(self):
+        def should_not_send(*_, **__):
+            self.fail("invalid timestamp must be rejected before HTTP forwarding")
+
+        with self.assertRaises(sr2es.Error) as caught:
+            sr2es.forward_document(
+                {"timestamp": "2026-11-28T12:45:8Z", "event_id": "invalid"},
+                "http://fluent-bit.example:8888/wiresploit",
+                urlopen=should_not_send)
+        self.assertIn("zero-padded", str(caught.exception))
+
+    def test_ndjson_is_validated_before_any_event_is_forwarded(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = sr2es.write_ndjson([
+                {"event_id": "valid", "timestamp": "2026-01-01T00:00:00Z"},
+                {"event_id": "invalid", "timestamp": "2026-11-28T12:45:8Z"},
+            ], os.path.join(d, "events.ndjson"))
+            with mock.patch.object(sr2es, "forward_document") as send:
+                with self.assertRaises(sr2es.Error):
+                    sr2es.forward_ndjson(path,
+                                         "http://fluent-bit.example:8888/wiresploit")
+        send.assert_not_called()
+
+    def test_connection_failure_is_reported_as_retryable(self):
+        def fail(*_, **__):
+            raise urllib.error.URLError("connection refused")
+
+        with self.assertRaises(sr2es.Error) as caught:
+            sr2es.forward_document({"event_id": "stable",
+                                    "timestamp": "2026-01-01T00:00:00Z"},
+                                   "http://fluent-bit.example:8888/wiresploit",
+                                   urlopen=fail)
+        self.assertTrue(caught.exception.retryable)
+        self.assertIn("cannot reach Fluent Bit", str(caught.exception))
+
+    def test_retry_succeeds_after_transient_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = sr2es.write_ndjson([{"event_id": "stable", "value": 1,
+                                        "timestamp": "2026-01-01T00:00:00.000000000Z"}],
+                                      os.path.join(d, "events.ndjson"))
+            delays = []
+            with mock.patch.object(
+                    sr2es, "forward_document",
+                    side_effect=[sr2es.Error("connection refused", retryable=True), 201]) as send:
+                count = sr2es.forward_ndjson(
+                    path, "http://fluent-bit.example:8888/wiresploit", sleep=delays.append)
+        self.assertEqual(count, 1)
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(delays, [sr2es.RETRY_BASE_SECONDS])
+
+    def test_http_rejection_is_not_retried(self):
+        def reject(*_, **__):
+            raise urllib.error.HTTPError("http://fluent-bit", 400, "invalid event", {},
+                                         io.BytesIO(b"bad JSON"))
+
+        with self.assertRaises(sr2es.Error) as caught:
+            sr2es.forward_document({"event_id": "stable",
+                                    "timestamp": "2026-01-01T00:00:00Z"},
+                                   "http://fluent-bit.example:8888/wiresploit",
+                                   urlopen=reject)
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("HTTP 400", str(caught.exception))
+
+    def test_http_server_error_is_retryable(self):
+        def reject(*_, **__):
+            raise urllib.error.HTTPError("http://fluent-bit", 503, "busy", {},
+                                         io.BytesIO(b"temporarily unavailable"))
+
+        with self.assertRaises(sr2es.Error) as caught:
+            sr2es.forward_document({"event_id": "stable",
+                                    "timestamp": "2026-01-01T00:00:00Z"},
+                                   "http://fluent-bit.example:8888/wiresploit",
+                                   urlopen=reject)
+        self.assertTrue(caught.exception.retryable)
+
+    def test_redirect_is_not_treated_as_acceptance(self):
+        self.assertIsNone(
+            sr2es.NoRedirectHandler().redirect_request(
+                None, None, 302, "Found", {}, "http://other-host/events"))
 
 
 if __name__ == "__main__":

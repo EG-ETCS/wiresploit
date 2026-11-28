@@ -266,13 +266,14 @@ that followed is in [decisions](decisions.md).
 - PulseView visual check of `uart.sr` (M6).
 - An external target: an ESP32 UART at 115200 through a 74LVC245 buffer with a
   shared GND.
-- Live per-burst shipping (`--es-url`) and the flat `psf` document shape on the
-  Pi. On the Pi, against a stub cluster first: a document must arrive about a
-  second after each line, the `.sr` must disappear once confirmed,
-  `psf.first_edge_time_ns` must match `date +%s.%N` at send time, and stalls
-  must stay at zero. Then `--protocol raw` (the square-wave generator works,
-  since nothing decodes it), then the outage retry, then the real cluster. Also
-  check `chronyc tracking`, and that `psf.clock_synchronised` is true.
+- Live per-burst forwarding from a Pi through Fluent Bit on the Core PC. Verify
+  that a document reaches Elasticsearch about a second after each line, the
+  decoded `.sr` is removed only after Fluent Bit acknowledges it,
+  `psf.first_edge_time_ns` matches `date +%s.%N` at send time, and capture
+  stalls stay at zero. Then test `--protocol raw` (the square-wave generator
+  works because nothing decodes it), an outage and retry, and the real
+  Elasticsearch output. Also check `chronyc tracking` and that
+  `psf.clock_synchronised` is true.
 - `ratesweep` `status=nosignal` rows: that code path has not been seen on
   hardware (every run so far was `status=ok`).
 - The 100 kHz `sqwave` generator path has not been checked with a scope (M1).
@@ -538,8 +539,7 @@ The three documents were accepted by the team's live cluster (basic auth taken
 from the environment). The index already held 437 network documents and one
 UART document, so the document shape was matched to theirs.
 
-**Live shipping and the flat `psf` shape have not been run on the Pi yet.** They
-are covered by the host tests, and the whole chain (a burst closing, pi5la
-spawning the shipper, the document reaching a stub `_bulk` endpoint, the files
-being cleaned up, and an outage being retried) was exercised against a stub
-cluster on a development machine. The Pi test plan is in §6.
+These checks exercised the pre-D-26 direct Elasticsearch exporter and are kept
+as historical results. They do not validate the current Fluent Bit path. The
+Node-to-Fluent-Bit-to-Elasticsearch chain has not yet been run on a Pi; its
+hardware test plan is in section 6.

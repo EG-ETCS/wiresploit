@@ -137,7 +137,7 @@ make_samples.c     builds the synthetic samples
 samples/           the .sr captures and their .sr.meta.json sidecars
 expected/          what each test must get from them
 test_pipeline.c    C: pack, unpack, idle scan and burst state machine
-test_decode.py     Python: sr2es (and sigrok-cli) to Elasticsearch documents
+test_decode.py     Python: sr2es (and sigrok-cli) to event documents
 ```
 
 The samples. Each is 8 channels at 1 MSa/s, idle level 0x01 (channel 0 high,
@@ -170,8 +170,10 @@ the reason `sigrok-cli not found on PATH`, and CTest reports the test as
 skipped, not passed. The dev container has `sigrok-cli`. `test_decode_raw` runs
 no decoder, so it always runs.
 
-No test talks to Elasticsearch. `test_decode.py` runs `sr2es` with an empty
-`--es-url`, so `sr2es` writes the NDJSON file and uploads nothing.
+No test requires a Fluent Bit or Elasticsearch service. `test_decode.py` runs
+`sr2es` with an empty `--fluent-bit-url`, so it writes event NDJSON without
+forwarding. `test_sr2es` mocks HTTP success, connection failure, rejection and
+retry behavior.
 
 ### Run
 

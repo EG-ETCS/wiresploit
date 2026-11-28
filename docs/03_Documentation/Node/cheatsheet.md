@@ -234,13 +234,15 @@ sigrok-cli -i capture.sr --show
 <install_dir>/bin/uart-listen --rate 2M --baud 115200
 ```
 
-## Elasticsearch export (optional)
+## Fluent Bit forwarding (optional)
 
 ```bash
-# Credentials: from node.conf, or exported (the environment wins); never on the command line
-export ES_USER ES_PASSWORD           # or ES_API_KEY
-# --es-url and --sigrok default to ES_URL and SIGROK_CLI in node.conf
+# Set FLUENT_BIT_URL in node.conf, or export it to override the project config
+export FLUENT_BIT_URL="http://<core-host>:8888/wiresploit.events"
 <install_dir>/bin/sr2es capture.sr --baud 115200                 # -> capture.sr.ndjson
-<install_dir>/bin/sr2es capture.sr --es-url https://es.example:9200
-<install_dir>/bin/sr2es --ship <install_dir>/captures/mon1       # ship what is not sent yet
+<install_dir>/bin/sr2es capture.sr                                # forward to Fluent Bit
+<install_dir>/bin/sr2es --ship <install_dir>/captures/mon1       # retry local bursts
 ```
+
+For the Core PC Fluent Bit deployment, see the
+[Core Fluent Bit guide](../Core/fluent_bit.md).

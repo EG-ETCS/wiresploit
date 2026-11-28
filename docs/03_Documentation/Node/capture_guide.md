@@ -1,7 +1,7 @@
 # Capture guide
 
 How to build pi5la, install it on a Raspberry Pi 5, and use it: capture to a
-file, listen live, record bursts, and send decoded messages to Elasticsearch.
+file, listen live, record bursts, and forward decoded events to Fluent Bit on the Core PC.
 
 pi5la is a command-line logic analyzer that captures GPIO 2–9 with the PIO
 block in the Pi 5's RP1 chip. It writes sigrok `.sr` files that open in
@@ -199,9 +199,8 @@ It does not build anything. In order, it:
 2. Checks that `/dev/pio0` exists and that your user is in the `gpio` group,
    and offers to add you if not.
 3. Asks for each setting in a dialog, pre-filled with the current value: Node
-   name, test page address and port, Elasticsearch URL and API key, Core
-   address (optional). It shows a summary, then writes `node.conf` with mode
-   600.
+   name, test page address and port, and the Fluent Bit HTTP input URL. It
+   shows a summary, then writes `node.conf` with mode 600.
 4. Optionally enables the UART on GPIO 14 for the loopback test. This edits
    `config.txt` and needs a reboot; it asks first.
 5. Prints the hardware-safety warning.
@@ -297,7 +296,7 @@ Above that, or for long sessions, use `--monitor`.
 | `--monitor DIR` | Record only while the bus is active: one `.sr` per burst in `DIR`, plus `index.json`. See [monitor mode](monitor_mode.md). |
 | `--silence-timeout` | Wait for the first level change on any captured channel, keeping `--pre` of lead-in, then stop once the line has been quiet this long. Every captured channel counts: tie unused buffer inputs to GND, or they may never go quiet. |
 | `--gap`, `--pre`, `--post` | Burst end, lead-in and tail. See [monitor mode, flags](monitor_mode.md#3-flags). `--pre` also sets the lead-in for `--silence-timeout`. |
-| `--es-url URL` and related flags | Send each burst to Elasticsearch as it closes. `--monitor` only. See [monitor mode, live shipping](monitor_mode.md#9-live-shipping-to-elasticsearch). |
+| `--fluent-bit-url URL` | Override the configured Fluent Bit HTTP input URL for this run. `--monitor` only. See [monitor mode, live forwarding](monitor_mode.md#9-live-forwarding-to-fluent-bit). |
 | `--protocol P` | What is on the bus, declared up front: `uart` (default) or `raw`. Recorded with every burst. |
 | `--decode-channel N` | Which captured channel to decode (default 0; unused by `raw`). |
 | `--baud N` | UART baud rate (default 115200). |
@@ -411,36 +410,43 @@ pulseview capture.sr
 
 ---
 
-## Sending captures to Elasticsearch
+## Forwarding captures through Fluent Bit
 
-`sr2es` (`node/exporter/sr2es.py`) closes the pipeline: capture → decode → one
-document per decoded message → NDJSON → `_bulk` into the `wiresploit-poc1`
-index.
+The Node exporter (`node/exporter/sr2es.py`) decodes captures into event
+documents and sends each event over HTTP to Fluent Bit running on the Core PC.
+Fluent Bit buffers accepted events on disk, retries Elasticsearch delivery,
+and has a disabled placeholder for a future Core output. The Pi does not
+connect directly to Elasticsearch.
 
-```bash
-sr2es capture.sr --baud 115200                       # writes capture.sr.ndjson
-sr2es <install_dir>/captures/mon1 --channel 0        # a whole monitor session
-sr2es capture.sr --es-url https://es.example:9200    # and upload it
+Configure `FLUENT_BIT_URL` in `<install_dir>/node.conf`, or set the environment
+variable to override it:
+
+```ini
+FLUENT_BIT_URL=http://<core-host>:8888/wiresploit.events
 ```
 
-`--es-url` and `--sigrok` default to `ES_URL` and `SIGROK_CLI` in `node.conf`.
-
-**Live shipping:** with `pi5la --monitor DIR --es-url URL`, each burst is
-decoded and uploaded as it closes, by a separate `sr2es --ship DIR` process.
-How that works, and why nothing slow runs in the capture path, is in
-[monitor mode, live shipping](monitor_mode.md#9-live-shipping-to-elasticsearch).
-`sr2es --ship DIR` can also be run by hand, on a live folder or a finished one,
-and picks up whatever has not been shipped yet.
-
-**Credentials never go on the command line.** `sr2es` takes `ES_API_KEY`, or
-`ES_USER` and `ES_PASSWORD`, from the environment or from `node.conf`
-(`setup_pi.sh` writes them there, mode 600); a variable set in the environment
-wins over `node.conf`. To use the environment for one session:
+The precedence is command-line flag, environment variable, then `node.conf`.
+`pi5la` reads the project config when it starts the shipper, and `sr2es` uses
+the same URL for manual forwarding.
 
 ```bash
-read -s ES_API_KEY; export ES_API_KEY      # not saved in shell history
-sr2es capture.sr --es-url https://es.example:9200
+sr2es capture.sr --baud 115200                              # writes capture.sr.ndjson
+sr2es capture.sr --fluent-bit-url "http://<core-host>:8888/wiresploit.events"
+sr2es --ship <install_dir>/captures/mon1                    # retry local bursts
 ```
+
+With a configured URL, `pi5la --monitor DIR` forwards each finished burst from
+a separate `sr2es --ship DIR` process. Without a URL, bursts remain on disk.
+`sr2es` saves an NDJSON copy before forwarding. It removes the monitor `.sr` and
+`.ndjson` only after every event in the burst receives a successful HTTP
+response from Fluent Bit; raw bursts keep their `.sr` file. A stable `event_id`
+is sent with every event, so retrying after a partial request is idempotent in
+the Fluent Bit Elasticsearch output.
+
+Install and configure Fluent Bit on the Core PC using the
+[Core Fluent Bit guide](../Core/fluent_bit.md). Elasticsearch credentials and
+index settings belong to the Core PC configuration. The Core output remains
+disabled until its ingestion API and acknowledgement behavior are defined.
 
 ### Protocols
 
@@ -449,8 +455,8 @@ nothing guesses it from the data. `--protocol` picks the decoder:
 
 | `--protocol` | What it does |
 |---|---|
-| `uart` (default) | Decodes with `sigrok-cli`, one document per message. |
-| `raw` | No decoder at all: one document per burst, carrying when it arrived, how long it ran, how many edges it had and which channels moved. |
+| `uart` (default) | Decodes with `sigrok-cli`, one event per message. |
+| `raw` | No decoder at all: one event per burst, carrying when it arrived, how long it ran, how many edges it had and which channels moved. |
 
 `raw` is what makes this useful on a bus nothing here understands yet: the
 traffic is still timestamped and stored. Adding I²C or SPI means adding a
@@ -513,17 +519,21 @@ replace it, so `sr2es.py` asserts at import that none can.
   0.9 ms at 115200). Framing and parity errors reported by sigrok are listed in
   `psf.errors`, and `psf.framing_error` is set.
 - **`duration` is nanoseconds**, from the first bit to the last, and `timestamp`
-  is `date_nanos`. Both are built from integers throughout: a double has only
-  about 240 ns of resolution at today's epoch values, coarser than one sample at
-  50 MSa/s.
+  is `date_nanos`, formatted as UTC ISO 8601 with zero-padded fields, for
+  example `2026-11-28T12:45:08.123456789Z`. Both are built from integers
+  throughout: a double has only about 240 ns of resolution at today's epoch
+  values, coarser than one sample at 50 MSa/s. Invalid timestamps are rejected
+  before forwarding and are never replaced with the current time.
 - **Absolute time** comes from the sidecar pi5la writes beside every capture
   (`<capture>.sr.meta.json`, or `burst-NNNN.sr.meta.json` in a monitor session),
   which carries `start_time_ns` and `first_edge_time_ns` as integers. Without a
   sidecar the tool falls back to the file's modification time and says so.
 - **Decoding reuses `sigrok-cli`** (`-A uart=rx-data --protocol-decoder-samplenum`),
   the same decoder that produced byte-exact results in M6.
-- **The NDJSON is always written first**, so a failed upload loses nothing:
-  re-send it later with `curl --data-binary @file <url>/_bulk`.
+- **The NDJSON is always written first**, so a failed forward loses nothing.
+  Re-run `sr2es capture.sr --fluent-bit-url URL` to decode and forward the
+  standalone capture again; monitor bursts can be retried with
+  `sr2es --ship DIR` from their saved event files.
 
 ---
 
@@ -557,16 +567,9 @@ Options: `--host`, `--port`, `--pi5la`, `--sigrok`, `--captures`. Their defaults
 come from `node.conf` (`WEB_UI_HOST`, `WEB_UI_PORT`, `PI5LA_BIN`, `SIGROK_CLI`,
 `CAPTURES_DIR`).
 
-To let the page ship bursts to Elasticsearch, put the credentials in
-`node.conf`, or export them **before** starting the page; the environment wins
-over `node.conf`. At startup the page copies the `node.conf` credentials into
-its environment where they are not already set, and pi5la's shipper inherits
-that environment. The page says so up front when credentials are missing:
-
-```bash
-export ES_USER ES_PASSWORD        # or ES_API_KEY; or leave them in node.conf
-python3 <install_dir>/web_ui/app.py
-```
+The page uses `FLUENT_BIT_URL` from `node.conf` or the environment. Elasticsearch
+credentials and index settings are configured on the Core PC in
+`core/fluent-bit/.env`, not on the Pi.
 
 What the page does:
 
@@ -576,27 +579,20 @@ What the page does:
   file. pi5la's own output (stall events, throughput, `silence timeout: …`,
   bursts) streams into the page, and rates above the proven 50 MB/s show a
   warning.
-- **Send to Elasticsearch**: in monitor mode, a switch turns on live shipping,
-  exactly as `--es-url` does on the command line. Pick `UART` for one document
-  per decoded message, or `Raw` for one per burst with no decoder (the `.sr`
-  files are then kept, since a raw document carries no payload). The URL, index,
-  decode channel, baud rate and line type are set here; credentials are not.
+- **Send to Fluent Bit**: in monitor mode, a switch turns on forwarding. Pick
+  `UART` for one event per decoded message, or `Raw` for one event per burst
+  with no decoder (the `.sr` files are then kept, since a raw event carries no
+  payload). The URL comes from `node.conf` or the environment; index and
+  Elasticsearch credentials stay on the Core PC.
 - **Live decode**: `pi5la --stream` piped into `sigrok-cli`, the same pipeline
   as `uart-listen`, with the decoded bytes appended as they arrive.
 - **Captures**: list, download, delete, and decode a saved file as UART, I²C or
-  SPI. Bursts already shipped stay listed, marked with what they sent, even
+  SPI. Bursts already forwarded stay listed, marked with what they sent, even
   though their `.sr` has been deleted: the sidecar records that they existed.
-
-**Credentials never go through the browser.** There is no password field: the
-shipper reads `ES_API_KEY`, or `ES_USER` and `ES_PASSWORD`, from the environment
-the page was started with, filled in from `node.conf` where unset. A form field would put a password into the POST body,
-the job log and the browser's history. When there are no credentials, the page
-shows a red marker in the header and explains how to restart it, rather than
-letting every burst fail silently.
 
 Only one job runs at a time, since a capture holds `/dev/pio0`; a second Start
 is refused with a message. `web_ui/tests/test_args.py` covers the argument
-building, including that no credential can reach the command line.
+building, including that the URL comes from project configuration.
 
 ---
 

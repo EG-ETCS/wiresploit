@@ -177,7 +177,7 @@ if(PI5LA_PYTHON3)
         set_tests_properties(${name} PROPERTIES LABELS ${label})
     endfunction()
 
-    # Level 1: the capture test page's argument checks, the Elasticsearch
+    # Level 1: the capture test page's argument checks, the Fluent Bit
     # exporter and the shared node.conf loader.
     pi5la_python_test(test_web_args
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/web_ui/tests/test_args.py unit)

@@ -19,8 +19,8 @@ module. A `.c` file's private helpers do not appear here.
   per burst.
 - [`capture.h`](c_api/capture_8h.md): the PIO capture itself, one-shot or
   streaming.
-- [`sr2es`](python_api/sr2es.md): turning captures into Elasticsearch
-  documents.
+- [`sr2es`](python_api/sr2es.md): decode captures and forward event documents
+  to Fluent Bit.
 - [All C files](c_api/files.md), [all C structs](c_api/annotated.md),
   [all C functions](c_api/functions.md), [all C macros](c_api/macros.md).
 

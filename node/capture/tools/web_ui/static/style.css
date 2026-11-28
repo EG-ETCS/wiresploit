@@ -246,7 +246,7 @@ button.primary:disabled:hover { background: var(--accent); }
 .switch input:checked + .track::after { transform: translateX(16px); }
 .switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* --- sub-section (Elasticsearch block) -------------------------------- */
+/* --- sub-section (Fluent Bit forwarding block) ------------------------ */
 
 .subsection {
     margin-top: 18px;

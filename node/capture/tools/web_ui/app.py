@@ -281,24 +281,12 @@ def create_app(runner):
     def stop():
         return jsonify(stopped=runner.stop())
 
-    def es_credentials_present():
-        """
-        Whether this server could ship to Elasticsearch at all.
-
-        pi5la's shipper inherits this process's environment, so credentials must
-        already be exported when the server is started. Asking here lets the page
-        say so before a capture is launched, rather than after every burst fails.
-        """
-        return bool(os.environ.get("ES_API_KEY") or
-                    (os.environ.get("ES_USER") and os.environ.get("ES_PASSWORD")))
-
     @app.get("/api/status")
     def status():
         job = runner.current()
-        env = {"es_credentials": es_credentials_present()}
         if job is None:
-            return jsonify(job=None, env=env)
-        return jsonify(job=job.status(), lines=job.lines[-200:], env=env)
+            return jsonify(job=None)
+        return jsonify(job=job.status(), lines=job.lines[-200:])
 
     @app.get("/api/events")
     def events():
@@ -339,8 +327,8 @@ def create_app(runner):
         """
         Every burst of a session, from the per-burst sidecars.
 
-        A burst that has been shipped to Elasticsearch has had its .sr deleted
-        and only its sidecar is left, so listing the files on disk would make it
+        A burst accepted by Fluent Bit has had its .sr deleted and only its
+        sidecar is left, so listing the files on disk would make it
         disappear from the page. The sidecars are what span the whole session --
         index.json only ever describes the run that wrote it.
         """
@@ -473,7 +461,6 @@ def main():
     config = _load_node_config()
     if config is None:
         sys.exit("app.py: not inside a Node folder (no node.conf.example above it)")
-    config.export_es_credentials()
     p = argparse.ArgumentParser(description="capture test page for pi5la")
     p.add_argument("--pi5la", default=config.get_pi5la_bin(),
                    help="path to the pi5la binary (default %(default)s)")

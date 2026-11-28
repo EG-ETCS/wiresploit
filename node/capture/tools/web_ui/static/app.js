@@ -2,7 +2,6 @@
 
 const log = document.getElementById("log");
 const stateEl = document.getElementById("job-state");
-const esPill = document.getElementById("es-pill");
 const startCapture = document.getElementById("start-capture");
 const startLive = document.getElementById("start-live");
 const stopBtn = document.getElementById("stop-job");
@@ -11,7 +10,6 @@ const shipToggle = document.getElementById("ship-toggle");
 const shipFields = document.getElementById("ship-fields");
 const shipProtocol = document.getElementById("ship-protocol");
 let events = null;
-let hasEsCredentials = true;
 let captureTimer = null;
 
 /* While a job runs, nothing else asks the server what is on disk, so bursts --
@@ -105,18 +103,7 @@ async function refreshStatus() {
     const res = await fetch("/api/status");
     const data = await res.json();
     setState(data.job);
-    if (data.env) setEsCredentials(data.env.es_credentials);
     return data.job;
-}
-
-/* The shipper inherits the server's environment, so whether this page can ship
-   at all was decided when the server was started. Say so up front. */
-function setEsCredentials(present) {
-    hasEsCredentials = !!present;
-    document.getElementById("es-missing-creds").classList.toggle("hidden", hasEsCredentials);
-    esPill.classList.toggle("hidden", hasEsCredentials || !shipToggle.checked);
-    esPill.className = "pill failed" + (hasEsCredentials || !shipToggle.checked ? " hidden" : "");
-    esPill.textContent = "no ES credentials";
 }
 
 async function post(url, body) {
@@ -201,7 +188,7 @@ function updateCaptureNote() {
 document.querySelectorAll('input[name="mode"]').forEach((radio) =>
     radio.addEventListener("change", updateMode));
 
-/* --- Elasticsearch ---------------------------------------------------- */
+/* --- Fluent Bit forwarding -------------------------------------------- */
 
 function updateShip() {
     const on = shipToggle.checked && captureMode() === "monitor";
@@ -216,7 +203,6 @@ function updateShip() {
     note.className = "pill" + (on ? "" : " hidden");
     note.textContent = raw ? "one document per burst, .sr files kept"
                            : "one document per decoded message";
-    setEsCredentials(hasEsCredentials);
 }
 
 shipToggle.addEventListener("change", updateShip);
@@ -302,7 +288,7 @@ function captureRow(name, label, size, when, opts) {
     if (opts.onDisk === false) {
         const gone = document.createElement("span");
         gone.className = "state";
-        gone.textContent = "uploaded, file removed";
+        gone.textContent = "accepted by Fluent Bit, file removed";
         actions.appendChild(gone);
         return tr;
     }

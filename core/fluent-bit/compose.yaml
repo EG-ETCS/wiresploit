@@ -1,0 +1,14 @@
+services:
+  fluent-bit:
+    image: fluent/fluent-bit:5.2.1
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${FLUENT_BIT_PORT:-8888}:8888"
+    volumes:
+      - ./fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - fluent-bit-storage:/var/lib/fluent-bit/storage
+
+volumes:
+  fluent-bit-storage:

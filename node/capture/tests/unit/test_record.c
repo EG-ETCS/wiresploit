@@ -280,7 +280,7 @@ int main(void)
     CHECK(stat(path, &fst) != 0);                   /* the tombstone's number is not retaken */
     rm_dir(dir);
 
-    /* --- the declared protocol is recorded, and no --es-url ships nothing -- */
+    /* --- the declared protocol is recorded, and no forwarding URL ships nothing -- */
     memcpy(dir, dir_template, sizeof(dir));
     CHECK(mkdtemp(dir) != NULL);
     opts.monitor_dir = dir;
@@ -290,7 +290,7 @@ int main(void)
     g_pattern = "..x..";
     CHECK(record_run((PIO)0, &cfg, &opts, &st, &sres) == 0);
     CHECK(st.bursts == 1);
-    CHECK(st.shipped == 0 && st.ship_deferred == 0);    /* no --es-url, no shipper */
+    CHECK(st.shipped == 0 && st.ship_deferred == 0);    /* no URL, no shipper */
 
     snprintf(path, sizeof(path), "%s/burst-0001.sr.meta.json", dir);
     index = slurp(path, NULL);

@@ -29,13 +29,7 @@ CAPTURES_DIR=captures
 WEB_UI_HOST=0.0.0.0
 WEB_UI_PORT=9090
 
-# Elasticsearch export (exporter/sr2es.py). Leave ES_URL empty to only write
-# NDJSON files. Give either an API key, or a user and password.
-ES_URL=
-ES_API_KEY=
-ES_USER=
-ES_PASSWORD=
-
-# Wiresploit Core address. Reserved: not used yet.
-CORE_HOST=
-CORE_PORT=
+# Fluent Bit HTTP input on the Core PC. Leave empty to keep bursts local.
+# Override with FLUENT_BIT_URL in the environment. Example form:
+# http://100.84.139.85:9880/wiresploit.events
+FLUENT_BIT_URL= http://100.84.139.85:9880

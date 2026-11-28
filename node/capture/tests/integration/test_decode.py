@@ -4,9 +4,9 @@ Run: python3 -m pytest node/capture/tests/integration
  or: python3 node/capture/tests/integration/test_decode.py
 
 Each case runs the real exporter/sr2es.py command line on a file in samples/
-and compares the documents it writes with expected/<sample>.docs.json. No
-Elasticsearch is involved: --es-url is given empty, so sr2es only writes the
-NDJSON file.
+and compares the event documents it writes with expected/<sample>.docs.json.
+No Fluent Bit instance is involved: --fluent-bit-url is empty, so sr2es only
+writes the NDJSON file.
 
 TestUartSamples needs sigrok-cli and is skipped without it. TestRawSamples
 never runs a decoder, so it always runs. ctest runs the two classes as
@@ -31,7 +31,6 @@ SAMPLES_DIR = os.path.join(HERE, "samples")
 EXPECTED_DIR = os.path.join(HERE, "expected")
 NODE_DIR = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 SR2ES = os.path.join(NODE_DIR, "exporter", "sr2es.py")
-INDEX = "wiresploit-poc1"
 
 SIGROK_CLI = shutil.which("sigrok-cli")
 NO_SIGROK = "sigrok-cli not found on PATH (sudo apt install sigrok-cli)"
@@ -39,11 +38,11 @@ UPDATE_EXPECTED = os.environ.get("PI5LA_UPDATE_EXPECTED") == "1"
 
 
 def run_sr2es(sample, out_path):
-    """Run the sr2es command line on one sample; never uploads."""
+    """Run sr2es on one sample; the empty URL disables forwarding."""
     argv = [
         sys.executable, SR2ES, os.path.join(SAMPLES_DIR, sample),
         "--out", out_path,
-        "--es-url=",                        # empty: write the NDJSON, upload nothing
+        "--fluent-bit-url=",                # empty: write the NDJSON, forward nothing
         "--sigrok", SIGROK_CLI or "sigrok-cli",
     ]
     return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -51,10 +50,9 @@ def run_sr2es(sample, out_path):
 
 
 def read_ndjson(path):
-    """Bulk NDJSON -> (action lines, documents)."""
+    """Read one event document per NDJSON line."""
     with open(path) as f:
-        lines = [json.loads(line) for line in f if line.strip()]
-    return lines[0::2], lines[1::2]
+        return [json.loads(line) for line in f if line.strip()]
 
 
 def load_sidecar(sample):
@@ -81,9 +79,7 @@ class SampleTestCase(unittest.TestCase):
     def decode(self, sample):
         done = run_sr2es(sample, self.out)
         self.assertEqual(done.returncode, 0, "sr2es failed:\n" + done.stderr)
-        actions, docs = read_ndjson(self.out)
-        self.assertEqual(actions, [{"create": {"_index": INDEX}}] * len(docs))
-        return docs
+        return read_ndjson(self.out)
 
     def assert_matches_expected(self, sample, docs):
         path = os.path.join(EXPECTED_DIR, sample[:-len(".sr")] + ".docs.json")

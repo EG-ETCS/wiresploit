@@ -55,21 +55,17 @@ typedef struct {
     unsigned baud;
 
     /*
-     * Live shipping: with es_url set, each burst is handed to sr2es.py as it
-     * closes instead of waiting for the whole run to finish (src/shipper.c).
+     * Live forwarding: with fluent_bit_url set, each burst is handed to
+     * sr2es.py as it closes instead of waiting for the whole run to finish.
      */
-    /** Elasticsearch base URL; NULL disables live shipping. */
-    const char *es_url;
-    /** Elasticsearch index name. */
-    const char *es_index;
+    /** Fluent Bit HTTP input URL; NULL uses environment and node.conf. */
+    const char *fluent_bit_url;
     /** sr2es.py to run; NULL: resolved next to this binary, then PATH. */
     const char *sr2es_path;
     /** UART line type recorded in the documents, for example TTL-3V3. */
     const char *uart_type;
     /** Port label recorded in the documents. */
     const char *port;
-    /** Skip TLS certificate checks when shipping. */
-    bool insecure;
 } record_opts_t;
 
 /** Statistics filled in by record_run(). */
