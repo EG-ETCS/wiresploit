@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-import args  # noqa: E402
+import args
 
 
 class TestParsing(unittest.TestCase):
@@ -153,42 +153,60 @@ class TestMonitorStopConditions(unittest.TestCase):
 
 
 class TestShipping(unittest.TestCase):
-    """
-    Live Elasticsearch export. The rules mirror src/main.c, so the page can
-    reject a bad combination before a capture is started.
-    """
+    """Live Fluent Bit forwarding options mirror src/main.c."""
 
     def form(self, **kw):
-        f = {"rate": "2M", "channels": "8", "monitor": "true", "ship": "true",
-             "es_url": "http://es.example:9200"}
+        f = {"rate": "2M", "channels": "8", "monitor": "true", "ship": "true"}
         f.update(kw)
         return f
 
     def ship_args(self, **kw):
         argv, warnings = args.capture_command(self.form(**kw), "/bin/pi5la", "/c/mon-1")
-        return argv[argv.index("--es-url"):], warnings
+        return argv[argv.index("--protocol"):], warnings
 
     def test_off_by_default(self):
+        """No switch in monitor mode: forwarding is turned off explicitly."""
         argv, _ = args.capture_command({"rate": "2M", "monitor": "true"},
                                        "/bin/pi5la", "/c/mon-1")
-        self.assertNotIn("--es-url", argv)
+        self.assertEqual(argv.count("--fluent-bit-url="), 1)
+        self.assertNotIn("--fluent-bit-url", argv)
         self.assertNotIn("--protocol", argv)
+
+    def test_switch_off_in_monitor_mode_disables_forwarding(self):
+        """pi5la forwards whenever node.conf has a URL, so off must say so."""
+        argv, _ = args.capture_command(self.form(ship="false"), "/bin/pi5la",
+                                       "/c/mon-1")
+        flags = [a for a in argv if a.startswith("--fluent-bit-url")]
+        self.assertEqual(flags, ["--fluent-bit-url="])
+        self.assertNotIn("--protocol", argv)
+
+    def test_switch_on_passes_no_url(self):
+        """pi5la reads the URL from the environment or node.conf itself."""
+        argv, _ = args.capture_command(self.form(), "/bin/pi5la", "/c/mon-1")
+        self.assertFalse([a for a in argv if a.startswith("--fluent-bit-url")])
+        self.assertIn("--protocol", argv)
+
+    def test_continuous_mode_never_gets_the_flag(self):
+        """pi5la refuses --fluent-bit-url without --monitor, even empty."""
+        for ship in ("false", "", None):
+            form = {"rate": "2M", "channels": "8", "monitor": "false"}
+            if ship is not None:
+                form["ship"] = ship
+            argv, _ = args.capture_command(form, "/bin/pi5la", "/c/x.sr")
+            self.assertFalse([a for a in argv if a.startswith("--fluent-bit-url")],
+                             msg=repr(ship))
 
     def test_uart_forwards_the_decode_settings(self):
         argv, warnings = self.ship_args(ship_protocol="uart", decode_channel="3",
-                                        baud="9600", es_index="wiresploit-poc1",
-                                        uart_type="RS-232")
-        self.assertEqual(argv, ["--es-url", "http://es.example:9200",
-                                "--protocol", "uart", "--decode-channel", "3",
-                                "--baud", "9600", "--es-index", "wiresploit-poc1",
-                                "--uart-type", "RS-232"])
-        # http:// to a remote host is worth saying out loud, but is not an error.
-        self.assertTrue(any("clear text" in w for w in warnings))
+                                        baud="9600", uart_type="RS-232")
+        self.assertEqual(argv, ["--protocol", "uart", "--decode-channel", "3",
+                                "--baud", "9600", "--uart-type", "RS-232"])
+        self.assertEqual(warnings, [])
 
     def test_raw_sends_no_decode_settings(self):
         """Nothing is decoded, so a channel and a baud rate would be meaningless."""
         argv, warnings = self.ship_args(ship_protocol="raw")
-        self.assertEqual(argv, ["--es-url", "http://es.example:9200", "--protocol", "raw"])
+        self.assertEqual(argv, ["--protocol", "raw"])
         self.assertTrue(any("keeps the .sr files" in w for w in warnings))
 
     def test_raw_says_baud_is_ignored(self):
@@ -196,22 +214,14 @@ class TestShipping(unittest.TestCase):
         self.assertTrue(any("baud rate is ignored" in w for w in warnings))
 
     def test_needs_monitor_mode(self):
-        """Shipping sends one burst at a time, so there have to be bursts."""
+        """Forwarding sends one burst at a time, so there have to be bursts."""
         with self.assertRaises(args.InvalidInput) as cm:
             args.capture_command(self.form(monitor="false"), "/bin/pi5la", "/c/x.sr")
         self.assertIn("monitor", str(cm.exception))
 
-    def test_needs_a_url(self):
-        with self.assertRaises(args.InvalidInput):
-            args.capture_command(self.form(es_url=""), "/bin/pi5la", "/c/mon-1")
-
     def test_rejects_bad_input(self):
-        for kw in ({"es_url": "ftp://es.example"},
-                   {"es_url": "es.example:9200"},
-                   {"ship_protocol": "i2c"},          # sigrok knows it, sr2es does not
+        for kw in ({"ship_protocol": "i2c"},          # sigrok knows it, sr2es does not
                    {"ship_protocol": "../../etc"},
-                   {"es_index": "Wiresploit"},        # uppercase is not a legal index name
-                   {"es_index": "a b"},
                    {"uart_type": "bad;type"},
                    {"baud": "0"},
                    {"decode_channel": "9"}):
@@ -224,27 +234,99 @@ class TestShipping(unittest.TestCase):
                                  "/bin/pi5la", "/c/mon-1")
         self.assertIn("decode channel", str(cm.exception))
 
-    def test_warns_about_plain_http_and_insecure_tls(self):
-        _, warnings = self.ship_args()
-        self.assertTrue(any("clear text" in w for w in warnings))
-        _, local = self.ship_args(es_url="http://127.0.0.1:9999")
-        self.assertFalse(any("clear text" in w for w in local))
-        _, insecure = self.ship_args(es_url="https://es.example:9200", insecure="true")
-        self.assertTrue(any("certificate" in w for w in insecure))
-
-    def test_no_credential_ever_reaches_the_command_line(self):
-        """
-        pi5la's shipper reads ES_API_KEY / ES_USER / ES_PASSWORD from the
-        environment. A form field would put a password in the job log, the POST
-        body and browser history, so nothing here may forward one.
-        """
+    def test_url_is_read_from_configuration_not_form_values(self):
         argv, _ = args.capture_command(
-            self.form(es_password="hunter2", password="hunter2", es_user="analyst",
-                      es_api_key="secretkey"),
+            self.form(fluent_bit_url="http://untrusted-form-host:8888"),
             "/bin/pi5la", "/c/mon-1")
         joined = " ".join(argv)
-        for secret in ("hunter2", "analyst", "secretkey"):
-            self.assertNotIn(secret, joined)
+        self.assertNotIn("untrusted-form-host", joined)
+        self.assertFalse([a for a in argv if a.startswith("--fluent-bit-url")])
+
+    def test_form_url_is_ignored_with_the_switch_off(self):
+        argv, _ = args.capture_command(
+            self.form(ship="false", fluent_bit_url="http://untrusted-form-host:8888"),
+            "/bin/pi5la", "/c/mon-1")
+        self.assertNotIn("untrusted-form-host", " ".join(argv))
+        flags = [a for a in argv if a.startswith("--fluent-bit-url")]
+        self.assertEqual(flags, ["--fluent-bit-url="])
+
+
+class TestForwardingEnv(unittest.TestCase):
+    """What the page is told about FLUENT_BIT_URL, without the URL itself."""
+
+    def test_the_tag_matches_the_exporter(self):
+        self.assertEqual(args.FLUENT_BIT_TAG, "wiresploit.events")
+        self.assertTrue(args.url_has_wiresploit_tag(
+            "http://127.0.0.1:9/wiresploit.events"))
+        self.assertFalse(args.url_has_wiresploit_tag(
+            "http://127.0.0.1:9/wiresploit.events/"))
+
+    def test_flags(self):
+        cases = [
+            ("", False, False),
+            (None, False, False),
+            ("  ", False, False),
+            ("http://127.0.0.1:9", True, False),
+            ("http://127.0.0.1:9/", True, False),
+            ("http://127.0.0.1:9//", True, False),
+            ("http://127.0.0.1:9/wiresploit.evnts", True, False),
+            ("https://core.test:9880/wiresploit.events/", True, False),
+            ("http://127.0.0.1:9/wiresploit.events/extra", True, False),
+            ("http://127.0.0.1:9/wiresploit.events?a=1", True, False),
+            ("http://127.0.0.1:9/wiresploit.events#a", True, False),
+            ("ftp://127.0.0.1:9/wiresploit.events", True, False),
+            ("http:///wiresploit.events", True, False),
+            ("http://127.0.0.1:9/wiresploit .events", True, False),
+            ("http://127.0.0.1:9/wiresploit.events", True, True),
+            ("https://core.test:9880/wiresploit.events", True, True),
+        ]
+        for url, configured, tagged in cases:
+            self.assertEqual(args.forwarding_env(url),
+                             {"forwarding_configured": configured,
+                              "forwarding_url_has_tag_path": tagged}, msg=repr(url))
+
+
+try:
+    import flask
+except ImportError:
+    flask = None
+
+
+class _Config:
+    """Stands in for node_config.NodeConfig: only get() is used."""
+
+    def __init__(self, url):
+        self.url = url
+
+    def get(self, key):
+        return self.url if key == "FLUENT_BIT_URL" else ""
+
+
+@unittest.skipIf(flask is None, "Flask is not installed")
+class TestStatusEnv(unittest.TestCase):
+    """/api/status reports the forwarding flags and never the URL."""
+
+    def status(self, config):
+        import app
+
+        runner = app.Runner("/bin/false", "sigrok-cli", "/nonexistent")
+        client = app.create_app(runner, config).test_client()
+        response = client.get("/api/status")
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_flags_and_no_url(self):
+        url = "http://127.0.0.1:9/wiresploit.events"
+        response = self.status(_Config(url))
+        self.assertEqual(response.get_json()["env"],
+                         {"forwarding_configured": True,
+                          "forwarding_url_has_tag_path": True})
+        self.assertNotIn(b"127.0.0.1", response.data)
+
+    def test_without_config(self):
+        self.assertEqual(self.status(None).get_json()["env"],
+                         {"forwarding_configured": False,
+                          "forwarding_url_has_tag_path": False})
 
 
 class TestCaptureRefs(unittest.TestCase):

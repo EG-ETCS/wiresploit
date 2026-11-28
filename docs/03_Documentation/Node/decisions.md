@@ -129,6 +129,8 @@ say something new: add a new one that replaces it, and mark the old one
 
 ### D-13. Elasticsearch export with `sr2es.py`, standard library only
 
+- **Status:** Replaced by D-26.
+
 - **Decision:** `sr2es.py` decodes a capture with sigrok-cli, groups bytes into
   messages by idle gap, and writes bulk NDJSON for the `wiresploit-poc1` index,
   uploading when `--es-url` is given. Wall-clock time comes from the per-burst
@@ -141,6 +143,8 @@ say something new: add a new one that replaces it, and mark the old one
 - **Date:** 2026-09-21.
 
 ### D-14. Live shipping: one shipper, disk is the queue
+
+- **Status:** Replaced by D-26.
 
 - **Decision:** `--es-url` makes `record.c` spawn `sr2es --ship DIR` as each burst
   closes (`src/shipper.c`, `posix_spawn`, its own session), never waited for
@@ -270,4 +274,91 @@ say something new: add a new one that replaces it, and mark the old one
 - **Why:** they are private-range or VPN addresses, of no use outside the
   team's network; rewriting shared history would break everyone's clones. They
   are removed from the current tree.
+- **Date:** 2026-11-28.
+
+### D-26. Nodes forward events through Core-side Fluent Bit
+
+- **Status:** Extended by D-27 (the URL rules and request batching).
+
+- **Decision:** Fluent Bit runs on the Core PC. Raspberry Pi Nodes send each
+  decoded event to its HTTP input using `FLUENT_BIT_URL`, set in `node.conf`
+  and overridable by the environment or `--fluent-bit-url`. Fluent Bit uses a
+  persistent filesystem queue with full synchronization, unlimited retries,
+  and a rejected-chunk directory. Its Elasticsearch output uses `event_id` as
+  `_id` with the `index` operation. The Core output remains disabled until the
+  ingestion endpoint and acknowledgement contract are defined. `sr2es.py`
+  emits UTC ISO 8601 timestamps with zero-padded date/time fields and nine
+  fractional digits, and rejects invalid timestamps before forwarding.
+- **Why:** Pi Nodes should not hold Elasticsearch configuration or credentials;
+  durable buffering and retry belong on the Core PC, and stable IDs make a
+  replay after partial acceptance idempotent.
+- **Delivery acknowledgement:** a successful HTTP response from Fluent Bit
+  acknowledges input acceptance. The exporter keeps the local `.sr` and
+  `.ndjson` until every event in the burst has a successful response. Fluent
+  Bit then owns downstream retries. Chunks it classifies as unrecoverable are
+  retained for investigation; other failures remain in its queue and retry
+  indefinitely.
+- **Date:** 2026-11-28.
+
+### D-27. One batched request per burst, and a required tag path
+
+- **Status:** Extends D-26.
+
+- **Decision:**
+    - `FLUENT_BIT_URL` has no default. Until a Node sets it, nothing is
+      forwarded and bursts stay on disk.
+    - The URL path must be exactly `/wiresploit.events` (`FLUENT_BIT_TAG` in
+      `sr2es.py`, `web_ui/args.py` and `src/shipper.c`), with no trailing
+      slash, query or fragment, for example
+      `http://<core-host>:9880/wiresploit.events`. `sr2es.py` rejects any other
+      URL, and `pi5la`'s shipper warns once and leaves forwarding off. The
+      shipper also refuses at startup what `sr2es.py` would refuse (a scheme
+      other than http or https, an empty host, credentials, whitespace) and a
+      URL longer than its 1024-byte buffer. In `node.conf`, the last
+      `FLUENT_BIT_URL` line wins, in C as in Python and shell.
+    - `.ndjson` files are flushed with `fsync` before the rename, and the
+      folder after it. A sweep that finds an empty or unparsable `.ndjson`
+      beside its `.sr` deletes it and decodes the `.sr` again, so a burst is
+      never marked shipped with 0 events while its samples could still give
+      some.
+    - A re-shipped UART burst decodes at the baud in its sidecar, like its
+      channel and protocol; `--baud` is only the default. A sidecar that
+      cannot be parsed, usually one `pi5la` is still writing, fails that burst
+      for this sweep only; the other bursts still ship.
+    - `sr2es.py` sends a burst's events as one compact JSON array per HTTP
+      request; Fluent Bit's HTTP input makes one record of each element. A
+      burst whose array would pass 512 KiB (`FLUENT_BIT_MAX_REQUEST_BYTES`) is
+      split into several requests, in event order. An event is never split.
+    - Each request is retried as before: 3 attempts with exponential backoff,
+      for connection errors and HTTP 408, 425, 429 and 5xx. If any request
+      fails for good, the burst's `.sr` and `.ndjson` stay, and a later sweep
+      sends the whole burst again.
+    - The per-event `Idempotency-Key` header is dropped.
+    - On the capture test page, the switch "Send each burst to Fluent Bit as
+      it ends" turns forwarding off: with it off in monitor mode, the page
+      passes `--fluent-bit-url=`, so `pi5la` forwards nothing even when a URL
+      is configured.
+- **Why:**
+    - **Tag path:** Fluent Bit's HTTP input takes the record tag from the URL
+      path. A URL with no path gets the tag `http.0`, which matches no output,
+      so Fluent Bit answers 201 and drops the event. `sr2es.py` would take the
+      201 as acceptance and delete the burst, so the data would be lost with
+      no error anywhere. Core routes on the exact tag `wiresploit.events`, so
+      a typo or a trailing slash loses data the same way; only the exact path
+      is safe.
+    - **No default:** the old default was one team machine's address. A Node
+      that has not been configured must not send events to someone else's
+      machine.
+    - **Batching:** one request per event meant one HTTP round trip per
+      decoded message; one request per burst is the common case now. The burst
+      is already the shipper's unit of work, since its files are kept or
+      deleted together, so it is accepted or retried as a whole. Sending a
+      batch again after Fluent Bit accepted it is safe: Elasticsearch indexes
+      each event under its `event_id` as `_id` with the `index` operation, so
+      the resend overwrites the same document.
+    - **512 KiB:** half the HTTP input's 1 MiB `Buffer_Max_Size` in
+      `core/fluent-bit/fluent-bit.conf`, which leaves headroom; one event can
+      carry 64 KiB of payload hex.
+    - **`Idempotency-Key`:** Fluent Bit ignores it. `event_id` is what makes a
+      resend idempotent.
 - **Date:** 2026-11-28.

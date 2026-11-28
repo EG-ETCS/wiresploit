@@ -42,7 +42,7 @@ Then on the Pi: `<install_dir>/scripts/setup_pi.sh`, and
 - `node/AGENTS.md`: build and test, critical capture-path constraints,
   conventions, file map. Read it before changing the capture path.
 - `docs/03_Documentation/Node/` on the docs site:
-  - `capture_guide.md`: build, install, usage, Elasticsearch export.
+  - `capture_guide.md`: build, install, usage, Fluent Bit forwarding.
   - `monitor_mode.md`: recording only the bursts on a bus.
   - `cheatsheet.md`: day-to-day commands.
   - `findings_report.md`: every measurement.

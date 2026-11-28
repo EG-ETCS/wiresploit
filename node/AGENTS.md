@@ -21,7 +21,7 @@ A Node is the device attached to the DUT. It has two functions:
   started; the folder is a placeholder.
 
 Around the C core: live UART listening (`--stream` and `uart-listen`), unbounded
-and monitor recording (`src/record.c`), the Elasticsearch exporter
+and monitor recording (`src/record.c`), the Fluent Bit HTTP exporter
 (`node/exporter/sr2es.py`), and a Flask capture test page
 (`node/capture/tools/web_ui/`). The test page is a **local Pi testing tool
 only**. Real capture commands will come from Core, so don't build product
@@ -110,10 +110,20 @@ machine-specific path in code, scripts or docs.
   working.
 - **`node.conf`** in the Node root holds every per-machine setting as plain
   `KEY=value` lines. It is parsed, never executed, and is gitignored. Copy it
-  from `node/node.conf.example`, which documents each key. It may hold
-  credentials, so keep it at mode 600.
+  from `node/node.conf.example`, which documents each key. Keep it at mode 600.
 - **Precedence**, highest first: command-line flag > environment variable >
   `node.conf` > built-in default.
+- `FLUENT_BIT_URL` is the Pi's Fluent Bit HTTP input URL, for example
+  `http://<core-host>:9880/wiresploit.events`. It has no default. The path is
+  the Fluent Bit tag and must be exactly `/wiresploit.events`
+  (`FLUENT_BIT_TAG`, defined once each in `sr2es.py`, `web_ui/args.py` and
+  `src/shipper.c`): any other path, a trailing slash included, gets a tag Core
+  does not route, and Fluent Bit answers 201 and drops the event. So
+  `sr2es.py` rejects the URL and `pi5la` leaves forwarding off. In `node.conf`
+  the last `FLUENT_BIT_URL` line wins, in C as in Python and shell. Environment overrides `node.conf`, and the
+  `--fluent-bit-url` flag overrides both. An empty flag
+  (`--fluent-bit-url=`) turns forwarding off for that run even when a URL is
+  configured; the test page passes it when its forwarding switch is off.
 - Relative paths in `node.conf` resolve against the Node root.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given
   with `--sr2es PATH`; `sr2es.py` next to its own binary (the build folder);
@@ -140,7 +150,7 @@ which the kernel relays to RP1 firmware over PCIe. That round trip takes about
 RP1 silicon:  GPIO 2–9 → PIO state machine (in pins, 8) → RX FIFO → DMA
 Linux kernel: rp1-pio driver, /dev/pio0, cyclic DMA, FDEBUG register
 Userspace:    pi5la (C11) + piolib
-On top:       web_ui/app.py (Flask) · sigrok-cli / PulseView · exporter/sr2es.py → Elasticsearch
+On top:       web_ui/app.py (Flask) · sigrok-cli / PulseView · exporter/sr2es.py → Fluent Bit on Core
 ```
 
 CMake targets (`node/capture/CMakeLists.txt`):
@@ -185,7 +195,7 @@ the findings report (`docs/03_Documentation/Node/findings_report.md`).
    `la8_trig` references (`capture_selftest_programs`). Keep the `.pio` files
    and the runtime encoder in sync.
 8. **Kernel 6.18 or newer** is required for cyclic DMA.
-9. **Nothing slow may run inside `burst_close()`.** Live export spawns
+9. **Nothing slow may run inside `burst_close()`.** Live forwarding spawns
    `sr2es` (`shipper.c`, `posix_spawn`) and never waits for it until teardown:
    a `sigrok-cli` run or a stalled HTTP POST in the capture path overruns the
    four-period ring. One shipper runs at a time; a burst that closes while it
@@ -236,22 +246,33 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 - `web_ui/args.py`, `exporter/sr2es.py` and `lib/node_config.py` have their own
   tests (`web_ui/tests/test_args.py`, `exporter/tests/test_sr2es.py`,
   `lib/tests/test_node_config.py`). Keep them passing.
-- **No credential ever reaches an argv or a form field.** Credentials
-  (`ES_API_KEY`, or `ES_USER` and `ES_PASSWORD`) come from the environment or
-  from `node.conf`, and the environment wins. At startup, `sr2es.py` and the
-  test page call `NodeConfig.export_es_credentials()` (`lib/node_config.py`),
-  which copies the `node.conf` values into the process environment only where
-  the environment does not already have them. The test page passes its
-  environment to the `pi5la` it spawns, and the `sr2es` that `pi5la` spawns
-  loads `node.conf` from its own location, so a shipped burst gets `node.conf`
-  credentials too. `test_args.py` asserts nothing secret can be forwarded.
+- `FLUENT_BIT_URL` is loaded by `pi5la` from CLI, environment or `node.conf`;
+  `sr2es.py` uses the same precedence. Elasticsearch credentials and index
+  settings stay on the Core PC. No direct Elasticsearch client or credentials
+  remain in the Node exporter.
+- `sr2es.py` sends each burst's events as **one JSON array per HTTP request**,
+  split into several requests only when one would pass
+  `FLUENT_BIT_MAX_REQUEST_BYTES` (512 KiB, half the Fluent Bit input's 1 MiB
+  buffer). Never split an event across requests. A burst counts as accepted
+  only when every request got a 2xx answer; any failure keeps its `.sr` and
+  `.ndjson`, and the whole burst is sent again later. That resend is safe
+  because Elasticsearch indexes each event under its `event_id`. There is no
+  `Idempotency-Key` header: Fluent Bit ignores it. See D-27 in `decisions.md`.
+- `sr2es.py` fsyncs each `.ndjson` before renaming it. A sweep that finds an
+  empty or unparsable `.ndjson` beside its `.sr` decodes the `.sr` again rather
+  than marking the burst shipped with 0 events. A re-shipped burst decodes at
+  its sidecar's baud and channel. A sidecar that cannot be parsed fails only
+  that burst for that sweep.
 - `web_ui/args.py` has two protocol lists with similar names and different
   jobs: `PROTOCOLS` (uart, i2c, spi) picks a **sigrok decoder** for the live and
   decode views; `SHIP_PROTOCOLS` (uart, raw) matches `sr2es.py`'s table and
-  decides what a **shipped document** looks like.
+  decides what a **forwarded event** looks like.
 - `sr2es.py` documents have a **flat `psf`**: a common core plus the declared
   protocol's fields, no sub-objects. A new protocol is a `PROTOCOLS` entry and
   must not shadow a core field name; an import-time assert enforces this.
+- `sr2es.py` timestamps are UTC ISO 8601 with zero-padded date/time fields and
+  nine fractional digits. Validate timestamps before HTTP forwarding; never
+  replace an invalid capture timestamp with the current time.
 - New hardware behaviour should be verifiable by loopback (generator → a
   channel), so it can be checked without an external target.
 - Usage examples and docs write commands as `<install_dir>/bin/…` and hosts as
@@ -273,14 +294,14 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 | Drop check | `capture/src/fdebug.c/.h` | Read and clear FDEBUG RXSTALL through READ_HW / WRITE_HW |
 | PIO builder | `capture/src/progbuild.c/.h` | Encode `in` / `wait` opcodes at run time, parse triggers |
 | Recording | `capture/src/record.c/.h`, `burst.c/.h`, `idle.c/.h` | Unbounded, monitor and silence-timeout capture, burst gating, arrival timestamps |
-| Live export | `capture/src/shipper.c/.h` | Spawn `sr2es` per burst, outside the capture path |
+| Live forwarding | `capture/src/shipper.c/.h` | Spawn `sr2es` per burst, outside the capture path |
 | Output | `capture/src/srzip.c/.h`, `srwriter.c/.h` | Build and stream sigrok `.sr` files (libzip) |
 | Unpack | `capture/src/unpack.c/.h` | Packed word → 1 byte per sample (measured bit map) |
 | Support | `capture/src/analyze.c/.h`, `generator.c/.h`, `util.c/.h` | Run-length checks, test signal, rate and divider maths |
 | PIO | `capture/pio/*.pio` | Capture, triggered capture, generator programs |
 | Tools | `capture/tools/ratesweep.c`, `bitprobe.c`, `fdebugtest.c`, `uart-listen.sh`, `test_pi.sh` | Rate sweep, bit-order finder, stall check, live decode, Pi hardware tests |
 | Test page | `capture/tools/web_ui/` | Flask page that runs `pi5la` as a subprocess. Local testing only, no authentication |
-| Exporter | `exporter/sr2es.py` | Decode with sigrok-cli, build documents, send to Elasticsearch |
+| Exporter | `exporter/sr2es.py` | Decode with sigrok-cli, build stable-ID events, forward to Fluent Bit |
 | Tests | `capture/tests/unit/`, `capture/tests/integration/`, `*/tests/` | C and Python unit tests, sample-based integration tests |
 | Actions | `actions/README.md` | Placeholder for the Actions function |
 
@@ -289,7 +310,7 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 All Node docs are on the MkDocs site under `docs/03_Documentation/Node/`:
 
 - `index.md`: overview, status, pin map summary.
-- `capture_guide.md`: build, install, usage, Elasticsearch export, test page,
+- `capture_guide.md`: build, install, usage, Fluent Bit forwarding, test page,
   design notes.
 - `monitor_mode.md`: `--monitor` in full.
 - `cheatsheet.md`: day-to-day commands.
@@ -306,11 +327,11 @@ All Node docs are on the MkDocs site under `docs/03_Documentation/Node/`:
 ## Status
 
 M0–M7 are verified on Pi 5 hardware, plus live listening, unbounded and monitor
-capture, the silence timeout and the Elasticsearch export. Open: the PulseView
-visual check (M6), an external target through the 74LVC245 buffer, M8 (RLE and
-pre-trigger ring buffer, skipped by agreement), and a Pi run of live per-burst
-shipping (`--es-url`), which so far is covered only by host tests and a stub
-cluster.
+capture and the silence timeout. The Fluent Bit forwarding path has host tests
+but has not yet been exercised on a Pi against the Core PC deployment. Open:
+the PulseView visual check (M6), an external target through the 74LVC245
+buffer, M8 (RLE and pre-trigger ring buffer, skipped by agreement), and the
+Core output integration after its ingestion interface is defined.
 
 ## Using this file as a template
 

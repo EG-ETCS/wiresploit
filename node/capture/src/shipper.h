@@ -1,13 +1,13 @@
 /**
  * @file shipper.h
- * @brief Handing finished bursts to node/exporter/sr2es.py while the capture keeps running.
+ * @brief Hand finished bursts to node/exporter/sr2es.py while capture continues.
  *
  * Monitor mode finalises a burst-NNNN.sr the moment a burst ends, but nothing
  * used to read it until the whole session was stopped, so a run that watches a
  * bus for hours delivered nothing until it was killed. This spawns a shipper
  * for each burst instead.
  *
- * Decoding and uploading must never happen in the capture path: a piolib call
+ * Decoding and forwarding must never happen in the capture path: a piolib call
  * is a PCIe round trip and the DMA ring is only four periods deep, so a
  * sigrok-cli run or a stalled HTTP POST inside burst_close() would drop
  * samples. So the shipper is always a separate process, and never waited for
@@ -22,18 +22,21 @@
 #define PI5LA_SHIPPER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <sys/types.h>
 
 #include "record.h"
 
 /** Shipper state. Set up with shipper_init(). */
 typedef struct {
-    /** False when no --es-url was given. */
+    /** False when FLUENT_BIT_URL is unset, unusable or has the wrong tag path. */
     bool enabled;
     /** The recording options (URL, index, script path, labels). */
     const record_opts_t *opts;
     /** Resolved sr2es.py. */
     char script[512];
+    /** Resolved Fluent Bit HTTP input URL. */
+    char fluent_bit_url[1024];
     /** The monitor directory. */
     char dir[512];
     /** GPIO of channel 0, so sr2es names channels right. */
@@ -50,8 +53,11 @@ typedef struct {
  * Resolves sr2es.py and validates the options.
  *
  * A missing script is an error here, at startup, rather than a silent failure
- * once per burst. With opts->es_url unset this disables the shipper and
- * returns 0, so callers need no special case.
+ * once per burst. The URL precedence is command line, environment, then
+ * node.conf. With no configured URL, a URL that does not fit the 1024-byte
+ * buffer, one that fails shipper_url_is_usable(), or one whose path is not
+ * exactly /wiresploit.events (Fluent Bit would drop those events), this
+ * prints one warning, disables forwarding and returns 0.
  *
  * @param s         Shipper to initialise.
  * @param opts      Recording options; must outlive the shipper.
@@ -61,6 +67,47 @@ typedef struct {
  */
 int shipper_init(shipper_t *s, const record_opts_t *opts, record_stats_t *stats,
                  unsigned base_gpio);
+
+/**
+ * Reads FLUENT_BIT_URL from a node.conf file.
+ *
+ * The last FLUENT_BIT_URL line wins, as in node_config.py and
+ * scripts/lib/config.sh. Matching outer quotes are removed. A line longer
+ * than 2047 bytes, or one holding a NUL byte, is skipped whole; if its key is
+ * FLUENT_BIT_URL, the result is -1, since that URL cannot fit.
+ *
+ * @param path Path of the node.conf file.
+ * @param url  Receives the value; set to "" unless the result is 1.
+ * @param size Size of @p url in bytes.
+ * @return 1 when found and it fits, 0 when the file or the key is missing,
+ *         -1 when the last FLUENT_BIT_URL value does not fit in @p url.
+ */
+int shipper_config_url(const char *path, char *url, size_t size);
+
+/**
+ * Checks the parts of a Fluent Bit URL that sr2es.py also checks.
+ *
+ * pi5la refuses a URL here, at startup, that every sr2es run would reject, so
+ * it never reports forwarding while each shipper run fails.
+ *
+ * @param url The URL.
+ * @return True for an http:// or https:// URL with a non-empty host, no
+ *         credentials, a port (if any) of 1 to 65535, and no whitespace,
+ *         '<' or '>'.
+ */
+bool shipper_url_is_usable(const char *url);
+
+/**
+ * Checks that a Fluent Bit URL's path is exactly /wiresploit.events.
+ *
+ * Fluent Bit's HTTP input takes the record tag from the path, and Core routes
+ * on that one tag. A missing path, a typo, a trailing slash, an extra segment,
+ * a query or a fragment all give a tag no output matches.
+ *
+ * @param url The URL.
+ * @return True when everything after the host is "/wiresploit.events".
+ */
+bool shipper_url_has_wiresploit_tag(const char *url);
 
 /**
  * A burst just closed. Never blocks; failures warn and are not fatal.

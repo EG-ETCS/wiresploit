@@ -12,6 +12,7 @@
 
 #include "check.h"
 #include "record.h"
+#include "shipper.h"
 
 #define PERIOD_WORDS 1024                       /* 4096 samples at 8 channels */
 #define PERIOD_SAMPLES (PERIOD_WORDS * 4)
@@ -280,7 +281,7 @@ int main(void)
     CHECK(stat(path, &fst) != 0);                   /* the tombstone's number is not retaken */
     rm_dir(dir);
 
-    /* --- the declared protocol is recorded, and no --es-url ships nothing -- */
+    /* --- the declared protocol is recorded, and no forwarding URL ships nothing -- */
     memcpy(dir, dir_template, sizeof(dir));
     CHECK(mkdtemp(dir) != NULL);
     opts.monitor_dir = dir;
@@ -290,7 +291,7 @@ int main(void)
     g_pattern = "..x..";
     CHECK(record_run((PIO)0, &cfg, &opts, &st, &sres) == 0);
     CHECK(st.bursts == 1);
-    CHECK(st.shipped == 0 && st.ship_deferred == 0);    /* no --es-url, no shipper */
+    CHECK(st.shipped == 0 && st.ship_deferred == 0);    /* no URL, no shipper */
 
     snprintf(path, sizeof(path), "%s/burst-0001.sr.meta.json", dir);
     index = slurp(path, NULL);
@@ -303,6 +304,106 @@ int main(void)
     }
     opts.protocol = NULL;
     opts.baud = 0;
+
+    /* --- only http(s)://host[:port]/wiresploit.events turns forwarding on - */
+    {
+        static const char *const refused[] = {
+            "http://fluent-bit.example:9880",
+            "http://fluent-bit.example:9880/",
+            "http://fluent-bit.example:9880/wiresploit.evnts",     /* typo */
+            "http://fluent-bit.example:9880/wiresploit.events/",   /* trailing / */
+            "http://fluent-bit.example:9880/wiresploit.events/x",  /* extra segment */
+            "http://fluent-bit.example:9880//wiresploit.events",
+            "http://fluent-bit.example:9880/wiresploit.events?a=1",
+            "http://fluent-bit.example:9880/wiresploit.events#a",
+            "ftp://fluent-bit.example:9880/wiresploit.events",     /* scheme */
+            "fluent-bit.example:9880/wiresploit.events",
+            "http:///wiresploit.events",                           /* empty host */
+            "http://:9880/wiresploit.events",
+            "http://fluent-bit.example:9880/wiresploit .events",   /* whitespace */
+            "http://fluent-bit.example:9880/wiresploit.events\n",
+            "http://user:pw@fluent-bit.example:9880/wiresploit.events",
+            "http://fluent-bit.example:99999/wiresploit.events",
+            "http://fluent-bit.example:bad/wiresploit.events",
+        };
+        static const char *const accepted[] = {
+            "http://fluent-bit.example:9880/wiresploit.events",
+            "https://fluent-bit.example/wiresploit.events",
+            "http://[::1]:9880/wiresploit.events",
+        };
+        char *long_url;
+        shipper_t ship;
+        size_t i;
+
+        opts.sr2es_path = "/bin/true";
+        for (i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+            opts.fluent_bit_url = refused[i];
+            CHECK(shipper_init(&ship, &opts, NULL, 2) == 0 && !ship.enabled);
+        }
+        for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
+            opts.fluent_bit_url = accepted[i];
+            CHECK(shipper_init(&ship, &opts, NULL, 2) == 0 && ship.enabled);
+        }
+
+        /* Longer than the 1024-byte buffer: snprintf would have cut it to
+           something else, so it is refused rather than forwarded to. */
+        long_url = malloc(1200);
+        CHECK(long_url != NULL);
+        if (long_url) {
+            memset(long_url, 'a', 1199);
+            long_url[1199] = '\0';
+            memcpy(long_url, "http://", 7);
+            memcpy(long_url + 1199 - 18, "/wiresploit.events", 18);
+            opts.fluent_bit_url = long_url;
+            CHECK(shipper_init(&ship, &opts, NULL, 2) == 0 && !ship.enabled);
+            free(long_url);
+        }
+        opts.fluent_bit_url = NULL;
+        opts.sr2es_path = NULL;
+    }
+
+    /* --- node.conf: the last FLUENT_BIT_URL wins, long lines are skipped -- */
+    {
+        char conf[] = "/tmp/pi5la_conf_XXXXXX";
+        char url[1024];
+        FILE *f;
+        int i;
+
+        fd = mkstemp(conf);
+        CHECK(fd >= 0);
+        f = fdopen(fd, "w");
+        CHECK(f != NULL);
+        fputs("FLUENT_BIT_URL=http://first.example:9880/wiresploit.events\n", f);
+        fputs("FLUENT_BIT_URL=\"http://last.example:9880/wiresploit.events\"\n", f);
+        /* A comment longer than the line limit whose tail looks like a setting:
+           reading it in chunks would have taken the tail as a new line. */
+        fputc('#', f);
+        for (i = 0; i < 2100; i++)
+            fputc('x', f);
+        fputs("FLUENT_BIT_URL=http://tail.example:9880/wiresploit.events\n", f);
+        fclose(f);
+        CHECK(shipper_config_url(conf, url, sizeof(url)) == 1);
+        CHECK(strcmp(url, "http://last.example:9880/wiresploit.events") == 0);
+
+        /* A FLUENT_BIT_URL line that cannot fit is reported, not replaced by
+           the older value. */
+        f = fopen(conf, "a");
+        CHECK(f != NULL);
+        fputs("FLUENT_BIT_URL=http://", f);
+        for (i = 0; i < 1100; i++)
+            fputc('a', f);
+        fputs("/wiresploit.events\n", f);
+        fclose(f);
+        CHECK(shipper_config_url(conf, url, sizeof(url)) == -1 && url[0] == '\0');
+
+        f = fopen(conf, "w");
+        CHECK(f != NULL);
+        fputs("# nothing here\nSIGROK_CLI=sigrok-cli\n", f);
+        fclose(f);
+        CHECK(shipper_config_url(conf, url, sizeof(url)) == 0);
+        unlink(conf);
+        CHECK(shipper_config_url(conf, url, sizeof(url)) == 0);
+    }
     rm_dir(dir);
 
     /* --- continuous with a silence timeout ------------------------------- */

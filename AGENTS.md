@@ -32,12 +32,14 @@ It has two kinds of part:
 | `docs/` | The MkDocs site, configured by `mkdocs.yml` |
 | `docs/01_Requirements/` | BRD, system requirements, System Architecture. BR IDs come from here |
 | `docs/02_Engineering/` | Coding rules, design system, agent context, testing |
+| `docs/03_Documentation/Core/` | Core-side Fluent Bit deployment guide |
 | `docs/03_Documentation/Node/` | Node docs: capture guide, monitor mode, findings, decisions |
 | `node/` | Node code. Read `node/AGENTS.md` before changing it |
 | `node/capture/` | Capture function: the pi5la C core, its tools and the local test page |
-| `node/exporter/` | `sr2es.py`: decodes captures and sends them to Elasticsearch |
+| `node/exporter/` | `sr2es.py`: decodes captures and forwards events to Fluent Bit |
 | `node/actions/` | Actions function (placeholder, not started) |
 | `node/scripts/` | Setup, test, build, deploy and docs scripts |
+| `core/fluent-bit/` | Fluent Bit deployment configuration for the Core PC |
 | `.devcontainer/node/` | Dev container for Node work |
 | `AGENTS.local.md.example` | Template for your personal, gitignored agent notes |
 

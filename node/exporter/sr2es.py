@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-Turn captures into Elasticsearch documents for the wiresploit-poc1 index.
+Decode captures and forward event documents to Fluent Bit.
 
 Module: sr2es
-Purpose: Decode pi5la captures and ship them to Elasticsearch as documents.
+Purpose: Decode pi5la captures and forward event documents to Fluent Bit.
 Owner: node
 
     capture (.sr, or a monitor session directory)
         -> decode with sigrok-cli, or none at all for --protocol raw
         -> events grouped into messages by idle gap
         -> one document per message, written as NDJSON
-        -> optional _bulk upload
+        -> optional HTTP forwarding to Fluent Bit: each burst's events as one
+           JSON array per request, split only above FLUENT_BIT_MAX_REQUEST_BYTES
 
 The protocol is declared by whoever ran the capture, never guessed here: pi5la
 records it in each burst's sidecar, and --protocol says it for a capture made
@@ -37,23 +38,31 @@ carries integer nanoseconds so a timestamp is not rounded to the ~240 ns a
 double can hold at today's epoch values.
 
     --ship DIR  is how pi5la hands over a burst the instant it closes: it takes
-    whatever in DIR has not been shipped yet, decodes and uploads it, deletes
-    what was confirmed, and leaves the rest for the next sweep to retry.
+    whatever in DIR has not been acknowledged yet, decodes and forwards it,
+    deletes what Fluent Bit accepted, and leaves the rest for another retry.
 
-Credentials are never read from the command line: set ES_API_KEY, or ES_USER
-and ES_PASSWORD, in the environment or in node.conf (the environment wins).
---es-url and --sigrok default to ES_URL and SIGROK_CLI from node.conf.
+A burst's events go to Fluent Bit as one JSON array per request, which its HTTP
+input turns into one record per element. A burst whose array would pass
+FLUENT_BIT_MAX_REQUEST_BYTES is split into several requests, in event order;
+an event is never split. A burst counts as accepted only when every request got
+a 2xx answer. If one fails, the whole burst is sent again later, which is safe:
+Elasticsearch indexes each event under its event_id.
+
+FLUENT_BIT_URL is read from the environment or node.conf, with the command-line
+flag taking precedence. Elasticsearch credentials and indexing stay on Core.
 
 Examples:
 
     sr2es.py capture.sr --baud 115200
-    sr2es.py captures/mon-test --channel 0 --es-url https://es.example:9200
-    sr2es.py --ship captures/mon-test --es-url https://es.example:9200
+    sr2es.py captures/mon-test --channel 0
+    sr2es.py --ship captures/mon-test --fluent-bit-url "http://<core-host>:9880/wiresploit.events"
 """
 
 import argparse
 import datetime
 import glob
+import hashlib
+import http.client
 import json
 import os
 import re
@@ -61,9 +70,9 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-INDEX = "wiresploit-poc1"
 PROTOCOL = "UART"            # uppercase, like the "TCP" documents in the index
 EVENT_TYPE = "onboard"       # what the index's existing UART documents use
 DEFAULT_UART_TYPE = "TTL-3V3"   # what the 74LVC245 buffer feeds the Pi
@@ -71,7 +80,19 @@ MAX_PAYLOAD_HEX = 64 * 1024      # 32 kB of bytes; longer messages are truncated
 MAX_TEXT = 2000                  # psf.text stays well under the 8191 ignore_above
 DEFAULT_GAP_BYTES = 10.0         # idle byte-times that end a message
 STALE_LOCK_S = 600               # a lock older than this was left by a dead shipper
-SHIPPED_LOG = "shipped.ndjson"   # audit trail of what actually reached the cluster
+SHIPPED_LOG = "shipped.ndjson"   # audit trail of events accepted by Fluent Bit
+# The tag Core's Fluent Bit routes on (core/fluent-bit/fluent-bit.conf). Its
+# HTTP input takes the tag from the URL path, so the path must be exactly this.
+FLUENT_BIT_TAG = "wiresploit.events"
+FLUENT_BIT_URL_HINT = (
+    "FLUENT_BIT_URL must end with /%s, the tag Core's Fluent Bit routes on, "
+    "for example http://<core-host>:9880/%s" % (FLUENT_BIT_TAG, FLUENT_BIT_TAG))
+FLUENT_BIT_TIMEOUT_S = 15
+FLUENT_BIT_RETRIES = 3          # attempts per request, the first one included
+# Largest JSON array per request. Fluent Bit's HTTP input buffer is 1 MiB
+# (Buffer_Max_Size 1M) and one event can carry 64 KiB of payload hex.
+FLUENT_BIT_MAX_REQUEST_BYTES = 512 * 1024
+RETRY_BASE_SECONDS = 0.5
 
 # psf keys every document carries, whatever the protocol. A protocol's own
 # fields sit beside these, flat, so nothing here may be shadowed.
@@ -98,12 +119,24 @@ ANNOTATION_RE = re.compile(
     r"(?:(?P<cls>[a-z][\w-]*):\s+)?(?P<text>.*)$")
 HEX_RE = re.compile(r"\b[0-9A-Fa-f]{2}\b")
 ERROR_TEXT_RE = re.compile(r"error|break|parity|framing", re.I)
+UTC_TIMESTAMP_RE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,9})?Z$")
 
 
 class Error(Exception):
-    """Raised for any failure sr2es reports and exits on: bad input, sigrok, upload."""
+    """Raised for bad input, decoder failures, or forwarding errors."""
 
-    pass
+    def __init__(self, message, retryable=False):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Treat redirects as rejection so they cannot masquerade as acceptance."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 # --------------------------------------------------------------------------
@@ -330,10 +363,30 @@ def epoch_nanos(epoch_seconds):
 
 
 def iso_nanos(nanos):
-    """date_nanos wants an ISO-8601 string; keep all nine digits."""
+    """Return a zero-padded UTC ISO-8601 timestamp with nanosecond precision."""
     whole, rest = divmod(int(nanos), 1000000000)
     stamp = datetime.datetime.fromtimestamp(whole, datetime.timezone.utc)
-    return "%s.%09dZ" % (stamp.strftime("%Y-%m-%dT%H:%M:%S"), rest)
+    value = "%04d-%02d-%02dT%02d:%02d:%02d.%09dZ" % (
+        stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second,
+        rest)
+    return validate_timestamp(value)
+
+
+def validate_timestamp(timestamp):
+    """Validate a zero-padded UTC ISO-8601 timestamp accepted by date_nanos.
+
+    Timestamps are not repaired or replaced. Invalid values fail before an
+    event is sent, preserving the source time and the local retry files.
+    """
+    if not isinstance(timestamp, str) or not UTC_TIMESTAMP_RE.fullmatch(timestamp):
+        raise Error(
+            "timestamp must be UTC ISO 8601 with zero-padded date/time fields, "
+            "up to 9 fractional digits, and a trailing Z; got %r" % timestamp)
+    try:
+        datetime.datetime.strptime(timestamp[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError as e:
+        raise Error("invalid UTC timestamp %r: %s" % (timestamp, e))
+    return timestamp
 
 
 def printable(payload):
@@ -416,6 +469,7 @@ class ProtocolSpec:
 
 
 def _uart_decode(path, opts):
+    # documents_for sets opts.channel and opts.baud from the burst's sidecar.
     return decode_uart(path, opts.channel, opts.baud, opts.base_gpio, opts.sigrok)
 
 
@@ -483,7 +537,7 @@ def build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None):
     if spec.name == "UART":
         psf["framing_error"] = bool(errors)
 
-    return {
+    document = {
         "timestamp": iso_nanos(start_ns + int(round(first["start"] * 1e9 / rate_hz))),
         "event_type": EVENT_TYPE,
         "protocol": spec.name,
@@ -492,6 +546,8 @@ def build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None):
         "payload_hex": hex_payload,
         "psf": psf,
     }
+    document["event_id"] = stable_event_id(document)
+    return document
 
 
 def build_raw_document(start_ns, rate_hz, opts, extra_psf, samples):
@@ -517,7 +573,7 @@ def build_raw_document(start_ns, rate_hz, opts, extra_psf, samples):
     # An undecoded burst is timestamped at its first edge when one was recorded:
     # the pre-roll means the file itself starts earlier than the traffic.
     first_edge = extra_psf.get("first_edge_time_ns")
-    return {
+    document = {
         "timestamp": iso_nanos(int(first_edge) if first_edge else start_ns),
         "event_type": EVENT_TYPE,
         "protocol": spec.name,
@@ -525,15 +581,34 @@ def build_raw_document(start_ns, rate_hz, opts, extra_psf, samples):
         "length_bytes": 0,
         "psf": psf,
     }
+    document["event_id"] = stable_event_id(document)
+    return document
+
+
+def stable_event_id(document):
+    """Return a deterministic ID for this event's current document contents."""
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def documents_for(path, opts):
     """Every document a capture yields, in burst then sample order."""
+    flag_channel, flag_baud = opts.channel, opts.baud
+    try:
+        return _documents_for(path, opts, flag_channel, flag_baud)
+    finally:
+        # A sweep calls this once per burst with the same opts, so one burst's
+        # sidecar must not become the next burst's default.
+        opts.channel, opts.baud = flag_channel, flag_baud
+
+
+def _documents_for(path, opts, flag_channel, flag_baud):
+    """documents_for's loop; flag_channel and flag_baud are the defaults."""
     docs = []
-    flag_channel = opts.channel
     for sr_path, start_ns, rate_hz, extra in load_meta(path):
         opts.current_file = sr_path
         opts.channel = flag_channel     # one burst's sidecar must not set the next's
+        opts.baud = flag_baud
 
         # A burst records the protocol it was captured under. Trust that over
         # the command line: the flag may just be a sweep's default, while the
@@ -550,6 +625,10 @@ def documents_for(path, opts):
         spec = PROTOCOLS[declared]
         if extra.get("_decode_channel") is not None:
             opts.channel = int(extra["_decode_channel"])
+        # The baud the burst was captured at, like its channel, beats the flag:
+        # a sweep's --baud is only a default.
+        if extra.get("_baud"):
+            opts.baud = int(extra["_baud"])
 
         if spec.decode is None:
             samples = extra.get("_samples") or 0
@@ -565,92 +644,275 @@ def documents_for(path, opts):
     return docs
 
 
-def write_ndjson(docs, path, index=INDEX):
-    """
-    Bulk format: an action line, then the document, for each doc.
+def write_ndjson(docs, path):
+    """Write one event document per line, atomically, for retries and audit.
 
-    Written through a temporary file, so a shipper killed mid-write never
-    leaves a half-file that the next sweep would upload as if it were whole.
+    The file is flushed to disk before it is renamed into place, and the
+    folder after, so a power cut cannot leave an empty or partial .ndjson
+    under the final name: the shipper would read it as a decoded burst.
+
+    Args:
+        docs: Event documents; a missing event_id is filled in.
+        path: Where the file goes.
+
+    Returns:
+        The path written.
     """
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         for doc in docs:
-            f.write(json.dumps({"create": {"_index": index}}) + "\n")
+            doc.setdefault("event_id", stable_event_id(doc))
             f.write(json.dumps(doc) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
+    fsync_directory(os.path.dirname(path) or ".")
     return path
 
 
-# --------------------------------------------------------------------------
-# upload
+def fsync_directory(directory):
+    """Flush a folder's entries to disk, so a rename in it survives a power cut.
 
-
-def auth_header():
-    """Credentials come from the environment, never the command line."""
-    api_key = os.environ.get("ES_API_KEY")
-    if api_key:
-        return "ApiKey " + api_key
-    user, password = os.environ.get("ES_USER"), os.environ.get("ES_PASSWORD")
-    if user and password:
-        import base64
-        return "Basic " + base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
-    return None
-
-
-def bulk_upload(ndjson_path, es_url, index=INDEX, timeout=120, insecure=False):
-    """POST a bulk file to the cluster's _bulk endpoint.
-
-    Credentials come from auth_header(). The index is named in the file's
-    action lines, so ``index`` is not sent separately.
+    Best effort: some platforms and file systems refuse to open or sync a
+    folder, and that is ignored.
 
     Args:
-        ndjson_path: Bulk file written by write_ndjson().
-        es_url: Elasticsearch base URL.
-        index: Index name (unused; kept for callers).
-        timeout: Request timeout, in seconds.
-        insecure: Skip TLS certificate checks.
-
-    Returns:
-        ``(result, failed)``: the parsed _bulk response, and the items it
-        rejected.
-
-    Raises:
-        Error: If the cluster cannot be reached or answers with an HTTP error.
+        directory: The folder to sync.
     """
-    url = es_url.rstrip("/") + "/_bulk"
-    with open(ndjson_path, "rb") as f:
-        body = f.read()
-    request = urllib.request.Request(url, data=body, method="POST")
-    request.add_header("Content-Type", "application/x-ndjson")
-    auth = auth_header()
-    if auth:
-        request.add_header("Authorization", auth)
-    context = None
-    if insecure and url.startswith("https"):
-        import ssl
-        context = ssl._create_unverified_context()
     try:
-        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
-            result = json.loads(response.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as e:
-        raise Error("%s returned %d: %s" % (url, e.code,
-                                            e.read().decode("utf-8", "replace")[:400]))
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        raise Error("cannot reach %s: %s" % (url, e))
-
-    failed = [item for item in result.get("items", [])
-              if item.get("create", {}).get("status", 200) >= 300]
-    return result, failed
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 # --------------------------------------------------------------------------
-# shipping a live monitor session
+# Fluent Bit HTTP forwarding
+
+
+def validate_fluent_bit_url(url):
+    """Validate the HTTP(S) endpoint used by Fluent Bit's HTTP input."""
+    if not url or any(char.isspace() for char in url) or "<" in url or ">" in url:
+        raise Error("FLUENT_BIT_URL must be a complete http:// or https:// URL")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError as e:
+        raise Error("invalid FLUENT_BIT_URL: %s" % e)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise Error("FLUENT_BIT_URL must include http(s):// and a host")
+    if parsed.username or parsed.password:
+        raise Error("FLUENT_BIT_URL must not contain credentials")
+    if port is not None and not 1 <= port <= 65535:
+        raise Error("FLUENT_BIT_URL port must be between 1 and 65535")
+    if parsed.query or parsed.fragment or "?" in url or "#" in url:
+        raise Error("FLUENT_BIT_URL must not contain a query or fragment")
+    # Fluent Bit's HTTP input takes the record tag from the path, and Core
+    # routes on one exact tag. Any other path (none, a typo, a trailing slash)
+    # gets a tag no output matches: Fluent Bit answers 201 and drops the event.
+    if parsed.path != "/" + FLUENT_BIT_TAG:
+        raise Error(FLUENT_BIT_URL_HINT)
+    return url
+
+
+def encode_event(event):
+    """Encode one event exactly as it appears inside a request's JSON array.
+
+    Args:
+        event: The event document.
+
+    Returns:
+        The compact JSON text of the event, as UTF-8 bytes.
+    """
+    return json.dumps(event, separators=(",", ":")).encode("utf-8")
+
+
+def batch_events(events, max_bytes=None):
+    """Split events into request-sized batches, in event order.
+
+    A batch is sent as one compact JSON array, so its size is the encoded
+    events plus one comma between each pair and the two brackets. An event is
+    never split: one larger than the cap goes alone in its own batch.
+
+    Args:
+        events: Event documents, in the order they must be sent.
+        max_bytes: Largest encoded array per batch. None uses
+            FLUENT_BIT_MAX_REQUEST_BYTES.
+
+    Returns:
+        A list of non-empty lists of events.
+    """
+    if max_bytes is None:
+        max_bytes = FLUENT_BIT_MAX_REQUEST_BYTES
+    batches = []
+    current = []
+    current_bytes = 2  # the "[" and "]" around the array
+    for event in events:
+        size = len(encode_event(event))
+        added = size + (1 if current else 0)  # a comma before every later event
+        if current and current_bytes + added > max_bytes:
+            batches.append(current)
+            current = []
+            current_bytes = 2
+            added = size
+        current.append(event)
+        current_bytes += added
+    if current:
+        batches.append(current)
+    return batches
+
+
+def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
+                   urlopen=None):
+    """POST events as one JSON array and require a 2xx answer from Fluent Bit.
+
+    Fluent Bit's HTTP input turns each element of the array into one record.
+    Every timestamp is validated and every missing event_id is filled in before
+    anything is sent. There is no Idempotency-Key header: Fluent Bit ignores
+    it, and each record's event_id, the Elasticsearch _id, is what makes a
+    resend idempotent. The caller keeps the array under the input's buffer
+    size; batch_events does that.
+
+    Args:
+        events: Event documents to send in this one request.
+        fluent_bit_url: The Fluent Bit HTTP input URL, tag path included.
+        timeout: Socket timeout, in seconds.
+        urlopen: Replacement for the opener's open(), for tests. None uses an
+            opener that treats redirects as rejection.
+
+    Returns:
+        The HTTP status Fluent Bit answered with.
+
+    Raises:
+        Error: A bad URL or timestamp, an empty list, a non-2xx answer, or no
+            connection. ``retryable`` is set for connection errors and for
+            HTTP 408, 425, 429 and 5xx.
+    """
+    url = validate_fluent_bit_url(fluent_bit_url)
+    if not events:
+        raise Error("no events to forward")
+    batch = []
+    for document in events:
+        event = dict(document)
+        validate_timestamp(event.get("timestamp"))
+        event.setdefault("event_id", stable_event_id(event))
+        batch.append(event)
+    body = json.dumps(batch, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(url, data=body, method="POST")
+    request.add_header("Content-Type", "application/json")
+    if urlopen is None:
+        opener = urllib.request.build_opener(NoRedirectHandler())
+        open_url = opener.open
+    else:
+        open_url = urlopen
+    what = "%d event(s) from %s" % (len(batch), batch[0]["event_id"])
+    try:
+        with open_url(request, timeout=timeout) as response:
+            status = response.getcode()
+            if status < 200 or status >= 300:
+                raise Error("Fluent Bit rejected %s with HTTP %d" % (what, status))
+            return status
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        retryable = e.code in (408, 425, 429) or e.code >= 500
+        raise Error("Fluent Bit rejected %s with HTTP %d: %s" %
+                    (what, e.code, detail), retryable=retryable)
+    except (urllib.error.URLError, http.client.HTTPException,
+            TimeoutError, OSError) as e:
+        raise Error("cannot reach Fluent Bit at %s: %s" % (url, e), retryable=True)
+
+
+def read_event_ndjson(path):
+    """Read event documents, also accepting the older bulk-action file format."""
+    events = []
+    try:
+        with open(path, encoding="utf-8") as event_file:
+            for line_number, line in enumerate(event_file, 1):
+                if not line.strip():
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError as e:
+                    raise Error("%s line %d is invalid JSON: %s" %
+                                (path, line_number, e))
+                if (isinstance(event, dict) and len(event) == 1 and
+                        next(iter(event)) in ("create", "index")):
+                    continue
+                if not isinstance(event, dict):
+                    raise Error("%s line %d is not a JSON object" %
+                                (path, line_number))
+                event.setdefault("event_id", stable_event_id(event))
+                events.append(event)
+    except OSError as e:
+        raise Error("cannot read %s: %s" % (path, e))
+    return events
+
+
+def forward_ndjson(path, fluent_bit_url, retries=FLUENT_BIT_RETRIES,
+                   sleep=time.sleep, urlopen=None, max_request_bytes=None):
+    """Forward every event in an NDJSON file as batched JSON-array requests.
+
+    The whole file's timestamps are checked before the first request. The
+    events then go in order, as few requests as the size cap allows, and each
+    request is retried on retryable errors with exponential backoff.
+
+    Args:
+        path: The NDJSON file, one event per line.
+        fluent_bit_url: The Fluent Bit HTTP input URL, tag path included.
+        retries: Attempts per request, the first one included.
+        sleep: Called with the delay in seconds between attempts.
+        urlopen: Passed to forward_events, for tests.
+        max_request_bytes: Largest encoded array per request. None uses
+            FLUENT_BIT_MAX_REQUEST_BYTES.
+
+    Returns:
+        The number of events Fluent Bit accepted, which is every event in the
+        file.
+
+    Raises:
+        Error: The file cannot be read, a timestamp is invalid, or a request
+            failed for good.
+    """
+    url = validate_fluent_bit_url(fluent_bit_url)
+    events = read_event_ndjson(path)
+    # Validate the whole file before sending its first event. This avoids a
+    # partially forwarded file when a later stored event has a bad timestamp.
+    for event in events:
+        validate_timestamp(event.get("timestamp"))
+    batches = batch_events(events, max_request_bytes)
+    # A failure on any batch raises, so the caller keeps the .sr and .ndjson and
+    # a later run sends the whole file again. Batches Fluent Bit already
+    # accepted are then sent twice, which is harmless: Elasticsearch indexes
+    # each event under its event_id, so the resend overwrites the same document.
+    for number, batch in enumerate(batches, 1):
+        for attempt in range(1, retries + 1):
+            try:
+                forward_events(batch, url, urlopen=urlopen)
+                break
+            except Error as e:
+                if not e.retryable or attempt == retries:
+                    raise
+                delay = RETRY_BASE_SECONDS * (2 ** (attempt - 1))
+                sys.stderr.write(
+                    "sr2es: retrying batch %d/%d, %d event(s), after attempt "
+                    "%d/%d failed: %s\n" %
+                    (number, len(batches), len(batch), attempt, retries, e))
+                sleep(delay)
+    return len(events)
+
+
+# --------------------------------------------------------------------------
+# forwarding a live monitor session
 #
-# pi5la spawns this the moment a burst closes, so traffic reaches the cluster
-# while the capture is still running rather than after it is killed. There is no
-# queue: what is on disk is the work list, which means a crash, a dead cluster
-# or a shipper that was still busy all resolve the same way -- the next sweep
-# finds the burst and tries again.
+# pi5la spawns this the moment a burst closes, so events reach Fluent Bit while
+# capture is still running rather than after it is killed. There is no separate
+# queue: what is on disk is the work list, so a crash, a disconnected input or a
+# busy shipper all resolve the same way -- the next sweep finds the burst again.
 
 
 def burst_index(sr_path):
@@ -661,24 +923,34 @@ def burst_index(sr_path):
 
 def pending_bursts(directory):
     """
-    What in this directory still needs shipping, oldest first.
+    What in this directory still needs forwarding, oldest first.
 
     Three states, told apart by what is on disk:
-      .sr present, sidecar not marked shipped -> decode it and upload
-      .ndjson but no .sr                      -> an upload that failed; retry it
+      .sr present, sidecar not marked shipped -> decode it and forward
+      .ndjson but no .sr                      -> a forward failed; retry it
       sidecar marked shipped                  -> done, skip
+
+    A sidecar that cannot be parsed, usually one pi5la is still writing,
+    gives a work item with an ``error`` key, so the sweep can count it as a
+    failure and leave it for the next one.
     """
     work = []
     seen = set()
     for sr_path in glob.glob(os.path.join(directory, "burst-*.sr")):
-        meta = load_sidecar(sr_path)
+        try:
+            meta = load_sidecar(sr_path)
+        except Error as e:
+            seen.add(sr_path)
+            work.append({"sr": sr_path, "ndjson": sr_path + ".ndjson",
+                         "decode": True, "error": str(e)})
+            continue
         if meta is None:
             continue            # still being written: no sidecar means not final
         seen.add(sr_path)
         if meta.get("shipped"):
             continue
         # A .ndjson beside an unshipped .sr is a decode that already succeeded
-        # and an upload that did not. It is written atomically, so if it is
+        # and a forward that did not finish. It is written atomically, so if it is
         # there it is complete: re-running sigrok on it would buy nothing.
         ndjson = sr_path + ".ndjson"
         work.append({"sr": sr_path, "ndjson": ndjson,
@@ -719,7 +991,7 @@ def take_lock(sr_path):
 
 def mark_shipped(sr_path, docs, keep_sr):
     """
-    Record that a burst reached the cluster, and clean up what it no longer needs.
+    Record that Fluent Bit accepted a burst, and clean up what it no longer needs.
 
     The sidecar is the tombstone and always stays: it is what says the burst
     existed and was shipped, even once its samples are gone.
@@ -748,21 +1020,22 @@ def mark_shipped(sr_path, docs, keep_sr):
 
 
 def log_shipped(directory, sr_path, docs, took):
-    """Append one line about a shipped burst to the session's SHIPPED_LOG.
+    """Append one line about a forwarded burst to the session's SHIPPED_LOG.
 
-    A failure to write it is reported on stderr and not raised: the burst did
-    reach the cluster.
+    A failure to write it is reported on stderr and not raised: Fluent Bit did
+    accept the burst.
 
     Args:
         directory: The monitor session directory.
         sr_path: The burst that was shipped.
         docs: Number of documents sent.
-        took: The cluster's reported processing time, in milliseconds.
+        took: Forwarding elapsed time, in milliseconds.
     """
     line = {
         "burst": os.path.basename(sr_path),
         "documents": docs,
-        "took_ms": took,
+        "forward_ms": took,
+        "destination": "fluent-bit",
         "at": iso_nanos(epoch_nanos(time.time())),
     }
     try:
@@ -777,68 +1050,122 @@ def ship_directory(directory, opts):
     Ship everything outstanding in a monitor directory. Returns an exit code.
 
     Whatever fails is left exactly as it was, so the next burst's shipper picks
-    it up: a cluster that comes back finds its backlog waiting.
+    it up when Fluent Bit becomes reachable again. A failure on one burst,
+    such as a sidecar pi5la is still writing, never stops the sweep.
     """
-    if not opts.es_url:
-        sys.stderr.write("sr2es: --ship needs --es-url\n")
+    if not opts.fluent_bit_url:
+        sys.stderr.write("sr2es: --ship needs FLUENT_BIT_URL or --fluent-bit-url\n")
         return 1
-    if not auth_header():
-        sys.stderr.write("sr2es: no credentials; set ES_API_KEY, or ES_USER and "
-                         "ES_PASSWORD\n")
+    try:
+        validate_fluent_bit_url(opts.fluent_bit_url)
+    except Error as e:
+        sys.stderr.write("sr2es: %s\n" % e)
         return 1
 
     failures = 0
     for work in pending_bursts(directory):
         sr_path = work["sr"]
+        if work.get("error"):
+            sys.stderr.write("sr2es: %s: %s; left for the next sweep\n"
+                             % (os.path.basename(sr_path), work["error"]))
+            failures += 1
+            continue
         lock = take_lock(sr_path)
         if not lock:
             continue            # another shipper has it
         try:
-            docs = None
-            if work["decode"]:
-                opts.current_file = sr_path
-                try:
-                    docs = documents_for(sr_path, opts)
-                except Error as e:
-                    sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
-                    failures += 1
-                    continue
-                if not docs:
-                    # Nothing on the wire this decoder understood. Saying so once
-                    # and marking it shipped beats retrying it on every burst.
-                    sys.stderr.write("sr2es: %s: nothing decoded; not retrying\n"
-                                     % os.path.basename(sr_path))
-                    mark_shipped(sr_path, 0, keep_sr=True)
-                    continue
-                write_ndjson(docs, work["ndjson"], opts.index)
-
-            try:
-                result, failed = bulk_upload(work["ndjson"], opts.es_url, opts.index,
-                                             insecure=opts.insecure)
-            except Error as e:
-                sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
-                sys.stderr.write("sr2es: %s is kept for the next sweep\n"
-                                 % os.path.basename(work["ndjson"]))
+            if not ship_burst(directory, work, opts):
                 failures += 1
-                continue
-            if failed:
-                sys.stderr.write("sr2es: %s: %d document(s) rejected; first: %s\n"
-                                 % (os.path.basename(sr_path), len(failed),
-                                    json.dumps(failed[0]["create"].get("error", {}))[:300]))
-                failures += 1
-                continue
-
-            n = len(docs) if docs is not None else count_ndjson(work["ndjson"])
-            keep = PROTOCOLS[declared_protocol(sr_path, opts)].decode is None
-            mark_shipped(sr_path, n, keep_sr=keep)
-            log_shipped(directory, sr_path, n, result.get("took", 0))
-            print("shipped %s: %d document(s)" % (os.path.basename(sr_path), n))
+        except Error as e:
+            sys.stderr.write("sr2es: %s: %s; left for the next sweep\n"
+                             % (os.path.basename(sr_path), e))
+            failures += 1
         finally:
             try:
                 os.unlink(lock)
             except OSError:
                 pass
     return 1 if failures else 0
+
+
+def ndjson_is_usable(path):
+    """Return whether an existing .ndjson holds at least one event.
+
+    Args:
+        path: The burst's .ndjson file.
+
+    Returns:
+        False when the file is empty or cannot be parsed, which is what a
+        power cut during an older, unsynced write can leave behind.
+    """
+    try:
+        return bool(read_event_ndjson(path))
+    except Error:
+        return False
+
+
+def ship_burst(directory, work, opts):
+    """Decode one burst if needed, forward it, and mark it shipped on success.
+
+    Args:
+        directory: The monitor session directory.
+        work: One item from pending_bursts.
+        opts: The parsed command line.
+
+    Returns:
+        True when the burst is done (forwarded, or nothing to decode), False
+        when it failed and stays on disk for a retry.
+
+    Raises:
+        Error: The burst's sidecar cannot be read.
+    """
+    sr_path = work["sr"]
+    decode = work["decode"]
+    if not decode and os.path.exists(sr_path) and \
+            not ndjson_is_usable(work["ndjson"]):
+        # Forwarding an empty file would mark the burst shipped and delete
+        # its samples. The .sr is still here, so decode it again instead.
+        sys.stderr.write("sr2es: %s is empty or unreadable; decoding %s again\n"
+                         % (os.path.basename(work["ndjson"]),
+                            os.path.basename(sr_path)))
+        try:
+            os.unlink(work["ndjson"])
+        except OSError:
+            pass
+        decode = True
+
+    if decode:
+        opts.current_file = sr_path
+        try:
+            docs = documents_for(sr_path, opts)
+        except Error as e:
+            sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
+            return False
+        if not docs:
+            # Nothing on the wire this decoder understood. Saying so once
+            # and marking it shipped beats retrying it on every burst.
+            sys.stderr.write("sr2es: %s: nothing decoded; not retrying\n"
+                             % os.path.basename(sr_path))
+            mark_shipped(sr_path, 0, keep_sr=True)
+            return True
+        write_ndjson(docs, work["ndjson"])
+
+    try:
+        started = time.monotonic()
+        n = forward_ndjson(work["ndjson"], opts.fluent_bit_url)
+    except Error as e:
+        sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
+        sys.stderr.write("sr2es: %s is kept for retry\n"
+                         % os.path.basename(work["ndjson"]))
+        return False
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    keep = PROTOCOLS[declared_protocol(sr_path, opts)].decode is None
+    mark_shipped(sr_path, n, keep_sr=keep)
+    log_shipped(directory, sr_path, n, elapsed_ms)
+    print("forwarded %s: %d event(s) accepted by Fluent Bit" %
+          (os.path.basename(sr_path), n))
+    return True
 
 
 def declared_protocol(sr_path, opts):
@@ -849,11 +1176,10 @@ def declared_protocol(sr_path, opts):
 
 
 def count_ndjson(path):
-    """Documents in a bulk file: one action line and one document each."""
+    """Count event documents in an NDJSON file."""
     try:
-        with open(path) as f:
-            return sum(1 for _ in f) // 2
-    except OSError:
+        return len(read_event_ndjson(path))
+    except Error:
         return 0
 
 
@@ -880,22 +1206,19 @@ def _load_node_config():
 
 
 def main():
-    """Command-line entry point: decode one capture, or ship a monitor directory.
+    """Command-line entry point: decode one capture or forward monitor events.
 
     Returns:
         The process exit code: 0 on success, 1 on any failure. A usage error
         exits through argparse with code 2 instead.
     """
     config = _load_node_config()
-    if config is not None:
-        config.export_es_credentials()
     p = argparse.ArgumentParser(
-        description="Decode a pi5la capture into Elasticsearch documents",
-        epilog="Credentials come from ES_API_KEY, or ES_USER and ES_PASSWORD.")
+        description="Decode pi5la captures and forward events to Fluent Bit")
     p.add_argument("capture", nargs="?", help=".sr file, or a monitor session directory")
     p.add_argument("--ship", metavar="DIR",
-                   help="ship everything not yet shipped in a live monitor directory, "
-                        "deleting what the cluster confirms; this is what pi5la runs "
+                   help="forward everything not yet accepted in a monitor directory, "
+                        "deleting files only after Fluent Bit acknowledges; pi5la runs "
                         "as each burst closes")
     p.add_argument("--protocol", default="uart", choices=sorted(PROTOCOLS),
                    help="what is on the bus (default uart); a burst's own sidecar "
@@ -911,13 +1234,10 @@ def main():
                         % DEFAULT_UART_TYPE)
     p.add_argument("--port", help="psf.port label for the probed line (default chN)")
     p.add_argument("--out", help="NDJSON output path (default: next to the capture)")
-    p.add_argument("--index", default=INDEX, help="index name (default %s)" % INDEX)
-    p.add_argument("--es-url", dest="es_url",
-                   default=(config.get("ES_URL") or None) if config else None,
-                   help="Elasticsearch base URL (default: ES_URL in node.conf); "
-                        "without it, only the NDJSON is written")
-    p.add_argument("--insecure", action="store_true",
-                   help="skip TLS certificate checks (self-signed clusters)")
+    p.add_argument("--fluent-bit-url", dest="fluent_bit_url",
+                   default=((config.get("FLUENT_BIT_URL") or None) if config else
+                            os.environ.get("FLUENT_BIT_URL") or None),
+                   help="Fluent Bit HTTP input URL (default: FLUENT_BIT_URL in node.conf)")
     p.add_argument("--sigrok",
                    default=(config.get("SIGROK_CLI") or "sigrok-cli") if config else "sigrok-cli",
                    help="sigrok-cli command (default %(default)s)")
@@ -935,6 +1255,11 @@ def main():
         p.error("--channel must be 0-7")
     if opts.baud <= 0:
         p.error("--baud must be positive")
+    if opts.fluent_bit_url:
+        try:
+            validate_fluent_bit_url(opts.fluent_bit_url)
+        except Error as e:
+            p.error(str(e))
 
     if opts.ship:
         return ship_directory(opts.ship, opts)
@@ -950,39 +1275,27 @@ def main():
         return 1
 
     out_path = opts.out or (opts.capture.rstrip("/") + ".ndjson")
-    write_ndjson(docs, out_path, opts.index)
+    write_ndjson(docs, out_path)
     total_bytes = sum(d["length_bytes"] for d in docs)
     print("%d message(s), %d byte(s) -> %s" % (len(docs), total_bytes, out_path))
     if opts.print_docs:
         for doc in docs:
             print(json.dumps(doc, indent=2))
 
-    if not opts.es_url:
-        print("no --es-url: upload it yourself, e.g.")
-        print("  curl -H 'Content-Type: application/x-ndjson' --data-binary @%s "
-              "<url>/_bulk" % out_path)
+    if not opts.fluent_bit_url:
+        print("FLUENT_BIT_URL is not configured; events are saved but not forwarded")
         return 0
 
-    if not auth_header():
-        sys.stderr.write("sr2es: no credentials; set ES_API_KEY, or ES_USER and "
-                         "ES_PASSWORD\n")
-        return 1
     try:
-        result, failed = bulk_upload(out_path, opts.es_url, opts.index,
-                                     insecure=opts.insecure)
+        forwarded = forward_ndjson(out_path, opts.fluent_bit_url)
     except Error as e:
         sys.stderr.write("sr2es: %s\n" % e)
-        sys.stderr.write("sr2es: %s is kept; re-send it when the cluster is reachable\n"
+        sys.stderr.write("sr2es: %s is kept; retry when Fluent Bit is reachable\n"
                          % out_path)
         return 1
 
-    if failed:
-        sys.stderr.write("sr2es: %d of %d documents were rejected; first error: %s\n"
-                         % (len(failed), len(docs),
-                            json.dumps(failed[0]["create"].get("error", {}))[:300]))
-        return 1
-    print("uploaded %d document(s) to %s/%s in %s ms" %
-          (len(docs), opts.es_url.rstrip("/"), opts.index, result.get("took", "?")))
+    print("forwarded %d event(s) to Fluent Bit at %s" %
+          (forwarded, opts.fluent_bit_url))
     return 0
 
 

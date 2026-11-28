@@ -34,15 +34,8 @@ DEFAULTS = {
     "CAPTURES_DIR": "captures",
     "WEB_UI_HOST": "0.0.0.0",
     "WEB_UI_PORT": "9090",
-    "ES_URL": "",
-    "ES_API_KEY": "",
-    "ES_USER": "",
-    "ES_PASSWORD": "",
-    "CORE_HOST": "",
-    "CORE_PORT": "",
+    "FLUENT_BIT_URL": "",
 }
-
-ES_CREDENTIAL_KEYS = ("ES_API_KEY", "ES_USER", "ES_PASSWORD")
 
 # Where pi5la lives: an installed Node first, then a build in the repo.
 PI5LA_BIN_CANDIDATES = ("bin/pi5la", "capture/build/pi5la", "capture/build-arm64/pi5la")
@@ -131,27 +124,12 @@ class NodeConfig:
         """
         if self.get("PI5LA_BIN"):
             return self.get_path("PI5LA_BIN")
-        candidates = [os.path.join(self.root, c) for c in PI5LA_BIN_CANDIDATES]
+        candidates = [os.path.normpath(os.path.join(self.root, c))
+                      for c in PI5LA_BIN_CANDIDATES]
         for candidate in candidates:
             if os.path.isfile(candidate):
                 return candidate
         return candidates[0]
-
-    def export_es_credentials(self, environ=None):
-        """Copy Elasticsearch credentials into the environment if unset there.
-
-        Child processes (pi5la, then the sr2es it runs) read credentials from
-        the environment, so this hands them the ``node.conf`` values without
-        ever overriding a variable the user exported.
-
-        Args:
-            environ: The environment to update; ``os.environ`` when omitted.
-        """
-        environ = os.environ if environ is None else environ
-        for key in ES_CREDENTIAL_KEYS:
-            if self.get(key) and not environ.get(key):
-                environ[key] = self.get(key)
-
 
 def load_config(start_path, environ=None):
     """Load the settings for the Node that contains ``start_path``.

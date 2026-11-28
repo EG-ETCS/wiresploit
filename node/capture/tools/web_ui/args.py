@@ -17,6 +17,7 @@ and src/idle.c, and the option checks in src/main.c.
 
 import datetime
 import re
+import urllib.parse
 
 MAX_GPIO = 28              # CAPTURE_GPIO_COUNT
 VALID_CHANNELS = (1, 2, 4, 8)
@@ -30,9 +31,13 @@ MONITOR_DIR_RE = re.compile(r"^mon-\d{8}-\d{6}$")
 DEFAULTS = {"gap": "100ms", "pre": "10ms", "post": "50ms", "max_size": "4G"}
 TRIGGERS = ("rising", "falling", "high", "low")
 PROTOCOLS = ("uart", "i2c", "spi")          # sigrok decoders, for the live/decode views
-SHIP_PROTOCOLS = ("uart", "raw")            # what sr2es can ship; see node/exporter/sr2es.py
-ES_URL_RE = re.compile(r"^https?://[^\s/]+(/.*)?$")
-INDEX_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")   # Elasticsearch index rules
+SHIP_PROTOCOLS = ("uart", "raw")            # what sr2es can forward; see node/exporter/sr2es.py
+# One argv element with an empty value: pi5la then leaves forwarding off even
+# when FLUENT_BIT_URL is set in the environment or node.conf.
+FORWARDING_OFF_ARG = "--fluent-bit-url="
+# The tag Core's Fluent Bit routes on; same value as FLUENT_BIT_TAG in sr2es.py
+# and src/shipper.c. Fluent Bit's HTTP input takes the tag from the URL path.
+FLUENT_BIT_TAG = "wiresploit.events"
 
 
 class InvalidInput(ValueError):
@@ -239,34 +244,29 @@ def capture_command(form, pi5la="pi5la", out_path="capture.sr"):
 
 def _ship_args(form, monitor, channels, warnings):
     """
-    Live Elasticsearch export flags, or nothing when it is switched off.
+    Live Fluent Bit forwarding flags.
 
     Mirrors the checks in src/main.c so the page reports a bad combination
     before a capture is started rather than after pi5la refuses it.
 
-    Credentials are deliberately absent: pi5la's shipper reads ES_API_KEY, or
-    ES_USER and ES_PASSWORD, from the environment it inherits from this server.
-    A password travelling through a form field would end up in POST bodies,
-    browser history and the job log.
+    The URL is configured in node.conf or FLUENT_BIT_URL, never in a form
+    field, so the same project setting is used by pi5la and sr2es. In monitor
+    mode pi5la forwards whenever it finds a URL there, so with the switch off
+    an empty ``--fluent-bit-url=`` turns forwarding off. Continuous mode gets
+    no flag at all: pi5la refuses ``--fluent-bit-url`` without ``--monitor``.
     """
     if not _flag(form.get("ship")):
-        return []
+        return [FORWARDING_OFF_ARG] if monitor else []
 
-    es_url = str(form.get("es_url", "")).strip()
-    if not es_url:
-        raise InvalidInput("give an Elasticsearch URL, or turn off sending to it")
-    if not ES_URL_RE.fullmatch(es_url):
-        raise InvalidInput("Elasticsearch URL must look like http://host:9200, got %r"
-                           % es_url)
     if not monitor:
         raise InvalidInput(
-            "sending to Elasticsearch ships one burst at a time, so it needs monitor mode")
+            "forwarding sends one burst at a time, so it needs monitor mode")
 
     protocol = str(form.get("ship_protocol", "uart")).strip() or "uart"
     if protocol not in SHIP_PROTOCOLS:
         _fail("protocol", protocol)
 
-    argv = ["--es-url", es_url, "--protocol", protocol]
+    argv = ["--protocol", protocol]
 
     if protocol == "raw":
         if str(form.get("baud", "")).strip():
@@ -282,26 +282,60 @@ def _ship_args(form, monitor, channels, warnings):
         baud = _int(form.get("baud", 115200), "baud rate", 50, 20000000)
         argv += ["--decode-channel", str(channel), "--baud", str(baud)]
 
-    index = str(form.get("es_index", "")).strip()
-    if index:
-        if not INDEX_NAME_RE.fullmatch(index) or len(index) > 255:
-            _fail("index name", index)
-        argv += ["--es-index", index]
-
     uart_type = str(form.get("uart_type", "")).strip()
     if uart_type:
         if not re.fullmatch(r"[A-Za-z0-9 ._+/-]{1,40}", uart_type):
             _fail("UART type", uart_type)
         argv += ["--uart-type", uart_type]
 
-    if _flag(form.get("insecure")):
-        argv.append("--insecure")
-        warnings.append("TLS certificate checks are off for this upload.")
-
-    if es_url.startswith("http://") and not es_url.startswith("http://127.0.0.1"):
-        warnings.append(
-            "http:// sends the documents and the credentials in clear text over the network.")
     return argv
+
+
+def url_has_wiresploit_tag(url):
+    """Return whether a Fluent Bit URL ends with the tag Core routes on.
+
+    Same rule as ``validate_fluent_bit_url`` in node/exporter/sr2es.py and
+    ``url_has_wiresploit_tag`` in src/shipper.c: Fluent Bit's HTTP input takes
+    the record tag from the path, and Core routes on exactly
+    ``FLUENT_BIT_TAG``. Any other path, a typo or a trailing slash included,
+    gets a tag no output matches, and the events are dropped.
+
+    Args:
+        url: The configured FLUENT_BIT_URL.
+
+    Returns:
+        True for an http:// or https:// URL with a host, no whitespace, no
+        query or fragment, and the path ``/wiresploit.events``.
+    """
+    if any(char.isspace() for char in url) or "?" in url or "#" in url:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return (parsed.scheme in ("http", "https") and bool(parsed.hostname)
+            and parsed.path == "/" + FLUENT_BIT_TAG)
+
+
+def forwarding_env(url):
+    """Describe the configured Fluent Bit URL without exposing it.
+
+    The page uses this to warn, before a capture starts, that forwarding is
+    switched on but cannot work. The URL itself never goes to the browser.
+
+    Args:
+        url: FLUENT_BIT_URL as loaded from the environment or node.conf.
+
+    Returns:
+        A dict with ``forwarding_configured`` and
+        ``forwarding_url_has_tag_path``, both bools. The second keeps its old
+        name and means the URL passes url_has_wiresploit_tag.
+    """
+    url = (url or "").strip()
+    return {
+        "forwarding_configured": bool(url),
+        "forwarding_url_has_tag_path": bool(url) and url_has_wiresploit_tag(url),
+    }
 
 
 def live_commands(form, pi5la="pi5la", sigrok="sigrok-cli"):

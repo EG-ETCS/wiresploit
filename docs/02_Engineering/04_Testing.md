@@ -76,7 +76,7 @@ C tests, in `node/capture/tests/unit/`:
 | `test_util` | `src/util.c`: SI number parsing, clock dividers, clock helpers |
 | `test_idle` | `src/idle.c`: activity scan on packed words |
 | `test_burst` | `src/burst.c`: the monitor-mode burst state machine |
-| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files |
+| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, that only a Fluent Bit URL ending in exactly `/wiresploit.events` turns forwarding on, and how `node.conf` duplicate and overlong lines are read |
 
 `test_record` compiles `record.c` and `shipper.c` directly and replaces
 `capture_stream()` with a stub that feeds synthetic periods. The header
@@ -137,7 +137,7 @@ make_samples.c     builds the synthetic samples
 samples/           the .sr captures and their .sr.meta.json sidecars
 expected/          what each test must get from them
 test_pipeline.c    C: pack, unpack, idle scan and burst state machine
-test_decode.py     Python: sr2es (and sigrok-cli) to Elasticsearch documents
+test_decode.py     Python: sr2es (and sigrok-cli) to event documents
 ```
 
 The samples. Each is 8 channels at 1 MSa/s, idle level 0x01 (channel 0 high,
@@ -170,8 +170,19 @@ the reason `sigrok-cli not found on PATH`, and CTest reports the test as
 skipped, not passed. The dev container has `sigrok-cli`. `test_decode_raw` runs
 no decoder, so it always runs.
 
-No test talks to Elasticsearch. `test_decode.py` runs `sr2es` with an empty
-`--es-url`, so `sr2es` writes the NDJSON file and uploads nothing.
+No test requires a Fluent Bit or Elasticsearch service. `test_decode.py` runs
+`sr2es` with an empty `--fluent-bit-url`, so it writes event NDJSON without
+forwarding. `test_sr2es` replaces the HTTP opener with a fake that records each
+request. It checks that a burst goes as one JSON-array request holding all its
+events, that a burst above the size cap is split into several requests in event
+order and never splits an event, that an array exactly at the cap is not split
+and an oversized event goes alone, that a URL whose path is not exactly
+`/wiresploit.events` is rejected, that an empty `.ndjson` beside its `.sr` is
+decoded again, that a corrupt sidecar does not stop the sweep, that the sidecar
+baud wins over `--baud`,
+that no `Idempotency-Key` header is sent, and that connection failures and
+HTTP 5xx are retried while HTTP 400 and redirects are not, with the burst's
+`.sr` and `.ndjson` kept after any failure.
 
 ### Run
 
@@ -315,6 +326,14 @@ Checked by hand on the same run, outside `test_pi.sh`:
   stand-in for the `_bulk` endpoint, and the accepted `.sr` files were deleted.
 - The web test page answers `GET /` with 200 from `<install_dir>/web_ui/`, and
   its defaults point into `<install_dir>`.
+
+!!! note "The monitor check predates D-26"
+    The `pi5la --monitor` check above used the direct Elasticsearch path
+    (`--es-url`, `_bulk`) that
+    [D-26](../03_Documentation/Node/decisions.md#d-26-nodes-forward-events-through-core-side-fluent-bit)
+    replaced. It is kept as history. It does not validate forwarding to Fluent
+    Bit (`--fluent-bit-url`, batched JSON-array requests, the tag path), which
+    has not yet run on a Pi against the Core PC.
 
 Add a row when a change to the capture path is checked on a Pi.
 

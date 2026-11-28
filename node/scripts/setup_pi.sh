@@ -40,8 +40,8 @@ UART_CONFIG_TEXT="
 # Added by setup_pi.sh: UART0 on GPIO14/15 for the pi5la loopback test
 $UART_CONFIG_LINE"
 # Settings asked for on screen; everything else in node.conf is left alone.
-DIALOG_KEYS=(NODE_NAME WEB_UI_HOST WEB_UI_PORT ES_URL ES_API_KEY CORE_HOST CORE_PORT)
-SECRET_KEYS=(ES_API_KEY ES_PASSWORD)
+DIALOG_KEYS=(NODE_NAME WEB_UI_HOST WEB_UI_PORT FLUENT_BIT_URL)
+SECRET_KEYS=()
 
 show_usage() {
     cat <<'EOF'
@@ -352,7 +352,7 @@ for key in "${DIALOG_KEYS[@]}"; do
     fi
 done
 
-# Keys from --config that aren't asked for on screen (e.g. ES_USER), still
+# Keys from --config that aren't asked for on screen, still
 # limited to the keys node.conf.example documents.
 declare -A extra_settings=()
 
@@ -382,23 +382,10 @@ ask_port_setting() {
 }
 
 ask_settings() {
-    local answer
     ask_setting NODE_NAME "Node name, shown in captures and logs:"
     ask_setting WEB_UI_HOST "Capture test page (web_ui) bind address. It has no login: 127.0.0.1 keeps it on this Pi; 0.0.0.0 opens it to the network."
     ask_port_setting WEB_UI_PORT "Capture test page (web_ui) port:"
-    ask_setting ES_URL "Elasticsearch URL, e.g. https://es.example:9200. Leave empty to only write NDJSON files."
-    if [[ -n "${settings[ES_URL]}" ]]; then
-        local key_state="No API key is set."
-        [[ -n "${settings[ES_API_KEY]}" ]] && key_state="An API key is set: leave blank to keep it, or type - to remove it."
-        answer="$(ask_password "Elasticsearch API key. $key_state")" || die "cancelled: node.conf not changed"
-        if [[ "$answer" == "-" ]]; then
-            settings[ES_API_KEY]=""
-        elif [[ -n "$answer" ]]; then
-            settings[ES_API_KEY]="$answer"
-        fi
-    fi
-    ask_setting CORE_HOST "Wiresploit Core address (hostname or IP). Optional: leave empty for now."
-    ask_port_setting CORE_PORT "Wiresploit Core port. Optional: leave empty for now." optional
+    ask_setting FLUENT_BIT_URL "Fluent Bit HTTP input URL on the Core PC. Leave empty to keep bursts local."
 }
 
 # read_settings_file <file>: take the documented keys from <file>.
@@ -415,8 +402,6 @@ read_settings_file() {
         fi
     done < <(list_conf_keys "$file")
     is_port "${settings[WEB_UI_PORT]}" || die "$file: WEB_UI_PORT=${settings[WEB_UI_PORT]} is not a port number"
-    [[ -z "${settings[CORE_PORT]}" ]] || is_port "${settings[CORE_PORT]}" ||
-        die "$file: CORE_PORT=${settings[CORE_PORT]} is not a port number"
 }
 
 format_summary() {

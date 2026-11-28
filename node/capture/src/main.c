@@ -40,7 +40,7 @@ static void usage(FILE *f)
     fprintf(f,
         "usage: pi5la --rate RATE --out FILE.sr [--silence-timeout T]\n"
         "       pi5la --rate RATE --monitor DIR [--gap T] [--pre T] [--post T]\n"
-        "       pi5la --rate RATE --monitor DIR --es-url URL [--protocol P] [--baud N]\n"
+        "       pi5la --rate RATE --monitor DIR [--fluent-bit-url URL] [--protocol P]\n"
         "       pi5la --rate RATE --samples N --raw FILE [--mode naive]\n"
         "       pi5la --generator FREQ --generator-only\n"
         "       pi5la --rate RATE --stream [--channels N] [--trigger T:N] | sigrok-cli ...\n"
@@ -73,22 +73,18 @@ static void usage(FILE *f)
         "  --dma-buf BYTES    cyclic DMA period size, ring of %d periods (default %u when\n"
         "                     writing to disk, %u for --stream)\n"
         "\n"
-        "Live export (--monitor only). Each burst is decoded and sent as it ends, rather\n"
+        "Live forwarding (--monitor only). Each burst is decoded and sent as it ends, rather\n"
         "than after the whole run, and is timestamped when its first edge arrived:\n"
         "\n"
-        "  --es-url URL       send each burst to Elasticsearch as it closes, via sr2es\n"
+        "  --fluent-bit-url URL Fluent Bit HTTP input URL (default: FLUENT_BIT_URL, then\n"
+        "                     node.conf); each accepted burst is marked shipped\n"
         "  --protocol P       what is on the bus, declared up front: uart (default) or\n"
         "                     raw (no decode: time, duration, edges, active channels)\n"
         "  --decode-channel N which channel to decode (default 0; not used by raw)\n"
         "  --baud N           UART baud rate (default %d)\n"
         "  --uart-type S      psf.uart_type, e.g. TTL-3V3, RS-232 (default TTL-3V3)\n"
         "  --port S           psf.port label for the probed line (default chN)\n"
-        "  --es-index NAME    index to write to\n"
-        "  --insecure         skip TLS certificate checks (self-signed clusters)\n"
         "  --sr2es PATH       sr2es.py to run (default: next to pi5la, then PATH)\n"
-        "\n"
-        "Credentials are never given on the command line: set ES_API_KEY, or ES_USER and\n"
-        "ES_PASSWORD, in the environment.\n"
         "\n"
         "Silence, gap and size are checked once per DMA period, so a stop can lag by one\n"
         "period (1 MiB = 1 M samples at 8 channels).\n"
@@ -172,10 +168,10 @@ static void report_stream(const capture_config_t *cfg, const record_opts_t *rec,
                 st->bursts, rec->monitor_dir, kept);
         if (!st->activity_seen)
             fprintf(stderr, "monitor: no change seen on any channel: check the wiring\n");
-        if (rec->es_url) {
-            fprintf(stderr, "shipping: %u shipper run(s), %u burst(s) left to a later "
+        if (st->shipped || st->ship_deferred) {
+            fprintf(stderr, "forwarding: %u shipper run(s), %u burst(s) left to a later "
                             "sweep\n", st->shipped, st->ship_deferred);
-            fprintf(stderr, "shipping: anything still in %s was not accepted; re-run "
+            fprintf(stderr, "forwarding: anything still in %s was not accepted; re-run "
                             "sr2es --ship on it\n", rec->monitor_dir);
         }
     }
@@ -274,8 +270,8 @@ int main(int argc, char **argv)
 {
     enum { OPT_GEN_ONLY = 256, OPT_DMA_BUF, OPT_RAW, OPT_STREAM, OPT_DURATION, OPT_IDLE_STOP,
            OPT_SILENCE, OPT_MONITOR, OPT_GAP, OPT_PRE, OPT_POST, OPT_MAX_SIZE,
-           OPT_ES_URL, OPT_PROTOCOL, OPT_DECODE_CH, OPT_BAUD, OPT_UART_TYPE, OPT_PORT,
-           OPT_ES_INDEX, OPT_INSECURE, OPT_SR2ES };
+           OPT_FLUENT_BIT_URL, OPT_PROTOCOL, OPT_DECODE_CH, OPT_BAUD, OPT_UART_TYPE,
+           OPT_PORT, OPT_SR2ES };
     static const struct option opts[] = {
         { "rate", required_argument, NULL, 'r' },
         { "samples", required_argument, NULL, 'n' },
@@ -297,14 +293,12 @@ int main(int argc, char **argv)
         { "generator-only", no_argument, NULL, OPT_GEN_ONLY },
         { "stream", no_argument, NULL, OPT_STREAM },
         { "dma-buf", required_argument, NULL, OPT_DMA_BUF },
-        { "es-url", required_argument, NULL, OPT_ES_URL },
+        { "fluent-bit-url", required_argument, NULL, OPT_FLUENT_BIT_URL },
         { "protocol", required_argument, NULL, OPT_PROTOCOL },
         { "decode-channel", required_argument, NULL, OPT_DECODE_CH },
         { "baud", required_argument, NULL, OPT_BAUD },
         { "uart-type", required_argument, NULL, OPT_UART_TYPE },
         { "port", required_argument, NULL, OPT_PORT },
-        { "es-index", required_argument, NULL, OPT_ES_INDEX },
-        { "insecure", no_argument, NULL, OPT_INSECURE },
         { "sr2es", required_argument, NULL, OPT_SR2ES },
         { "help", no_argument, NULL, 'h' },
         { NULL, 0, NULL, 0 },
@@ -390,8 +384,8 @@ int main(int argc, char **argv)
                 return 1;
             }
             break;
-        case OPT_ES_URL:
-            rec.es_url = optarg;
+        case OPT_FLUENT_BIT_URL:
+            rec.fluent_bit_url = optarg;
             break;
         case OPT_PROTOCOL:
             rec.protocol = optarg;
@@ -416,12 +410,6 @@ int main(int argc, char **argv)
             break;
         case OPT_PORT:
             rec.port = optarg;
-            break;
-        case OPT_ES_INDEX:
-            rec.es_index = optarg;
-            break;
-        case OPT_INSECURE:
-            rec.insecure = true;
             break;
         case OPT_SR2ES:
             rec.sr2es_path = optarg;
@@ -533,8 +521,8 @@ int main(int argc, char **argv)
                 fprintf(stderr, "give either --out or --monitor, not both\n");
                 return 1;
             }
-            if (rec.es_url && !rec.monitor_dir) {
-                fprintf(stderr, "--es-url ships one burst at a time, so it needs "
+            if (rec.fluent_bit_url && !rec.monitor_dir) {
+                fprintf(stderr, "--fluent-bit-url ships one burst at a time, so it needs "
                                 "--monitor\n");
                 return 1;
             }

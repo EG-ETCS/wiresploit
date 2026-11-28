@@ -145,7 +145,17 @@ This provides an extensibility mechanism without tightly coupling external tools
 
 ---
 
-### 5.5 Security Architecture
+### 5.5 Core-side event intake
+
+Fluent Bit runs on the Core PC as the HTTP intake and delivery buffer for
+Raspberry Pi Capture Nodes. Nodes forward event documents to Fluent Bit, which
+uses a persistent filesystem queue and retries delivery to Elasticsearch. A
+second configurable output is reserved for the Wiresploit Core ingestion
+interface, but stays disabled until that interface and its acknowledgement
+contract are defined. Fluent Bit deployment settings and credentials remain
+on the Core PC; Nodes only need the `FLUENT_BIT_URL` setting.
+
+### 5.6 Security Architecture
 
 Security is applied across the Web Application, Brain, storage, and active reconnaissance workflow.
 

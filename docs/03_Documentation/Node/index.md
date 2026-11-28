@@ -7,7 +7,8 @@ two functions:
   which turns a Raspberry Pi 5 into an 8-channel logic analyzer using the PIO
   block inside the Pi's RP1 chip. It captures GPIO 2–9, writes sigrok `.sr`
   files that open in PulseView, can listen to a UART live, records only the
-  bursts of traffic on a bus, and sends decoded messages to Elasticsearch.
+  bursts of traffic on a bus, and forwards decoded events to Fluent Bit on the
+  Core PC.
 - **Actions** performs configured actions on the DUT, such as signal generation
   or injection. It is not started yet.
 
@@ -23,7 +24,7 @@ two functions:
 
 | Page | What it covers |
 |---|---|
-| [Capture guide](capture_guide.md) | Build, install on a Pi, usage, Elasticsearch export, the capture test page, design notes |
+| [Capture guide](capture_guide.md) | Build, install on a Pi, usage, Fluent Bit forwarding, the capture test page, design notes |
 | [Monitor mode](monitor_mode.md) | `--monitor`: recording only the bursts on a bus, in full |
 | [Cheatsheet](cheatsheet.md) | Day-to-day commands |
 | [Findings report](findings_report.md) | Every measurement: rate ceilings, verification runs, limits, milestone tests |
@@ -58,7 +59,7 @@ the critical capture-path constraints and the file map.
 | Live UART listening | Done: text decoded as it arrives, 0 stalls |
 | `--silence-timeout` | Done: the capture stops by itself once the line goes quiet |
 | Unbounded capture and `--monitor` | Done: memory stays flat; monitor writes only bursts |
-| Elasticsearch export | Done on the Pi with the earlier document shape. Live per-burst shipping and the flat `psf` shape are tested on a host only |
+| Event forwarding | Host tests cover one JSON-array request per burst (split above 512 KiB), stable IDs, the required tag path in `FLUENT_BIT_URL`, successful acceptance, invalid configuration, connection failures and retries, and the test page switch turning forwarding off. The Pi to Core deployment path is not yet integration tested |
 
 ## What was built, and the problems solved
 
@@ -83,8 +84,9 @@ the critical capture-path constraints and the file map.
    fires, and the edge lands at sample 0.
 7. **UART decoding was verified:** the Pi's own UART (GPIO 14) was looped into
    GPIO 2, and sigrok decoded 8000 bytes exactly.
-8. **Live listening, unbounded capture, `--silence-timeout`, `--monitor` and the
-   Elasticsearch export** were added and verified on the Pi.
+8. **Live listening, unbounded capture, `--silence-timeout` and `--monitor`**
+   were added and verified on the Pi. The Fluent Bit forwarding path is covered
+   by host tests, but has not yet been tested on a Pi.
 9. **Fixed along the way:** a throughput and loss reporting bug, two error
    messages that printed a literal `<NL>`, line endings (`.gitattributes`), and
    CMake 3.16 compatibility.
@@ -117,8 +119,9 @@ reboot, `pinctrl lev 2` shows `-` until pi5la has run once.
 - [ ] PulseView visual check of a UART capture (M6).
 - [ ] An external target (an ESP32 UART at 115200) through a 74LVC245 buffer
       with a shared GND.
-- [ ] Live per-burst shipping (`--es-url`) on the Pi, then against the real
-      cluster.
+- [ ] Live per-burst forwarding from a Pi through Fluent Bit on the Core PC,
+      then verify delivery to Elasticsearch.
+- [ ] Define the Core ingestion interface before enabling the Core output.
 - [ ] The full hardware test list (`<install_dir>/bin/test_pi.sh`) on a Pi after the
       restructure.
 - [ ] The Actions function.

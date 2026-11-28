@@ -20,7 +20,7 @@
     <span>8-channel logic analyzer &middot; GPIO 2&ndash;9 &middot; Raspberry Pi 5</span>
   </div>
   <div class="topbar-right">
-    <span id="es-pill" class="pill hidden"></span>
+    <span id="forwarding-pill" class="pill failed hidden"></span>
     <span id="job-state" class="pill">idle</span>
   </div>
 </div>
@@ -69,22 +69,19 @@
       <label class="m-monitor hidden">Lead-in (pre) <input name="pre" placeholder="10ms"></label>
       <label class="m-monitor hidden">Tail (post) <input name="post" placeholder="50ms"></label>
 
-      <!-- Elasticsearch lives inside the capture form so its fields are
-           submitted with it; it is hidden entirely unless monitoring. -->
+      <!-- Forwarding options are shown only in monitor mode. -->
       <div class="subsection m-monitor hidden" style="grid-column:1/-1">
         <div class="subsection-head">
           <label class="switch">
             <input type="checkbox" name="ship" id="ship-toggle">
             <span class="track"></span>
-            Send each burst to Elasticsearch as it ends
+            Send each burst to Fluent Bit as it ends
           </label>
           <span id="ship-protocol-note" class="pill hidden"></span>
         </div>
 
         <div id="ship-fields" class="hidden">
           <div class="grid">
-            <label style="grid-column:span 2">Elasticsearch URL
-              <input name="es_url" placeholder="https://es.example:9200"></label>
             <label>Bus protocol
               <select name="ship_protocol" id="ship-protocol">
                 <option value="uart">UART &mdash; decode to messages</option>
@@ -94,14 +91,24 @@
             <label class="s-uart">Decode channel <input name="decode_channel" value="0"></label>
             <label class="s-uart">Baud rate <input name="baud" value="115200"></label>
             <label class="s-uart">Line type <input name="uart_type" placeholder="TTL-3V3"></label>
-            <label>Index <input name="es_index" placeholder="wiresploit-poc1"></label>
           </div>
 
-          <div id="es-missing-creds" class="note danger hidden">
+          <div id="forwarding-missing-url" class="note danger hidden">
             <span>
-              <b>No credentials in this server's environment.</b>
-              Every upload will be refused. Stop the web server and start it with them
-              exported: <code>export ES_USER ES_PASSWORD &amp;&amp; python3 web/app.py</code>
+              <b><code>FLUENT_BIT_URL</code> is not set.</b>
+              Bursts will stay on disk. Set it in <code>node.conf</code>, or export it,
+              and restart this page.
+            </span>
+          </div>
+          <div id="forwarding-no-tag-path" class="note danger hidden">
+            <span>
+              <b><code>FLUENT_BIT_URL</code> does not end with
+              <code>/wiresploit.events</code>.</b>
+              pi5la will not forward, and bursts will stay on disk. The URL must end with
+              <code>/wiresploit.events</code>, the tag Core's Fluent Bit routes on, for
+              example <code>http://&lt;core-host&gt;:9880/wiresploit.events</code>, with
+              no trailing slash. Fix it in <code>node.conf</code>, or export it, and
+              restart this page.
             </span>
           </div>
 
@@ -115,15 +122,15 @@
             <code>DMA ring overflow</code> in the output and raise it again if you see one.
           </p>
           <p class="hint">
-            Bursts are decoded and uploaded by <code>sr2es.py</code> in a separate process,
+            Bursts are decoded and forwarded by <code>sr2es.py</code> in a separate process,
             one at a time, so nothing slow ever runs in the capture path. A burst that
             closes while a shipper is busy waits on disk for the next sweep, and a failed
-            upload is retried rather than lost. Once the cluster confirms a burst, its
+            request is retried rather than lost. Once Fluent Bit accepts a burst, its
             <code>.sr</code> is deleted &mdash; except under <strong>Raw</strong>, where the
             document carries no payload and the file is the only copy.
-            <strong>Credentials are never sent from this page</strong>: pi5la reads
-            <code>ES_API_KEY</code>, or <code>ES_USER</code> and <code>ES_PASSWORD</code>,
-            from the environment it inherits.
+            Set <code>FLUENT_BIT_URL</code> in <code>node.conf</code> or the environment;
+            the environment value overrides the project setting. If it is empty, bursts
+            stay on disk and are not forwarded.
           </p>
         </div>
       </div>

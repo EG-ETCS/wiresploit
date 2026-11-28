@@ -130,6 +130,8 @@ nav:
     - Design system: 02_Engineering/02_Design_System.md
     - Agent context: 02_Engineering/03_Agent_Context.md
     - Testing: 02_Engineering/04_Testing.md
+  - Core:
+    - Fluent Bit: 03_Documentation/Core/fluent_bit.md
   - Node:
     - Overview: 03_Documentation/Node/index.md
     - Capture guide: 03_Documentation/Node/capture_guide.md
