@@ -30,23 +30,23 @@ static char *trim(char *text)
     return text;
 }
 
-/* True when the line's key is FLUENT_BIT_URL. Sets *value to what follows. */
-static bool is_url_line(char *line, char **value)
+/* True when the line's key is @p key. Sets *value to what follows the '='. */
+static bool is_key_line(char *line, const char *key, char **value)
 {
-    char *key = trim(line);
+    char *name = trim(line);
     char *equals;
 
-    if (!*key || *key == '#')
+    if (!*name || *name == '#')
         return false;
-    equals = strchr(key, '=');
+    equals = strchr(name, '=');
     if (!equals)
         return false;
     *equals = '\0';
     *value = equals + 1;
-    return strcmp(trim(key), "FLUENT_BIT_URL") == 0;
+    return strcmp(trim(name), key) == 0;
 }
 
-int shipper_config_url(const char *path, char *url, size_t size)
+int node_conf_value(const char *path, const char *key, char *buf, size_t size)
 {
     FILE *file;
     char *line = NULL;
@@ -57,20 +57,20 @@ int shipper_config_url(const char *path, char *url, size_t size)
     file = fopen(path, "r");
     if (!file)
         return 0;
-    /* Keep scanning: the last FLUENT_BIT_URL line wins, as in node_config.py
-       and scripts/lib/config.sh. */
+    /* Keep scanning: the last line for the key wins, as in node_config.py and
+       scripts/lib/config.sh. */
     while ((length = getline(&line, &capacity, file)) >= 0) {
         char *value;
         size_t value_len;
 
         if ((size_t)length > CONFIG_LINE_MAX || strlen(line) != (size_t)length) {
-            /* Too long, or holds a NUL: skip it whole. If it set the URL,
-               the URL cannot fit, so report that rather than an older one. */
-            if (is_url_line(line, &value))
+            /* Too long, or holds a NUL: skip it whole. If it set the key, the
+               value cannot fit, so report that rather than an older one. */
+            if (is_key_line(line, key, &value))
                 found = -1;
             continue;
         }
-        if (!is_url_line(line, &value))
+        if (!is_key_line(line, key, &value))
             continue;
         value = trim(value);
         value_len = strlen(value);
@@ -81,8 +81,8 @@ int shipper_config_url(const char *path, char *url, size_t size)
             value++;
         }
         value = trim(value);
-        if ((size_t)snprintf(url, size, "%s", value) >= size) {
-            url[0] = '\0';
+        if ((size_t)snprintf(buf, size, "%s", value) >= size) {
+            buf[0] = '\0';
             found = -1;
         } else {
             found = 1;
@@ -91,21 +91,22 @@ int shipper_config_url(const char *path, char *url, size_t size)
     free(line);
     fclose(file);
     if (found != 1)
-        url[0] = '\0';
+        buf[0] = '\0';
     return found;
 }
 
-/*
- * Read FLUENT_BIT_URL from the Node root next to the running binary: the
- * nearest folder above it that holds node.conf.example. Returns as
- * shipper_config_url() does.
- */
-static int config_fluent_bit_url(char *url, size_t size)
+int shipper_config_url(const char *path, char *url, size_t size)
+{
+    return node_conf_value(path, "FLUENT_BIT_URL", url, size);
+}
+
+int node_conf_lookup(const char *key, char *buf, size_t size)
 {
     char exe[PATH_MAX], root[PATH_MAX], marker[PATH_MAX], config[PATH_MAX];
     ssize_t length;
     char *slash;
 
+    buf[0] = '\0';
     length = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (length <= 0 || (size_t)length >= sizeof(exe) - 1)
         return 0;
@@ -130,7 +131,7 @@ static int config_fluent_bit_url(char *url, size_t size)
 
     if ((size_t)snprintf(config, sizeof(config), "%s/node.conf", root) >= sizeof(config))
         return 0;
-    return shipper_config_url(config, url, size);
+    return node_conf_value(config, key, buf, size);
 }
 
 /*
@@ -148,8 +149,8 @@ static int resolve_fluent_bit_url(shipper_t *s)
     } else {
         configured = getenv("FLUENT_BIT_URL");
         if (!configured || !configured[0]) {
-            found = config_fluent_bit_url(s->fluent_bit_url,
-                                          sizeof(s->fluent_bit_url));
+            found = node_conf_lookup("FLUENT_BIT_URL", s->fluent_bit_url,
+                                     sizeof(s->fluent_bit_url));
             if (found == 1 && !s->fluent_bit_url[0])
                 return 0;
             return found;

@@ -18,12 +18,11 @@ URL = "http://fluent-bit.example:9880/wiresploit.events"
 
 
 def make_event(n, pad=0):
-    """A valid event document with its event_id; pad adds payload hex."""
+    """A valid event document with its psf.event_id; pad adds payload hex."""
     event = {"timestamp": "2026-01-01T00:00:%02d.000000000Z" % (n % 60),
              "event_type": "onboard", "protocol": "RAW", "length_bytes": 0,
              "payload_hex": "ab" * pad, "psf": {"burst": "b%d" % n}}
-    event["event_id"] = sr2es.stable_event_id(event)
-    return event
+    return sr2es.stamp_event_id(event)
 
 
 class Response:
@@ -82,6 +81,16 @@ class Opts:
     fluent_bit_url = None
     sigrok = "sigrok-cli"
     current_file = "/captures/cap.sr"
+    node_id = None
+    session_id = None
+    dut_id = None
+
+
+def ids_opts(node_id="bench-node", session_id="mon-20260921-112520", dut_id="dut-7"):
+    """Opts with the three identity fields set."""
+    opts = Opts()
+    opts.node_id, opts.session_id, opts.dut_id = node_id, session_id, dut_id
+    return opts
 
 
 class TestParsing(unittest.TestCase):
@@ -145,11 +154,14 @@ class TestDocuments(unittest.TestCase):
         # 2 MSa/s, message starts 1000 samples (0.5 ms) into the capture.
         doc = sr2es.build_document(self.message(b"hi"), start_ns=1000000000 * 1000000000,
                                    rate_hz=2e6, opts=Opts(), extra_psf={})
-        self.assertEqual(sorted(doc), ["duration", "event_id", "event_type",
+        self.assertEqual(sorted(doc), ["duration", "event_type",
                                        "length_bytes", "payload_hex", "protocol",
                                        "psf", "timestamp"])
-        self.assertEqual(doc["event_id"], sr2es.stable_event_id(
-            {key: value for key, value in doc.items() if key != "event_id"}))
+        self.assertNotIn("event_id", doc)          # the strict index has none
+        self.assertEqual(list(doc["psf"])[-1], "event_id")
+        without_id = dict(doc, psf={key: value for key, value in doc["psf"].items()
+                                    if key != "event_id"})
+        self.assertEqual(doc["psf"]["event_id"], sr2es.stable_event_id(without_id))
         self.assertEqual(doc["protocol"], "UART")     # uppercase, like "TCP"
         self.assertEqual(doc["event_type"], "onboard")   # as the index already uses
         self.assertEqual(doc["payload_hex"], "6869")
@@ -293,7 +305,237 @@ class TestEventFile(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         event = json.loads(lines[0])
         self.assertEqual(event["payload_hex"], "41")
-        self.assertTrue(event["event_id"])
+        self.assertTrue(event["psf"]["event_id"])
+        self.assertNotIn("event_id", event)
+
+    def test_a_legacy_top_level_event_id_moves_into_psf(self):
+        """An event file from the previous sr2es, still awaiting a retry."""
+        legacy = {"timestamp": "2026-01-01T00:00:00.000000000Z",
+                  "event_type": "onboard", "protocol": "RAW", "length_bytes": 0,
+                  "psf": {"burst": "burst-0001.sr"}, "event_id": "abc123"}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "burst-0001.sr.ndjson")
+            with open(path, "w") as f:
+                f.write(json.dumps(legacy) + "\n")
+            events = sr2es.read_event_ndjson(path)
+            recorder = Recorder()
+            sr2es.forward_ndjson(path, URL, urlopen=recorder)
+        self.assertEqual(len(events), 1)
+        self.assertNotIn("event_id", events[0])
+        self.assertEqual(events[0]["psf"]["event_id"], "abc123")    # value kept
+        self.assertEqual(list(events[0]["psf"])[-1], "event_id")
+        sent = recorder.arrays()[0][0]
+        self.assertNotIn("event_id", sent)
+        self.assertEqual(sent["psf"]["event_id"], "abc123")
+
+    def test_an_event_without_an_id_gets_one_in_psf(self):
+        event = {"timestamp": "2026-01-01T00:00:00.000000000Z", "psf": {"a": 1}}
+        sr2es.stamp_event_id(event)
+        self.assertEqual(event["psf"]["event_id"], sr2es.stable_event_id(
+            {"timestamp": "2026-01-01T00:00:00.000000000Z", "psf": {"a": 1}}))
+        with self.assertRaises(sr2es.Error):
+            sr2es.stamp_event_id({"timestamp": "x", "psf": "not an object"})
+
+
+class TestIdentityFields(unittest.TestCase):
+    """node_id, session_id and dut_id: where an event came from."""
+
+    def message(self):
+        return [{"start": 1000, "end": 2000, "byte": 0x41, "error": False,
+                 "text": "41"}]
+
+    def test_fields_are_top_level_and_in_order(self):
+        doc = sr2es.build_document(self.message(), 10 ** 18, 2e6, ids_opts(), {})
+        self.assertEqual(list(doc), [
+            "timestamp", "node_id", "session_id", "dut_id", "event_type",
+            "protocol", "duration", "length_bytes", "payload_hex", "psf"])
+        self.assertEqual(doc["node_id"], "bench-node")
+        self.assertEqual(doc["session_id"], "mon-20260921-112520")
+        self.assertEqual(doc["dut_id"], "dut-7")
+        for key in ("node_id", "session_id", "dut_id"):
+            self.assertNotIn(key, doc["psf"])
+
+        opts = ids_opts()
+        opts.protocol = "raw"
+        raw = sr2es.build_raw_document(10 ** 18, 2e6, opts, {}, samples=100)
+        self.assertEqual(list(raw), [
+            "timestamp", "node_id", "session_id", "dut_id", "event_type",
+            "protocol", "duration", "length_bytes", "psf"])
+        self.assertEqual(list(raw["psf"])[-1], "event_id")
+
+    def test_empty_values_are_left_out(self):
+        doc = sr2es.build_document(self.message(), 10 ** 18, 2e6,
+                                   ids_opts(node_id="", dut_id=""), {})
+        self.assertNotIn("dut_id", doc)
+        self.assertNotIn("node_id", doc)
+        self.assertEqual(list(doc)[:2], ["timestamp", "session_id"])
+
+    def test_event_id_covers_the_identity_and_is_stable(self):
+        first = sr2es.build_document(self.message(), 10 ** 18, 2e6, ids_opts(), {})
+        again = sr2es.build_document(self.message(), 10 ** 18, 2e6, ids_opts(), {})
+        other = sr2es.build_document(self.message(), 10 ** 18, 2e6,
+                                     ids_opts(node_id="other-node"), {})
+        other_dut = sr2es.build_document(self.message(), 10 ** 18, 2e6,
+                                         ids_opts(dut_id="dut-8"), {})
+        self.assertEqual(first, again)
+        self.assertEqual(first["psf"]["event_id"], again["psf"]["event_id"])
+        self.assertNotEqual(first["psf"]["event_id"], other["psf"]["event_id"])
+        self.assertNotEqual(first["psf"]["event_id"], other_dut["psf"]["event_id"])
+        # Hashing a stamped document again gives its own ID: the hash leaves
+        # psf.event_id out.
+        self.assertEqual(sr2es.stable_event_id(first), first["psf"]["event_id"])
+
+    def test_session_id_from_the_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            session = os.path.join(d, "mon-20260921-112520")
+            os.mkdir(session)
+            burst = os.path.join(session, "burst-0003.sr")
+            single = os.path.join(d, "capture.sr")
+            for path in (burst, single):
+                open(path, "wb").close()
+            self.assertEqual(sr2es.session_id_for(session), "mon-20260921-112520")
+            self.assertEqual(sr2es.session_id_for(session + "/"),
+                             "mon-20260921-112520")
+            # A burst sent by hand belongs to its session, as with --ship.
+            self.assertEqual(sr2es.session_id_for(burst), "mon-20260921-112520")
+            self.assertEqual(sr2es.session_id_for(single), "capture.sr")
+
+    def write_burst(self, d, n, **meta):
+        name = os.path.join(d, "burst-%04d.sr" % n)
+        open(name, "wb").close()
+        body = {"samplerate_hz": 2000000, "samples": 100,
+                "start_time_ns": 10 ** 18, "protocol": "raw", "edges": 2}
+        body.update(meta)
+        with open(name + ".meta.json", "w") as f:
+            json.dump(body, f)
+        return name
+
+    def test_the_sidecar_dut_id_wins_over_the_flag(self):
+        opts = ids_opts(session_id=None, dut_id="flag-dut")
+        opts.protocol = "raw"
+        with tempfile.TemporaryDirectory() as d:
+            session = os.path.join(d, "mon-20260921-112520")
+            os.mkdir(session)
+            self.write_burst(session, 1, dut_id="captured-dut")
+            self.write_burst(session, 2)
+            with mock.patch("sys.stderr", new_callable=io.StringIO):
+                docs = sr2es.documents_for(session, opts)
+        self.assertEqual([doc["dut_id"] for doc in docs], ["captured-dut", "flag-dut"])
+        self.assertEqual([doc["session_id"] for doc in docs],
+                         ["mon-20260921-112520"] * 2)
+        self.assertNotIn("dut_id", docs[0]["psf"])
+        # The next sweep starts from the flag again.
+        self.assertEqual(opts.dut_id, "flag-dut")
+        self.assertIsNone(opts.session_id)
+
+    def test_no_dut_id_anywhere_leaves_it_out(self):
+        opts = ids_opts(session_id=None, dut_id="")
+        opts.protocol = "raw"
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.write_burst(d, 1)
+            docs = sr2es.documents_for(sr, opts)
+        self.assertNotIn("dut_id", docs[0])
+
+    def test_an_invalid_sidecar_dut_id_is_an_error(self):
+        opts = ids_opts(session_id=None)
+        opts.protocol = "raw"
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.write_burst(d, 1, dut_id="has space")
+            with self.assertRaises(sr2es.Error):
+                sr2es.documents_for(sr, opts)
+
+    def test_the_index_dut_id_is_used_without_sidecars(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "burst-0001.sr"), "wb").close()
+            with open(os.path.join(d, "index.json"), "w") as f:
+                json.dump({"samplerate_hz": 2000000, "dut_id": "index-dut",
+                           "bursts": [{"file": "burst-0001.sr", "start_time": 1.0}]},
+                          f)
+            items = sr2es.load_meta(d)
+        self.assertEqual(items[0][3]["_dut_id"], "index-dut")
+
+    def test_valid_dut_ids(self):
+        for good in ("x", "bench-dut_01:A.b", "a" * 64):
+            self.assertTrue(sr2es.valid_dut_id(good), good)
+        for bad in ("", "a" * 65, "has space", 'quote"', "slash/no", None, 7):
+            self.assertFalse(sr2es.valid_dut_id(bad), bad)
+
+
+class TestCommandLine(unittest.TestCase):
+    """main(): --node-id and --dut-id against node.conf and the environment."""
+
+    def run_main(self, argv, environ=None, config=None):
+        """Run main() on a raw capture; return (exit code, docs, stderr)."""
+        with tempfile.TemporaryDirectory() as d:
+            sr = os.path.join(d, "capture.sr")
+            open(sr, "wb").close()
+            with open(sr + ".meta.json", "w") as f:
+                json.dump({"samplerate_hz": 2000000, "samples": 100,
+                           "start_time_ns": 10 ** 18, "protocol": "raw"}, f)
+            out = os.path.join(d, "out.ndjson")
+            fake = FakeConfig(config or {}) if config is not None else None
+            stderr = io.StringIO()
+            with mock.patch.object(sys, "argv",
+                                   ["sr2es", sr, "--out", out, "--fluent-bit-url=",
+                                    "--protocol", "raw"] + argv), \
+                    mock.patch.object(sr2es, "_load_node_config", return_value=fake), \
+                    mock.patch.dict(os.environ, environ or {}, clear=False), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO), \
+                    mock.patch("sys.stderr", stderr):
+                try:
+                    code = sr2es.main()
+                except SystemExit as e:
+                    code = e.code
+            docs = sr2es.read_event_ndjson(out) if os.path.exists(out) else []
+        return code, docs, stderr.getvalue()
+
+    def test_node_id_flag_overrides_the_config(self):
+        code, docs, _ = self.run_main(["--node-id", "test-node"],
+                                      config={"NODE_NAME": "bench-1"})
+        self.assertEqual(code, 0)
+        self.assertEqual(docs[0]["node_id"], "test-node")
+        code, docs, _ = self.run_main([], config={"NODE_NAME": "bench-1"})
+        self.assertEqual(docs[0]["node_id"], "bench-1")
+        self.assertEqual(docs[0]["session_id"], "capture.sr")
+
+    def test_dut_id_flag_then_config(self):
+        code, docs, _ = self.run_main(["--dut-id", "flag-dut"],
+                                      config={"DUT_ID": "conf-dut"})
+        self.assertEqual(docs[0]["dut_id"], "flag-dut")
+        code, docs, _ = self.run_main([], config={"DUT_ID": "conf-dut"})
+        self.assertEqual(docs[0]["dut_id"], "conf-dut")
+        # An empty flag means none, whatever is configured.
+        code, docs, _ = self.run_main(["--dut-id="], config={"DUT_ID": "conf-dut"})
+        self.assertEqual(code, 0)
+        self.assertNotIn("dut_id", docs[0])
+
+    def test_a_bad_dut_id_is_a_usage_error(self):
+        for bad in ("has space", "a" * 65, "slash/no"):
+            code, docs, stderr = self.run_main(["--dut-id", bad], config={})
+            self.assertEqual(code, 2, bad)
+            self.assertIn("not a valid DUT ID", stderr)
+            self.assertEqual(docs, [])
+        code, _, stderr = self.run_main([], config={"DUT_ID": "bad id"})
+        self.assertEqual(code, 2)
+        self.assertIn("not a valid DUT ID", stderr)
+
+    def test_outside_a_node_the_environment_is_read(self):
+        code, docs, _ = self.run_main([], config=None,
+                                      environ={"NODE_NAME": "env-node",
+                                               "DUT_ID": "env-dut"})
+        self.assertEqual(code, 0)
+        self.assertEqual((docs[0]["node_id"], docs[0]["dut_id"]),
+                         ("env-node", "env-dut"))
+
+
+class FakeConfig:
+    """Stand-in for node_config.NodeConfig: get() returns "" when unset."""
+
+    def __init__(self, values):
+        self.values = values
+
+    def get(self, key):
+        return self.values.get(key, "")
 
 
 class TestMetadata(unittest.TestCase):
@@ -758,11 +1000,13 @@ class TestForwarding(unittest.TestCase):
         self.assertEqual(request.data, json.dumps(
             recorder.arrays()[0], separators=(",", ":")).encode("utf-8"))
         array = recorder.arrays()[0]
-        self.assertEqual([e["event_id"] for e in array],
+        self.assertEqual([e["psf"]["event_id"] for e in array],
                          [sr2es.stable_event_id(doc) for doc in docs])
+        for event in array:
+            self.assertNotIn("event_id", event)  # nothing top-level reaches the index
         self.assertEqual(request.get_header("Content-type"), "application/json")
         self.assertIsNone(request.get_header("Idempotency-key"))
-        self.assertNotIn("event_id", docs[0])     # the caller's dicts are untouched
+        self.assertNotIn("event_id", docs[0]["psf"])   # the caller's dicts unchanged
 
     def test_invalid_timestamp_is_rejected_before_http_request(self):
         def should_not_send(*_, **__):

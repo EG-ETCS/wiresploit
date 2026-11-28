@@ -69,18 +69,44 @@ int shipper_init(shipper_t *s, const record_opts_t *opts, record_stats_t *stats,
                  unsigned base_gpio);
 
 /**
- * Reads FLUENT_BIT_URL from a node.conf file.
+ * Reads one setting from a node.conf file.
  *
- * The last FLUENT_BIT_URL line wins, as in node_config.py and
+ * The last line for @p key wins, as in node_config.py and
  * scripts/lib/config.sh. Matching outer quotes are removed. A line longer
  * than 2047 bytes, or one holding a NUL byte, is skipped whole; if its key is
- * FLUENT_BIT_URL, the result is -1, since that URL cannot fit.
+ * @p key, the result is -1, since that value cannot fit.
+ *
+ * Call it at startup only: it reads the file.
+ *
+ * @param path Path of the node.conf file.
+ * @param key  The setting's name, for example "DUT_ID".
+ * @param buf  Receives the value; set to "" unless the result is 1.
+ * @param size Size of @p buf in bytes.
+ * @return 1 when found and it fits, 0 when the file or the key is missing,
+ *         -1 when the last value for @p key does not fit in @p buf.
+ */
+int node_conf_value(const char *path, const char *key, char *buf, size_t size);
+
+/**
+ * Reads one setting from the node.conf of the Node this binary is in.
+ *
+ * The Node root is the nearest folder above the running binary that holds
+ * node.conf.example. No Node root counts as a missing file.
+ *
+ * @param key  The setting's name.
+ * @param buf  Receives the value; set to "" unless the result is 1.
+ * @param size Size of @p buf in bytes.
+ * @return As node_conf_value().
+ */
+int node_conf_lookup(const char *key, char *buf, size_t size);
+
+/**
+ * Reads FLUENT_BIT_URL from a node.conf file: node_conf_value() for that key.
  *
  * @param path Path of the node.conf file.
  * @param url  Receives the value; set to "" unless the result is 1.
  * @param size Size of @p url in bytes.
- * @return 1 when found and it fits, 0 when the file or the key is missing,
- *         -1 when the last FLUENT_BIT_URL value does not fit in @p url.
+ * @return As node_conf_value().
  */
 int shipper_config_url(const char *path, char *url, size_t size);
 

@@ -35,14 +35,22 @@ SR2ES = os.path.join(NODE_DIR, "exporter", "sr2es.py")
 SIGROK_CLI = shutil.which("sigrok-cli")
 NO_SIGROK = "sigrok-cli not found on PATH (sudo apt install sigrok-cli)"
 UPDATE_EXPECTED = os.environ.get("PI5LA_UPDATE_EXPECTED") == "1"
+TEST_NODE_ID = "test-node"
 
 
 def run_sr2es(sample, out_path):
-    """Run sr2es on one sample; the empty URL disables forwarding."""
+    """Run sr2es on one sample; the empty URL disables forwarding.
+
+    node_id and dut_id are given on the command line, so the developer's own
+    node.conf or environment cannot change the documents or their event_id:
+    ``--dut-id=`` means no DUT ID, whatever DUT_ID is set to.
+    """
     argv = [
         sys.executable, SR2ES, os.path.join(SAMPLES_DIR, sample),
         "--out", out_path,
         "--fluent-bit-url=",                # empty: write the NDJSON, forward nothing
+        "--node-id", TEST_NODE_ID,
+        "--dut-id=",                        # empty: no dut_id in the documents
         "--sigrok", SIGROK_CLI or "sigrok-cli",
     ]
     return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -81,6 +89,14 @@ class SampleTestCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, "sr2es failed:\n" + done.stderr)
         return read_ndjson(self.out)
 
+    def assert_identity(self, doc, session_id):
+        """node_id and session_id are top level, dut_id absent, the ID in psf."""
+        self.assertEqual(doc["node_id"], TEST_NODE_ID)
+        self.assertEqual(doc["session_id"], session_id)
+        self.assertNotIn("dut_id", doc)
+        self.assertNotIn("event_id", doc)
+        self.assertEqual(len(doc["psf"]["event_id"]), 64)
+
     def assert_matches_expected(self, sample, docs):
         path = os.path.join(EXPECTED_DIR, sample[:-len(".sr")] + ".docs.json")
         if UPDATE_EXPECTED:
@@ -110,6 +126,7 @@ class TestUartSamples(SampleTestCase):
         self.assertEqual(doc["psf"]["baud_rate"], 115200)
         self.assertFalse(doc["psf"]["framing_error"])
         self.assertEqual(doc["psf"]["file"], "uart_hello.sr")
+        self.assert_identity(doc, "uart_hello.sr")
         self.assert_matches_expected("uart_hello.sr", docs)
 
     def test_all_idle_decodes_to_no_document_and_fails(self):
@@ -130,6 +147,7 @@ class TestRawSamples(SampleTestCase):
         self.assertEqual(doc["duration"], meta["samples"] * 1000)    # 1 MSa/s
         self.assertEqual(doc["psf"]["edges"], 4)
         self.assertEqual(doc["psf"]["active_channels"], [0])
+        self.assert_identity(doc, "two_bursts.sr")
         self.assert_matches_expected("two_bursts.sr", docs)
 
 

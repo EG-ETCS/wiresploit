@@ -13,6 +13,7 @@
 #include "generator.h"
 #include "idle.h"
 #include "record.h"
+#include "shipper.h"
 #include "piolib.h"
 #include "srzip.h"
 #include "unpack.h"
@@ -72,6 +73,9 @@ static void usage(FILE *f)
         "                     sigrok-cli -I binary:numchannels=N:samplerate=RATE -i -\n"
         "  --dma-buf BYTES    cyclic DMA period size, ring of %d periods (default %u when\n"
         "                     writing to disk, %u for --stream)\n"
+        "  --dut-id ID        device under test ID, recorded with every burst (--out and\n"
+        "                     --monitor; default: DUT_ID, then node.conf). 1-%d of\n"
+        "                     A-Z a-z 0-9 . _ : -; an empty value records none\n"
         "\n"
         "Live forwarding (--monitor only). Each burst is decoded and sent as it ends, rather\n"
         "than after the whole run, and is timestamped when its first edge arrived:\n"
@@ -92,7 +96,7 @@ static void usage(FILE *f)
         "Exit status: 0 ok, 1 error, %d dropped samples detected.\n",
         DEFAULT_GAP, DEFAULT_PRE, DEFAULT_POST, DEFAULT_MAX_SIZE, GENERATOR_DEFAULT_GPIO,
         CAPTURE_DMA_BUF_COUNT, CAPTURE_DMA_BUF_RECORD, CAPTURE_DMA_BUF_DEFAULT,
-        DEFAULT_BAUD, EXIT_DROPPED);
+        RECORD_DUT_ID_MAX, DEFAULT_BAUD, EXIT_DROPPED);
 }
 
 static int write_raw(const char *path, const uint32_t *words, size_t n_words)
@@ -251,6 +255,48 @@ static int stream_sink(const uint32_t *words, size_t n_words, void *arg)
     return 0;
 }
 
+/*
+ * The DUT ID for this run, resolved once at startup: --dut-id, then DUT_ID in
+ * the environment, then DUT_ID in node.conf. An empty flag means none, even
+ * when one is configured. Fills buf ("" for none); returns -1 when the value
+ * found is not a valid DUT ID.
+ */
+static int resolve_dut_id(const char *flag, char *buf, size_t size)
+{
+    const char *from = "--dut-id";
+    const char *value = flag;
+    int found;
+
+    buf[0] = '\0';
+    if (!value) {
+        value = getenv("DUT_ID");
+        from = "DUT_ID in the environment";
+    }
+    if (!value || !value[0]) {
+        if (flag)
+            return 0;
+        found = node_conf_lookup("DUT_ID", buf, size);
+        if (found == 0 || (found == 1 && !buf[0]))
+            return 0;
+        if (found < 0) {
+            fprintf(stderr, "invalid DUT_ID in node.conf: longer than %d characters\n",
+                    RECORD_DUT_ID_MAX);
+            return -1;
+        }
+        from = "DUT_ID in node.conf";
+        value = buf;
+    }
+    if (!record_dut_id_is_valid(value)) {
+        fprintf(stderr, "invalid %s '%s': use 1-%d of A-Z a-z 0-9 . _ : -\n", from, value,
+                RECORD_DUT_ID_MAX);
+        buf[0] = '\0';
+        return -1;
+    }
+    if (value != buf)
+        snprintf(buf, size, "%s", value);
+    return 0;
+}
+
 static int check_dev_pio(void)
 {
     if (access("/dev/pio0", F_OK) != 0) {
@@ -271,7 +317,7 @@ int main(int argc, char **argv)
     enum { OPT_GEN_ONLY = 256, OPT_DMA_BUF, OPT_RAW, OPT_STREAM, OPT_DURATION, OPT_IDLE_STOP,
            OPT_SILENCE, OPT_MONITOR, OPT_GAP, OPT_PRE, OPT_POST, OPT_MAX_SIZE,
            OPT_FLUENT_BIT_URL, OPT_PROTOCOL, OPT_DECODE_CH, OPT_BAUD, OPT_UART_TYPE,
-           OPT_PORT, OPT_SR2ES };
+           OPT_PORT, OPT_SR2ES, OPT_DUT_ID };
     static const struct option opts[] = {
         { "rate", required_argument, NULL, 'r' },
         { "samples", required_argument, NULL, 'n' },
@@ -300,6 +346,7 @@ int main(int argc, char **argv)
         { "uart-type", required_argument, NULL, OPT_UART_TYPE },
         { "port", required_argument, NULL, OPT_PORT },
         { "sr2es", required_argument, NULL, OPT_SR2ES },
+        { "dut-id", required_argument, NULL, OPT_DUT_ID },
         { "help", no_argument, NULL, 'h' },
         { NULL, 0, NULL, 0 },
     };
@@ -312,7 +359,9 @@ int main(int argc, char **argv)
         .stop = &g_stop,
     };
     record_opts_t rec = { .protocol = DEFAULT_PROTOCOL, .decode_channel = -1 };
-    const char *out_path = NULL, *raw_path = NULL;
+    const char *out_path = NULL, *raw_path = NULL, *dut_id_flag = NULL;
+    /* One more than the longest ID, so node.conf reports a longer one. */
+    static char dut_id[RECORD_DUT_ID_MAX + 1];
     bool have_decode_ch = false;
     double rate = 0, gen_hz = 0, duration_s = 0;
     bool have_rate = false, have_samples = false, gen_only = false, stream = false;
@@ -413,6 +462,14 @@ int main(int argc, char **argv)
             break;
         case OPT_SR2ES:
             rec.sr2es_path = optarg;
+            break;
+        case OPT_DUT_ID:
+            if (optarg[0] && !record_dut_id_is_valid(optarg)) {
+                fprintf(stderr, "invalid --dut-id '%s': use 1-%d of A-Z a-z 0-9 . _ : -\n",
+                        optarg, RECORD_DUT_ID_MAX);
+                return 1;
+            }
+            dut_id_flag = optarg;
             break;
         case OPT_MAX_SIZE:
             if (!parse_si_u64(optarg, &rec.max_bytes) || rec.max_bytes == 0) {
@@ -562,6 +619,10 @@ int main(int argc, char **argv)
                     return 1;
                 rec.out_path = out_path;
                 rec.max_samples = have_samples ? cfg.samples : 0;
+                /* Resolved here, once: burst_close() only copies it out. */
+                if (resolve_dut_id(dut_id_flag, dut_id, sizeof(dut_id)))
+                    return 1;
+                rec.dut_id = dut_id[0] ? dut_id : NULL;
                 if (rec.monitor_dir && rec.silence_s > 0 && rec.silence_s < rec.gap_s)
                     fprintf(stderr, "note: --silence-timeout is shorter than --gap, so the "
                                     "capture stops before a burst can close\n");

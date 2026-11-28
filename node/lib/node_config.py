@@ -29,6 +29,7 @@ ROOT_MARKER_FILE_NAME = "node.conf.example"
 # Relative paths are resolved against the Node root, never against ``~``.
 DEFAULTS = {
     "NODE_NAME": "wiresploit-node",
+    "DUT_ID": "",  # empty: events carry no dut_id
     "PI5LA_BIN": "",  # empty: the first of PI5LA_BIN_CANDIDATES that exists
     "SIGROK_CLI": "sigrok-cli",
     "CAPTURES_DIR": "captures",

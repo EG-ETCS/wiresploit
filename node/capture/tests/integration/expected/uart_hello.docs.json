@@ -1,9 +1,9 @@
 [
   {
     "duration": 417000,
-    "event_id": "7e4ec454afad7d99d3e159ee406205fa90a340491ec808821460b177e084acd3",
     "event_type": "onboard",
     "length_bytes": 5,
+    "node_id": "test-node",
     "payload_hex": "68656c6c6f",
     "protocol": "UART",
     "psf": {
@@ -17,6 +17,7 @@
       "data_bits": 8,
       "end_sample": 1426,
       "error": false,
+      "event_id": "97f835d3f3e325eacabdc9e556a19d5322d3c01e582ae3b0c256fd0dff140a90",
       "file": "uart_hello.sr",
       "first_edge_time_ns": 1767225600001000000,
       "framing_error": false,
@@ -30,6 +31,7 @@
       "text": "hello",
       "uart_type": "TTL-3V3"
     },
+    "session_id": "uart_hello.sr",
     "timestamp": "2026-01-01T00:00:00.001009000Z"
   }
 ]

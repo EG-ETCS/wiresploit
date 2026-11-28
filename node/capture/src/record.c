@@ -237,6 +237,34 @@ static const char *record_protocol(const record_opts_t *o)
     return o->protocol && o->protocol[0] ? o->protocol : "raw";
 }
 
+bool record_dut_id_is_valid(const char *id)
+{
+    size_t n;
+
+    if (!id)
+        return false;
+    for (n = 0; id[n]; n++) {
+        char c = id[n];
+
+        if (n >= RECORD_DUT_ID_MAX)
+            return false;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '_' || c == ':' || c == '-'))
+            return false;
+    }
+    return n > 0;
+}
+
+/*
+ * The DUT ID, when one was given. record_run() has checked it with
+ * record_dut_id_is_valid(), so it needs no JSON escaping.
+ */
+static void write_dut_id(const rec_t *r, FILE *f)
+{
+    if (r->opts->dut_id && r->opts->dut_id[0])
+        fprintf(f, "  \"dut_id\": \"%s\",\n", r->opts->dut_id);
+}
+
 /*
  * How far the capture's own clock has walked away from the system clock, and
  * whether the system clock is itself disciplined. Recorded with every capture
@@ -274,6 +302,7 @@ static int write_index(rec_t *r)
             r->rate_hz, r->cfg->channels, r->cfg->base_gpio);
     fprintf(f, "  \"started\": %.6f,\n  \"started_ns\": %" PRIu64 ",\n", r->t0, r->t0_ns);
     fprintf(f, "  \"protocol\": \"%s\",\n", record_protocol(r->opts));
+    write_dut_id(r, f);
     fprintf(f, "  \"gap_s\": %g,\n  \"pre_s\": %g,\n  \"post_s\": %g,\n",
             r->opts->gap_s, r->opts->pre_s, r->opts->post_s);
     fprintf(f, "  \"bursts\": [\n");
@@ -322,6 +351,7 @@ static int write_meta(rec_t *r, uint64_t start_sample, uint64_t samples)
             r->t0 + start_sample / r->rate_hz, sample_ns(r, start_sample));
     fprintf(f, "  \"samples\": %" PRIu64 ",\n", samples);
     fprintf(f, "  \"protocol\": \"%s\",\n", record_protocol(r->opts));
+    write_dut_id(r, f);
     write_clock_fields(r, f);
     fprintf(f, "  \"duration_s\": %.6f\n}\n", samples / r->rate_hz);
     if (fclose(f)) {
@@ -370,6 +400,7 @@ static int write_burst_meta(rec_t *r, const burst_info_t *b)
         fprintf(f, "  \"decode_channel\": %d,\n", r->opts->decode_channel);
     if (r->opts->baud > 0)
         fprintf(f, "  \"baud\": %u,\n", r->opts->baud);
+    write_dut_id(r, f);
     fprintf(f, "  \"edges\": %" PRIu64 ",\n  \"active_channels\": [", b->edges);
     for (k = 0; k < r->cfg->channels; k++) {
         if (b->active_mask & (1u << k)) {
@@ -623,6 +654,11 @@ int record_run(PIO pio, const capture_config_t *cfg, const record_opts_t *opts,
 
     memset(&r, 0, sizeof(r));
     memset(stats, 0, sizeof(*stats));
+    if (opts->dut_id && opts->dut_id[0] && !record_dut_id_is_valid(opts->dut_id)) {
+        fprintf(stderr, "record: invalid DUT ID '%s': use 1-%d of A-Z a-z 0-9 . _ : -\n",
+                opts->dut_id, RECORD_DUT_ID_MAX);
+        return -1;
+    }
     r.cfg = cfg;
     r.opts = opts;
     r.stats = stats;

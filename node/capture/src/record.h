@@ -22,6 +22,9 @@
 #include "capture.h"
 #include "piolib.h"
 
+/** Longest DUT ID accepted, in characters. */
+#define RECORD_DUT_ID_MAX 64
+
 /** Options for record_run(). */
 typedef struct {
     /** Output .sr file (continuous mode). */
@@ -66,6 +69,14 @@ typedef struct {
     const char *uart_type;
     /** Port label recorded in the documents. */
     const char *port;
+
+    /**
+     * Device under test ID, recorded in every sidecar and in index.json so
+     * each event names the DUT it came from. NULL or "" records none. pi5la
+     * resolves it once, before the run, and record_run() checks it with
+     * record_dut_id_is_valid().
+     */
+    const char *dut_id;
 } record_opts_t;
 
 /** Statistics filled in by record_run(). */
@@ -93,6 +104,17 @@ typedef struct {
 } record_stats_t;
 
 /**
+ * Checks a DUT ID against the rule sr2es.py and the test page also apply.
+ *
+ * The rule also keeps the ID safe to write into JSON without escaping.
+ *
+ * @param id The ID; NULL is refused.
+ * @return True for 1 to RECORD_DUT_ID_MAX characters, each a letter, a digit,
+ *         '.', '_', ':' or '-'.
+ */
+bool record_dut_id_is_valid(const char *id);
+
+/**
  * Capture to disk until stopped (cfg->stop), a cap is reached, or silence_s elapses.
  *
  * @param pio   PIO instance to use.
@@ -100,7 +122,8 @@ typedef struct {
  * @param opts  Where and how to record.
  * @param stats Filled with recording statistics.
  * @param sres  Filled with the stream statistics.
- * @return 0, or -1 on error (message on stderr).
+ * @return 0, or -1 on error (message on stderr), including a non-empty
+ *         opts->dut_id that fails record_dut_id_is_valid().
  */
 int record_run(PIO pio, const capture_config_t *cfg, const record_opts_t *opts,
                record_stats_t *stats, capture_stream_result_t *sres);

@@ -28,6 +28,9 @@ RELIABLE_BYTES_PER_S = 50e6  # findings_report.md §3.3: 50 MB/s ran clean 15/15
 
 CAPTURE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.sr$")
 MONITOR_DIR_RE = re.compile(r"^mon-\d{8}-\d{6}$")
+# Same rule as record_dut_id_is_valid in src/record.c and valid_dut_id in
+# node/exporter/sr2es.py.
+DUT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 DEFAULTS = {"gap": "100ms", "pre": "10ms", "post": "50ms", "max_size": "4G"}
 TRIGGERS = ("rising", "falling", "high", "low")
 PROTOCOLS = ("uart", "i2c", "spi")          # sigrok decoders, for the live/decode views
@@ -152,8 +155,13 @@ def capture_command(form, pi5la="pi5la", out_path="capture.sr"):
     The capture runs until stopped unless a cap is given, so `duration` is
     optional. form keys: rate (required), channels, base_gpio, duration,
     silence_timeout, monitor (bool), gap, pre, post, max_size, trigger,
-    trigger_channel, dma_buf. `out_path` is the .sr file, or the session
-    directory when monitoring. Returns (argv, warnings).
+    trigger_channel, dma_buf, dut_id. `out_path` is the .sr file, or the
+    session directory when monitoring. Returns (argv, warnings).
+
+    A non-empty dut_id becomes ``--dut-id``; pi5la records it in every burst's
+    sidecar in monitor mode, and in ``<out>.meta.json`` in continuous mode. An
+    empty one passes nothing, so pi5la uses DUT_ID from the environment or
+    node.conf.
     """
     rate_hz = parse_si(form.get("rate", ""), "rate")
     if rate_hz < MIN_RATE_HZ or rate_hz > PIO_CLOCK_HZ:
@@ -215,6 +223,13 @@ def capture_command(form, pi5la="pi5la", out_path="capture.sr"):
         if n % 4:
             raise InvalidInput("DMA buffer must be a multiple of 4, got %d" % n)
         argv += ["--dma-buf", str(n)]
+
+    dut_id = str(form.get("dut_id", "") or "").strip()
+    if dut_id:
+        if not DUT_ID_RE.fullmatch(dut_id):
+            raise InvalidInput(
+                "invalid DUT ID: %r (use 1-64 letters, digits, . _ : or -)" % dut_id)
+        argv += ["--dut-id", dut_id]
 
     warnings = []
     if monitor and silence and silence.strip():

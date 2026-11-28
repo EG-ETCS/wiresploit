@@ -122,6 +122,32 @@ class TestCaptureCommand(unittest.TestCase):
         self.assertFalse(any("SD card" in w for w in warnings))
 
 
+class TestDutId(unittest.TestCase):
+    def form(self, **kw):
+        form = {"rate": "2M", "channels": "8"}
+        form.update(kw)
+        return form
+
+    def test_passed_when_given(self):
+        for monitor in (True, False):
+            argv, _ = args.capture_command(self.form(dut_id=" bench-dut_01:A.b ",
+                                                     monitor=monitor))
+            i = argv.index("--dut-id")
+            self.assertEqual(argv[i + 1], "bench-dut_01:A.b")
+
+    def test_not_passed_when_empty(self):
+        for value in ("", "   ", None):
+            argv, _ = args.capture_command(self.form(dut_id=value, monitor=True))
+            self.assertNotIn("--dut-id", argv)
+        argv, _ = args.capture_command(self.form())
+        self.assertNotIn("--dut-id", argv)
+
+    def test_invalid_rejected(self):
+        for bad in ("has space", "a" * 65, "slash/no", 'quote"', "semi;colon"):
+            with self.assertRaises(args.InvalidInput):
+                args.capture_command(self.form(dut_id=bad))
+
+
 class TestMonitorStopConditions(unittest.TestCase):
     """
     Monitor mode is meant to sit and watch. A silence timeout or a duration

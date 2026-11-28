@@ -11,8 +11,13 @@
 # This file also marks the Node's root folder: programs find their files by
 # walking up from their own location until they see node.conf.example.
 
-# Name shown in captures and logs.
+# Name shown in captures and logs, and sent as node_id with every event.
 NODE_NAME=wiresploit-node
+
+# Device under test ID, sent as dut_id with every event: 1-64 letters, digits,
+# or . _ : -. Leave empty when not known yet; events then carry no dut_id.
+# pi5la --dut-id and sr2es --dut-id override it.
+DUT_ID=
 
 # pi5la binary. Leave empty to use bin/pi5la (installed) or capture/build/pi5la
 # (repo build), whichever exists.
