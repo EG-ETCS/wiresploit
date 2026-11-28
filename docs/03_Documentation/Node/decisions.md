@@ -507,3 +507,19 @@ say something new: add a new one that replaces it, and mark the old one
   to read. D-19 still holds: the page is a local testing tool, not Core's
   product UI.
 - **Date:** 2026-11-28.
+
+### D-32. The onboarding guide is a static HTML page
+
+- **Decision:** the Node onboarding guide is one hand-written HTML page,
+  `docs/onboarding/index.html`, with inline SVG diagrams and a little plain
+  JavaScript (contents, theme switch, pipeline explorer, repo tree, glossary
+  filter). It sits under `docs/`, so MkDocs copies it to the site unchanged at
+  `onboarding/`, and it also opens straight from disk. It has its own copy of
+  the brand assets in `docs/onboarding/brand/`, the same files as
+  `web_ui/static/brand/`, and makes no external request.
+- **Why:** the team asked for an onboarding guide with visuals. Diagrams such
+  as the packed FIFO word, the DMA ring and the burst timeline read better as
+  drawn figures than as Markdown, and a single page is easy to read start to
+  end. The guide explains and links; `AGENTS.md`, `decisions.md` and the Node
+  docs stay the source of truth.
+- **Date:** 2026-11-28.
