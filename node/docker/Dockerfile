@@ -1,8 +1,11 @@
 # Wiresploit Node dev container.
 #
 # Builds and tests the Node on any x86-64 laptop, cross-compiles the Pi 5
-# binaries, and builds the docs. Debian Bookworm matches Raspberry Pi OS
-# Bookworm, so the arm64 libraries it links against are the ones on the Pi.
+# binaries, and builds the docs. The Debian release must match the Pi's
+# Raspberry Pi OS release, so the arm64 libraries it links against are the ones
+# on the Pi: libzip.so.5 on Trixie (Debian 13), libzip.so.4 on Bookworm. Check
+# the Pi with `grep VERSION_CODENAME /etc/os-release`. For a Bookworm Pi, build
+# with --build-arg DEBIAN_RELEASE=bookworm.
 #
 # The image is always linux/amd64. On an ARM64 machine (Apple Silicon, an
 # arm64 Linux laptop) Docker runs it under emulation: slower, same results.
@@ -27,7 +30,8 @@
 #
 # VS Code: "Reopen in Container" uses .devcontainer/node/devcontainer.json and
 # matches the uid by itself (updateRemoteUserUID).
-FROM --platform=linux/amd64 debian:bookworm
+ARG DEBIAN_RELEASE=trixie
+FROM --platform=linux/amd64 debian:${DEBIAN_RELEASE}
 
 # Pinned upstream sources, so every build is the same.
 # pico-sdk 2.2.0: only tools/pioasm is used (a build-time tool, runs natively).
@@ -88,7 +92,7 @@ RUN git init -q /tmp/pico-sdk \
     && cd / && rm -rf /tmp/pico-sdk
 
 # piolib, cross-built for aarch64 as a static library into /opt/arm64-prefix,
-# so the Pi only needs libzip4 at runtime. Only the library target is built:
+# so the Pi only needs libzip (libzip5 on Trixie) at runtime. Only the library target is built:
 # some piolib examples need pinctrl's gpiolib.h, which this checkout leaves out.
 RUN git init -q /tmp/rpi-utils \
     && cd /tmp/rpi-utils \

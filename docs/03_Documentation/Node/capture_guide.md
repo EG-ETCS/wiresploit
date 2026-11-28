@@ -70,10 +70,15 @@ binaries; it never builds. The scripts are in `node/scripts/` and all take
 
 ### 1. Get the dev container
 
-The container (`node/docker/Dockerfile`) is Debian Bookworm with the arm64
+The container (`node/docker/Dockerfile`) is Debian Trixie with the arm64
 cross toolchain, arm64 libzip, `pioasm` built from pico-sdk and `piolib`
 cross-built from raspberrypi/utils (both pinned to fixed commits), plus Python,
 sigrok-cli and the docs tools.
+
+The container's Debian release must match the Pi's, because the Pi binaries
+link against that release's libzip. The default is Trixie (Debian 13). For a
+Pi on Bookworm, add `--build-arg DEBIAN_RELEASE=bookworm` to `docker build`.
+Check the Pi with `grep VERSION_CODENAME /etc/os-release`.
 
 - **VS Code:** open the repo and choose "Reopen in Container". This uses
   `.devcontainer/node/devcontainer.json`.
@@ -108,8 +113,8 @@ node/scripts/build_pi.sh
 
 This cross-compiles `pi5la`, `ratesweep`, `bitprobe` and `fdebugtest` for
 aarch64 into `node/capture/build-arm64/`, and checks with `file` that the result
-is "ARM aarch64". piolib is linked statically, so the Pi only needs `libzip4`
-at run time.
+is "ARM aarch64". piolib is linked statically, so the Pi only needs libzip at
+run time: `libzip5` on Trixie, `libzip4` on Bookworm.
 
 ??? note "Background: building natively on a Pi"
     Before the container existed, pi5la was built on the Pi itself. This is no
@@ -147,7 +152,8 @@ at run time.
 
 ## Install on a Pi
 
-The Pi needs Raspberry Pi OS Bookworm (64-bit) and **kernel 6.18 or newer**
+The Pi needs 64-bit Raspberry Pi OS Trixie (or Bookworm, with a Bookworm
+container build) and **kernel 6.18 or newer**
 (cyclic DMA). Check with `uname -r`.
 
 ### 1. Copy the install folder
@@ -188,7 +194,7 @@ On the Pi:
 
 It does not build anything. In order, it:
 
-1. Lists the packages the Pi needs (`libzip4`, `sigrok-cli`, `python3`,
+1. Lists the packages the Pi needs (`libzip5`, or `libzip4` on Bookworm, `sigrok-cli`, `python3`,
    `python3-flask`, `whiptail`) and asks before running `sudo apt`.
 2. Checks that `/dev/pio0` exists and that your user is in the `gpio` group,
    and offers to add you if not.
@@ -232,7 +238,7 @@ ls -l /dev/pio0
   Then run `sudo udevadm control --reload-rules && sudo udevadm trigger`, and
   make sure your user is in the `gpio` group.
 
-On Raspberry Pi OS Bookworm with kernel 6.18 the device is group `gpio` with
+On Raspberry Pi OS with kernel 6.18 the device is group `gpio` with
 mode 0660 by default.
 
 ---

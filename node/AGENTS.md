@@ -34,7 +34,7 @@ Build and test in the dev container, or on a laptop prepared by
 
 - **Dev container:** in VS Code, open the repo and choose "Reopen in Container".
   It uses `.devcontainer/node/devcontainer.json`, built from
-  `node/docker/Dockerfile` (Debian Bookworm with the arm64 cross toolchain,
+  `node/docker/Dockerfile` (Debian Trixie, the Pi's release, with the arm64 cross toolchain,
   pioasm and piolib pinned). The repo is mounted at `/work` and the container
   runs as your own uid.
 - **Without VS Code**, from the repo root:

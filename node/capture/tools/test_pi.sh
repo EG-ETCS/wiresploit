@@ -137,14 +137,15 @@ summary() {
     for name in "${checks[@]}"; do
         printf '%-16s %s\n' "$name" "${result[$name]:-NOT RUN}"
     done
-    echo "logs and captures: $work"
 }
 
 finish() {
     summary
     if [[ $failed -eq 0 && $keep -eq 0 ]]; then
         rm -rf "$work"
-        echo "(work folder removed; pass --keep to keep it)"
+        echo "work folder removed; pass --keep to keep its logs and captures"
+    else
+        echo "logs and captures: $work"
     fi
     if [[ $failed -eq 0 ]]; then
         echo "ALL PASS"

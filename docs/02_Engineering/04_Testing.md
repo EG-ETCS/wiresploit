@@ -302,6 +302,22 @@ group). Exit status is 0 when every check passes and 1
 otherwise. When a check fails, the work folder with every log is kept and its
 path is printed.
 
+### Last full run
+
+| Date | Pi | OS and kernel | Result |
+|---|---|---|---|
+| 2026-11-28 | Raspberry Pi 5 | Raspberry Pi OS Trixie (Debian 13), 6.18.50+rpt-rpi-2712 | 5 of 5 PASS: `fdebugtest`, `bitprobe-map`, `bitprobe-verify`, `ratesweep`, `uart-loopback` (2900 bytes) |
+
+Checked by hand on the same run, outside `test_pi.sh`:
+
+- `pi5la --monitor` at 2 MSa/s, 0 stall events, 3 UART bursts. With `--es-url`,
+  `pi5la` ran the `sr2es` next to it, each burst arrived decoded at a local
+  stand-in for the `_bulk` endpoint, and the accepted `.sr` files were deleted.
+- The web test page answers `GET /` with 200 from `<install_dir>/web_ui/`, and
+  its defaults point into `<install_dir>`.
+
+Add a row when a change to the capture path is checked on a Pi.
+
 ### Add a hardware check
 
 1. Add a block to `node/capture/tools/test_pi.sh` that runs the tool with flags
