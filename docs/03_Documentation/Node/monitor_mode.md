@@ -108,6 +108,7 @@ DIR/
     index.json               run metadata and every burst so far (rewritten each burst)
     burst-0001.sr            a normal sigrok session file
     burst-0001.sr.meta.json  per-burst sidecar, written AFTER the .sr is final
+    burst-0001.sr.preview.json  first 256 decoded bytes, written by sr2es (kept)
     burst-0002.sr
     burst-0002.sr.meta.json
     ...
@@ -332,6 +333,8 @@ time after the line falls quiet, plus the DMA period fill time from §6.
 - **A successful HTTP response is the acknowledgement.** Once every request
   for a burst gets a 2xx answer from Fluent Bit, its `.sr` and
   `.ndjson` go, and the sidecar is kept as the tombstone (`"shipped": true`).
+  The burst's `.sr.preview.json`, written when it was decoded, is kept too,
+  so the test page can still show its first bytes.
   `--protocol raw` is the exception: its event carries no payload, so the
   `.sr` is the only copy of the waveform and stays.
 - **Fluent Bit buffers downstream delivery.** Its queue uses a persistent

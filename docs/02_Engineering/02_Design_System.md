@@ -12,6 +12,9 @@ code.** Where a library default disagrees with this page, this page wins.
     root. When an app needs them, copy `tokens/`, `fonts/` and `logo/` into that
     app and fix the paths.
 
+    The Node's monitor test page already carries such a copy, in
+    `node/capture/tools/web_ui/static/brand/`.
+
     - Canonical values live in the token files. The tables below copy them; if
       they ever differ, the token files are right.
     - The human-facing version of these rules is `Wiresploit-Brand-Manual.pdf`

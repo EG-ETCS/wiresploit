@@ -474,3 +474,36 @@ say something new: add a new one that replaces it, and mark the old one
 - **Why:** the Node team does not operate the Core PC, and the repo config had
   already drifted from the running one.
 - **Date:** 2026-11-28.
+
+### D-31. The test page is monitor-only, in the Wiresploit design system
+
+- **Decision:** the capture test page (`node/capture/tools/web_ui/`) starts
+  monitor sessions only. Its Continuous mode and Live decode views are removed;
+  `pi5la --out`, `pi5la --stream` and `uart-listen` are unchanged on the command
+  line. The page is rewritten in the brand style (design system page): a
+  56 px top bar, a 240 px settings sidebar, and a live view with counters, a
+  burst timeline, a burst table and a details panel. It stays Flask and plain
+  JavaScript with no build step and no new dependency.
+    - Brand assets are copied into `web_ui/static/brand/` (`colors.css`,
+      `fonts.css` with the three fonts embedded as WOFF2, the logos, the
+      favicon and the font licences), so the page makes no external request
+      and works on an air-gapped bench.
+    - `sr2es.py` writes `burst-NNNN.sr.preview.json` next to each burst it
+      decodes: the first 256 decoded bytes as `bytes_hex` and `ascii`, the
+      event count, the protocol and `truncated`. It is never deleted, like the
+      sidecar, so the page can show a burst's bytes after Fluent Bit accepted
+      it and the `.sr` and `.ndjson` are gone. A raw burst gets none. A failed
+      preview write never fails the burst.
+    - New routes: `GET /api/sessions/<name>` (one session and its bursts) and
+      `GET /api/sessions/<name>/bursts/<burst>/preview`. `/api/live` is gone,
+      `/api/capture` always starts a monitor session, and `/api/captures`
+      lists monitor sessions only.
+    - A burst without a preview but with its `.sr` on disk (raw bursts, older
+      sessions) is decoded on demand with sigrok, as before.
+    - Times show the clock error recorded in the sidecar
+      (`clock_max_error_us`), following the design system's timing rule.
+- **Why:** monitor mode is what the Node is used for, and the page serves both
+  bench debugging and demonstrations. One mode and one layout make it easier
+  to read. D-19 still holds: the page is a local testing tool, not Core's
+  product UI.
+- **Date:** 2026-11-28.

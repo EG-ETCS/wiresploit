@@ -22,10 +22,13 @@ A Node is the device attached to the DUT. It has two functions:
 
 Around the C core: live UART listening (`--stream` and `uart-listen`), unbounded
 and monitor recording (`src/record.c`), the Fluent Bit HTTP exporter
-(`node/exporter/sr2es.py`), and a Flask capture test page
+(`node/exporter/sr2es.py`), and a Flask monitor test page
 (`node/capture/tools/web_ui/`). The test page is a **local Pi testing tool
 only**. Real capture commands will come from Core, so don't build product
-features on it.
+features on it. It starts monitor sessions only and follows the Wiresploit
+design system, with the brand tokens, fonts and logos copied into
+`web_ui/static/brand/` so it makes no external request (D-31). Read
+`docs/02_Engineering/02_Design_System.md` before changing its look.
 
 ## Build and test
 
@@ -146,7 +149,7 @@ The install folder on a Pi:
 ```
 <install_dir>/
     bin/        pi5la ratesweep bitprobe fdebugtest sr2es uart-listen test_pi.sh
-    web_ui/     capture test page
+    web_ui/     monitor test page
     lib/        node_config.py
     scripts/    setup_pi.sh lib/
     node.conf.example  node.conf  captures/
@@ -255,9 +258,15 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 - The kernel ABI lives only in `src/rp1_ioctl.h` (it mirrors `rp1_pio_if.h`).
 - Python follows the coding rules (`docs/02_Engineering/01_Coding_Rules.md`):
   Black, Ruff, Google-style docstrings, module headers.
-- `web_ui/args.py`, `exporter/sr2es.py` and `lib/node_config.py` have their own
-  tests (`web_ui/tests/test_args.py`, `exporter/tests/test_sr2es.py`,
+- `web_ui/args.py`, `web_ui/app.py`, `exporter/sr2es.py` and
+  `lib/node_config.py` have their own tests (`web_ui/tests/test_args.py`,
+  `web_ui/tests/test_app.py`, `exporter/tests/test_sr2es.py`,
   `lib/tests/test_node_config.py`). Keep them passing.
+- `sr2es.py` writes `burst-NNNN.sr.preview.json` for each burst it decodes
+  (first 256 decoded bytes, `bytes_hex` and `ascii`, event count, protocol,
+  `truncated`), and never deletes it, so the test page can show a sent burst's
+  bytes. It is not work for the sweep: `pending_bursts` keys off the sidecar
+  and `.ndjson` only. A failed preview write never fails the burst (D-31).
 - `FLUENT_BIT_URL` is loaded by `pi5la` from CLI, environment or `node.conf`;
   `sr2es.py` uses the same precedence. Elasticsearch credentials and index
   settings stay on the Core PC. No direct Elasticsearch client or credentials
@@ -280,8 +289,8 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   its sidecar's baud and channel. A sidecar that cannot be parsed fails only
   that burst for that sweep.
 - `web_ui/args.py` has two protocol lists with similar names and different
-  jobs: `PROTOCOLS` (uart, i2c, spi) picks a **sigrok decoder** for the live and
-  decode views; `SHIP_PROTOCOLS` (uart, raw) matches `sr2es.py`'s table and
+  jobs: `PROTOCOLS` (uart, i2c, spi) picks a **sigrok decoder** for the burst
+  decode view; `SHIP_PROTOCOLS` (uart, raw) matches `sr2es.py`'s table and
   decides what a **forwarded event** looks like.
 - `sr2es.py` documents have a **flat `psf`**: a common core plus the declared
   protocol's fields, no sub-objects. A new protocol is a `PROTOCOLS` entry and
@@ -330,7 +339,7 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 | Support | `capture/src/analyze.c/.h`, `generator.c/.h`, `util.c/.h` | Run-length checks, test signal, rate and divider maths |
 | PIO | `capture/pio/*.pio` | Capture, triggered capture, generator programs |
 | Tools | `capture/tools/ratesweep.c`, `bitprobe.c`, `fdebugtest.c`, `uart-listen.sh`, `test_pi.sh` | Rate sweep, bit-order finder, stall check, live decode, Pi hardware tests |
-| Test page | `capture/tools/web_ui/` | Flask page that runs `pi5la` as a subprocess. Local testing only, no authentication |
+| Test page | `capture/tools/web_ui/` | Flask monitor page that runs `pi5la --monitor` as a subprocess; `static/brand/` holds the copied brand assets. Local testing only, no authentication |
 | Exporter | `exporter/sr2es.py` | Decode with sigrok-cli, build stable-ID events, forward to Fluent Bit |
 | Tests | `capture/tests/unit/`, `capture/tests/integration/`, `*/tests/` | C and Python unit tests, sample-based integration tests |
 | Actions | `actions/README.md` | Placeholder for the Actions function |

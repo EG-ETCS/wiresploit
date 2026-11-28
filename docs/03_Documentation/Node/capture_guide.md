@@ -175,7 +175,7 @@ The install folder on the Pi:
 ```
 <install_dir>/
     bin/        pi5la ratesweep bitprobe fdebugtest sr2es uart-listen test_pi.sh
-    web_ui/     capture test page
+    web_ui/     monitor test page
     lib/        node_config.py
     scripts/    setup_pi.sh lib/
     node.conf.example  node.conf  captures/
@@ -668,37 +668,58 @@ come from `node.conf` (`WEB_UI_HOST`, `WEB_UI_PORT`, `PI5LA_BIN`, `SIGROK_CLI`,
 The page uses `FLUENT_BIT_URL` from `node.conf` or the environment. Elasticsearch
 credentials and index settings are configured on the Core PC, not on the Pi.
 
-What the page does:
+The page starts **monitor sessions only**
+([D-31](decisions.md#d-31-the-test-page-is-monitor-only-in-the-wiresploit-design-system)).
+For a continuous recording or live listening use `pi5la --out` or
+`uart-listen` on the command line. It follows the Wiresploit design system, with
+its fonts, tokens and logo copied into `web_ui/static/brand/`, so it makes no
+external request.
 
-- **Capture**: continuous or monitor mode, rate, channels, base GPIO, silence
-  timeout, optional caps, trigger and DMA buffer, with presets for UART, I²C and
-  SPI. The **DUT ID** field passes `--dut-id`, checked with the same rule as
-  pi5la; left empty, pi5la uses `DUT_ID` from the environment or `node.conf`.
-  Start and Stop; Stop sends SIGINT, so pi5la still writes the partial file.
-  pi5la's own output (stall events, throughput, `silence timeout: …`,
-  bursts) streams into the page, and rates above the proven 50 MB/s show a
-  warning.
-- **Send each burst to Fluent Bit as it ends**: in monitor mode, this switch
-  turns forwarding on or off. Requests are batched per burst, as described in
-  [Forwarding captures through Fluent Bit](#forwarding-captures-through-fluent-bit). Pick
-  `UART` for one event per decoded message, or `Raw` for one event per burst
-  with no decoder (the `.sr` files are then kept, since a raw event carries no
-  payload). The URL comes from `node.conf` or the environment; index and
-  Elasticsearch credentials stay on the Core PC. With the switch off, the page
-  passes `--fluent-bit-url=` so nothing is forwarded even when a URL is
-  configured. With it on, a red pill and note say when `FLUENT_BIT_URL` is not
-  set or is not a usable URL (the same check `sr2es` and `pi5la` apply); the
-  page reads it once at start, so restart the page after changing it.
-- **Live decode**: `pi5la --stream` piped into `sigrok-cli`, the same pipeline
-  as `uart-listen`, with the decoded bytes appended as they arrive.
-- **Captures**: list, download, delete, and decode a saved file as UART, I²C or
-  SPI. Bursts already forwarded stay listed, marked with what they sent, even
-  though their `.sr` has been deleted: the sidecar records that they existed.
+- **Top bar:** the session state (`Running 00:04:12`), the Fluent Bit state
+  (`Fluent Bit: 41 bursts sent`, `Forwarding off`, or a red-dot warning when
+  `FLUENT_BIT_URL` is not set or not usable), a light and dark theme switch,
+  **Start monitoring** and **Stop**. Stop sends SIGINT, so pi5la closes the
+  current burst first.
+- **Settings sidebar** (collapsible, locked while a session runs): presets for
+  UART, I²C and SPI; signal (rate, channels, base GPIO, DUT ID); burst
+  detection (gap, lead-in, tail); stop conditions (max duration, silence
+  timeout, max size); trigger; forwarding; and the DMA buffer under Advanced.
+  A field the server refuses shows its message under that field. The
+  **DUT ID** passes `--dut-id`; left empty, pi5la uses `DUT_ID` from the
+  environment or `node.conf`.
+- **Forwarding:** the switch "Send each burst to Fluent Bit" turns forwarding
+  on for the session, as described in
+  [Forwarding captures through Fluent Bit](#forwarding-captures-through-fluent-bit).
+  Pick `UART` for one event per decoded message, or `Raw` for one event per
+  burst with no decoder (the `.sr` files are then kept). With the switch off,
+  the page passes `--fluent-bit-url=` so nothing is forwarded even when a URL is
+  configured. The page reads `FLUENT_BIT_URL` once at start, so restart it
+  after changing the URL.
+- **Live view:** pick a session (the running one by default). Counters show
+  bursts, events sent, bursts sent, bursts waiting on disk and the time since
+  the last burst. The **timeline** draws each burst at its start, one lane per
+  declared protocol in its lane colour, with a 10 s, 1 min, 10 min or whole
+  session window; hover a burst for its time, duration and status, and use the
+  left and right arrow keys to move between bursts. The **burst table** lists
+  the newest 500 bursts.
+- **Burst details:** first-edge time in UTC with the recorded clock error,
+  offset, duration, gap, edges, decode settings, DUT ID and status. Its bytes
+  come from the preview `sr2es.py` keeps for every decoded burst, so a burst
+  already sent to Fluent Bit still shows them. A burst with no preview but its
+  `.sr` still on disk can be decoded on demand as UART, I²C or SPI, and
+  downloaded.
+- **Output** (folded): pi5la's and sr2es's own output, streamed live.
+- **Wiring and safety** (folded): the channel map and the 3.3 V warning.
 
-Only one job runs at a time, since a capture holds `/dev/pio0`; a second Start
-is refused with a message. `web_ui/tests/test_args.py` covers the argument
-building, including that the URL comes from project configuration and that the
-switch off passes `--fluent-bit-url=` in monitor mode.
+A burst becomes visible once the DMA period holding it fills: about 2.1 s at
+2 MSa/s with the default 4 MiB buffer, about 130 ms with `262144`
+([monitor mode, latency](monitor_mode.md)).
+
+Only one session runs at a time, since a capture holds `/dev/pio0`; a second
+Start is refused with a message. `web_ui/tests/test_args.py` covers the
+argument building, including that the URL comes from project configuration and
+that the switch off passes `--fluent-bit-url=`. `web_ui/tests/test_app.py`
+covers the session, preview and capture routes.
 
 ---
 
