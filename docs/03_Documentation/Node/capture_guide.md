@@ -475,10 +475,45 @@ a separate `sr2es --ship DIR` process. Without a URL, bursts remain on disk.
   finds them by their shared `psf.event_id`
   ([D-29](decisions.md#d-29-event-identity-fields-and-event_id-inside-psf)).
 
-Install and configure Fluent Bit on the Core PC using the
-[Core Fluent Bit guide](../Core/fluent_bit.md). Elasticsearch credentials and
-index settings belong to the Core PC configuration. The Core output remains
-disabled until its ingestion API and acknowledgement behavior are defined.
+### What Core expects
+
+Fluent Bit and Elasticsearch on the Core PC are set up and run by the Core
+team; their configuration is not in this repository. A Node only needs
+`FLUENT_BIT_URL`. Elasticsearch credentials and index settings stay on the
+Core PC.
+
+- **Routing is Core's job.** Fluent Bit's HTTP input turns the URL path into
+  the record tag (`/` gets the input's default tag, for example `http.0`).
+  Core must route every tag a Node may use. Fluent Bit answers 201 for a record
+  whose tag matches no output and drops it, and the Node then deletes the
+  burst ([D-28](decisions.md#d-28-nodes-send-to-any-fluent-bit-url-core-does-the-routing)).
+- **Request size.** A request is at most 512 KiB, so the HTTP input's
+  `Buffer_Max_Size` should be at least 1 MiB.
+- **Index mapping.** Events go to the index `wiresploit-event`. Its mapping is
+  `dynamic: strict`, and it is the contract Nodes write to:
+
+| Field | Type | Holds |
+|---|---|---|
+| `timestamp` | `date_nanos` | When the message's first bit was sampled, UTC |
+| `node_id` | `keyword` | The Node that captured it (`NODE_NAME`) |
+| `session_id` | `keyword` | The monitor folder's name, or the capture file's name |
+| `dut_id` | `keyword` | The device under test (`DUT_ID`); left out when none is set |
+| `event_type` | `keyword` | `onboard` |
+| `protocol` | `keyword` | `UART`, `RAW` |
+| `duration` | `long` | Nanoseconds from the first bit to the last |
+| `length_bytes` | `long` | Bytes in the message |
+| `payload_hex` | `wildcard` | The message's bytes as lowercase hex, UART only |
+| `psf` | `flattened` | Protocol-specific fields, with `psf.event_id` last |
+
+A strict mapping rejects a document with any other top-level field
+(`strict_dynamic_mapping_exception`); events with a top-level `event_id` were
+rejected this way. A new top-level field needs a mapping change on Core before
+any Node sends it; a new key inside `psf` needs none. Values inside the
+flattened `psf` are indexed as keywords, so a numeric `psf` value compares as a
+string: `"9600"` sorts after `"115200"`.
+
+Duplicates from a resend share `psf.event_id`; a `terms` aggregation on it with
+`min_doc_count` 2 finds them.
 
 ### Protocols
 
@@ -532,7 +567,7 @@ capture knew what was on the wire.
 The top-level fields are, in this order: `timestamp`, `node_id`, `session_id`,
 `dut_id`, `event_type`, `protocol`, `duration`, `length_bytes`, `payload_hex`
 (UART only) and `psf`. They are the fields of Core's strict index mapping,
-listed in the [Core Fluent Bit guide](../Core/fluent_bit.md#index-mapping);
+listed in [What Core expects](#what-core-expects);
 Elasticsearch rejects an event with any other top-level field. Anything new
 goes in `psf`.
 
@@ -631,8 +666,7 @@ come from `node.conf` (`WEB_UI_HOST`, `WEB_UI_PORT`, `PI5LA_BIN`, `SIGROK_CLI`,
 `CAPTURES_DIR`).
 
 The page uses `FLUENT_BIT_URL` from `node.conf` or the environment. Elasticsearch
-credentials and index settings are configured on the Core PC in
-`core/fluent-bit/.env`, not on the Pi.
+credentials and index settings are configured on the Core PC, not on the Pi.
 
 What the page does:
 
