@@ -71,6 +71,7 @@ cd <install_dir>/bin
 # Monitor mode: one .sr per burst, idle skipped (details: monitor mode page)
 ./pi5la --rate 2M --monitor <install_dir>/captures/mon1 --gap 100ms --pre 10ms --post 50ms
 ./pi5la --rate 2M --monitor <install_dir>/captures/mon1 --dma-buf 262144   # about 130 ms burst latency
+./pi5la --rate 2M --monitor <install_dir>/captures/mon1 --dut-id router-01    # record the DUT ID with every burst
 
 # Wait for a trigger on a channel before sampling
 ./pi5la --rate 2M --out capture.sr --trigger rising:0
@@ -89,6 +90,7 @@ cd <install_dir>/bin
 | `--rate RATE` | Sample rate, `k` or `M` suffix (8-channel sustained ceiling: 50 MSa/s) |
 | `--out FILE.sr` | Write one sigrok session file |
 | `--monitor DIR` | Record only while the bus is active, one `.sr` per burst |
+| `--dut-id ID` | Device under test ID, sent as `dut_id` (default `DUT_ID`; `--dut-id=` for none) |
 | `--silence-timeout T` | Stop after the line has been quiet for T (`500ms`, `2s`, `1m`) |
 | `--gap` / `--pre` / `--post T` | Burst end silence / lead-in / tail (monitor mode) |
 | `--duration T` / `--samples N` | Optional stop caps |
