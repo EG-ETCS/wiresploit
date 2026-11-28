@@ -305,16 +305,11 @@ int main(void)
     opts.protocol = NULL;
     opts.baud = 0;
 
-    /* --- only http(s)://host[:port]/wiresploit.events turns forwarding on - */
+    /* --- any well-formed http(s) URL turns forwarding on, whatever the path - */
     {
         static const char *const refused[] = {
-            "http://fluent-bit.example:9880",
-            "http://fluent-bit.example:9880/",
-            "http://fluent-bit.example:9880/wiresploit.evnts",     /* typo */
-            "http://fluent-bit.example:9880/wiresploit.events/",   /* trailing / */
-            "http://fluent-bit.example:9880/wiresploit.events/x",  /* extra segment */
-            "http://fluent-bit.example:9880//wiresploit.events",
             "http://fluent-bit.example:9880/wiresploit.events?a=1",
+            "http://fluent-bit.example:9880/?",
             "http://fluent-bit.example:9880/wiresploit.events#a",
             "ftp://fluent-bit.example:9880/wiresploit.events",     /* scheme */
             "fluent-bit.example:9880/wiresploit.events",
@@ -327,6 +322,10 @@ int main(void)
             "http://fluent-bit.example:bad/wiresploit.events",
         };
         static const char *const accepted[] = {
+            "http://fluent-bit.example:9880",
+            "http://fluent-bit.example:9880/",
+            "http://fluent-bit.example:9880/wiresploit.events/",
+            "http://fluent-bit.example:9880/any/tag",
             "http://fluent-bit.example:9880/wiresploit.events",
             "https://fluent-bit.example/wiresploit.events",
             "http://[::1]:9880/wiresploit.events",

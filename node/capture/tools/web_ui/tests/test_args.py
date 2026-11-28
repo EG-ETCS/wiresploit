@@ -254,36 +254,32 @@ class TestShipping(unittest.TestCase):
 class TestForwardingEnv(unittest.TestCase):
     """What the page is told about FLUENT_BIT_URL, without the URL itself."""
 
-    def test_the_tag_matches_the_exporter(self):
-        self.assertEqual(args.FLUENT_BIT_TAG, "wiresploit.events")
-        self.assertTrue(args.url_has_wiresploit_tag(
-            "http://127.0.0.1:9/wiresploit.events"))
-        self.assertFalse(args.url_has_wiresploit_tag(
-            "http://127.0.0.1:9/wiresploit.events/"))
+    def test_any_path_is_usable(self):
+        """Routing is Fluent Bit's job, so the path is not checked."""
+        for path in ("", "/", "/wiresploit.events", "/wiresploit.events/", "/a/b"):
+            self.assertTrue(args.url_is_usable("http://127.0.0.1:9" + path), path)
 
     def test_flags(self):
         cases = [
             ("", False, False),
             (None, False, False),
             ("  ", False, False),
-            ("http://127.0.0.1:9", True, False),
-            ("http://127.0.0.1:9/", True, False),
-            ("http://127.0.0.1:9//", True, False),
-            ("http://127.0.0.1:9/wiresploit.evnts", True, False),
-            ("https://core.test:9880/wiresploit.events/", True, False),
-            ("http://127.0.0.1:9/wiresploit.events/extra", True, False),
+            ("http://127.0.0.1:9", True, True),
+            ("http://127.0.0.1:9/", True, True),
+            ("https://core.test:9880/wiresploit.events/", True, True),
+            ("http://127.0.0.1:9/wiresploit.events", True, True),
             ("http://127.0.0.1:9/wiresploit.events?a=1", True, False),
             ("http://127.0.0.1:9/wiresploit.events#a", True, False),
             ("ftp://127.0.0.1:9/wiresploit.events", True, False),
             ("http:///wiresploit.events", True, False),
             ("http://127.0.0.1:9/wiresploit .events", True, False),
-            ("http://127.0.0.1:9/wiresploit.events", True, True),
-            ("https://core.test:9880/wiresploit.events", True, True),
+            ("http://user:pw@127.0.0.1:9/", True, False),
+            ("http://127.0.0.1:bad/", True, False),
         ]
-        for url, configured, tagged in cases:
+        for url, configured, usable in cases:
             self.assertEqual(args.forwarding_env(url),
                              {"forwarding_configured": configured,
-                              "forwarding_url_has_tag_path": tagged}, msg=repr(url))
+                              "forwarding_url_usable": usable}, msg=repr(url))
 
 
 try:
@@ -320,13 +316,13 @@ class TestStatusEnv(unittest.TestCase):
         response = self.status(_Config(url))
         self.assertEqual(response.get_json()["env"],
                          {"forwarding_configured": True,
-                          "forwarding_url_has_tag_path": True})
+                          "forwarding_url_usable": True})
         self.assertNotIn(b"127.0.0.1", response.data)
 
     def test_without_config(self):
         self.assertEqual(self.status(None).get_json()["env"],
                          {"forwarding_configured": False,
-                          "forwarding_url_has_tag_path": False})
+                          "forwarding_url_usable": False})
 
 
 class TestCaptureRefs(unittest.TestCase):

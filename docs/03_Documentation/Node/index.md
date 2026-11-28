@@ -59,7 +59,7 @@ the critical capture-path constraints and the file map.
 | Live UART listening | Done: text decoded as it arrives, 0 stalls |
 | `--silence-timeout` | Done: the capture stops by itself once the line goes quiet |
 | Unbounded capture and `--monitor` | Done: memory stays flat; monitor writes only bursts |
-| Event forwarding | Host tests cover one JSON-array request per burst (split above 512 KiB), stable IDs, the required tag path in `FLUENT_BIT_URL`, successful acceptance, invalid configuration, connection failures and retries, and the test page switch turning forwarding off. The Pi to Core deployment path is not yet integration tested |
+| Event forwarding | Host tests cover one JSON-array request per burst (split above 512 KiB), stable IDs, any well-formed `FLUENT_BIT_URL` accepted whatever its path, successful acceptance, malformed URLs and other invalid configuration, connection failures and retries, and the test page switch turning forwarding off. The Pi to Core deployment path is not yet integration tested |
 
 ## What was built, and the problems solved
 

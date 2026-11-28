@@ -55,7 +55,7 @@ Examples:
 
     sr2es.py capture.sr --baud 115200
     sr2es.py captures/mon-test --channel 0
-    sr2es.py --ship captures/mon-test --fluent-bit-url "http://<core-host>:9880/wiresploit.events"
+    sr2es.py --ship captures/mon-test --fluent-bit-url "http://<core-host>:9880/"
 """
 
 import argparse
@@ -81,12 +81,6 @@ MAX_TEXT = 2000                  # psf.text stays well under the 8191 ignore_abo
 DEFAULT_GAP_BYTES = 10.0         # idle byte-times that end a message
 STALE_LOCK_S = 600               # a lock older than this was left by a dead shipper
 SHIPPED_LOG = "shipped.ndjson"   # audit trail of events accepted by Fluent Bit
-# The tag Core's Fluent Bit routes on (core/fluent-bit/fluent-bit.conf). Its
-# HTTP input takes the tag from the URL path, so the path must be exactly this.
-FLUENT_BIT_TAG = "wiresploit.events"
-FLUENT_BIT_URL_HINT = (
-    "FLUENT_BIT_URL must end with /%s, the tag Core's Fluent Bit routes on, "
-    "for example http://<core-host>:9880/%s" % (FLUENT_BIT_TAG, FLUENT_BIT_TAG))
 FLUENT_BIT_TIMEOUT_S = 15
 FLUENT_BIT_RETRIES = 3          # attempts per request, the first one included
 # Largest JSON array per request. Fluent Bit's HTTP input buffer is 1 MiB
@@ -712,11 +706,8 @@ def validate_fluent_bit_url(url):
         raise Error("FLUENT_BIT_URL port must be between 1 and 65535")
     if parsed.query or parsed.fragment or "?" in url or "#" in url:
         raise Error("FLUENT_BIT_URL must not contain a query or fragment")
-    # Fluent Bit's HTTP input takes the record tag from the path, and Core
-    # routes on one exact tag. Any other path (none, a typo, a trailing slash)
-    # gets a tag no output matches: Fluent Bit answers 201 and drops the event.
-    if parsed.path != "/" + FLUENT_BIT_TAG:
-        raise Error(FLUENT_BIT_URL_HINT)
+    # Any path is accepted, "/" included. Fluent Bit's HTTP input turns the
+    # path into the record tag, and routing on it is Core's job (D-28).
     return url
 
 
@@ -780,7 +771,7 @@ def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
 
     Args:
         events: Event documents to send in this one request.
-        fluent_bit_url: The Fluent Bit HTTP input URL, tag path included.
+        fluent_bit_url: The Fluent Bit HTTP input URL.
         timeout: Socket timeout, in seconds.
         urlopen: Replacement for the opener's open(), for tests. None uses an
             opener that treats redirects as rejection.
@@ -863,7 +854,7 @@ def forward_ndjson(path, fluent_bit_url, retries=FLUENT_BIT_RETRIES,
 
     Args:
         path: The NDJSON file, one event per line.
-        fluent_bit_url: The Fluent Bit HTTP input URL, tag path included.
+        fluent_bit_url: The Fluent Bit HTTP input URL.
         retries: Attempts per request, the first one included.
         sleep: Called with the delay in seconds between attempts.
         urlopen: Passed to forward_events, for tests.

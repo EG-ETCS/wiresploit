@@ -27,17 +27,22 @@ events awaiting delivery. The filesystem is not size-capped by this
 configuration; monitor free disk space and the `rejected/` directory.
 
 On each Pi, set `FLUENT_BIT_URL` in `<install_dir>/node.conf` to the Core PC's
-reachable hostname and the exposed port, ending with the tag path:
+reachable hostname and the exposed port:
 
 ```ini
-FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
+FLUENT_BIT_URL=http://<core-host>:9880/
 ```
 
 The environment variable `FLUENT_BIT_URL` overrides the value in `node.conf`,
-and `pi5la --fluent-bit-url URL` overrides both. The HTTP input path supplies
-the Fluent Bit tag `wiresploit.events`, which routes to the Elasticsearch
-output. The path is required: a URL without it gets the default tag `http.0`,
-which matches no output, so Node tools reject it.
+and `pi5la --fluent-bit-url URL` overrides both. Nodes accept any path. The
+HTTP input turns the path into the record tag: `/` gets the input's default
+tag, for example `http.0`, and a path such as `/wiresploit.events` gets the
+tag `wiresploit.events`. Routing is done here, not on the Node. The
+Elasticsearch output uses `Match *`, so every tag is routed.
+
+Keep a catch-all output. Fluent Bit answers 201 for a record whose tag matches
+no output and then drops it, and the Node deletes the burst after a 201. If you
+narrow `Match`, make sure the outputs still cover every tag a Node can send.
 
 Inside the container the HTTP input listens on port 8888. `compose.yaml` maps
 it to the host port `FLUENT_BIT_PORT` (default 9880), and Node URLs use the

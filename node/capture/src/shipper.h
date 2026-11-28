@@ -29,7 +29,7 @@
 
 /** Shipper state. Set up with shipper_init(). */
 typedef struct {
-    /** False when FLUENT_BIT_URL is unset, unusable or has the wrong tag path. */
+    /** False when FLUENT_BIT_URL is unset or unusable. */
     bool enabled;
     /** The recording options (URL, index, script path, labels). */
     const record_opts_t *opts;
@@ -55,9 +55,9 @@ typedef struct {
  * A missing script is an error here, at startup, rather than a silent failure
  * once per burst. The URL precedence is command line, environment, then
  * node.conf. With no configured URL, a URL that does not fit the 1024-byte
- * buffer, one that fails shipper_url_is_usable(), or one whose path is not
- * exactly /wiresploit.events (Fluent Bit would drop those events), this
- * prints one warning, disables forwarding and returns 0.
+ * buffer, or one that fails shipper_url_is_usable(), this prints one
+ * warning, disables forwarding and returns 0. Any URL path is accepted: Core's
+ * Fluent Bit takes the tag from it and does the routing.
  *
  * @param s         Shipper to initialise.
  * @param opts      Recording options; must outlive the shipper.
@@ -96,18 +96,6 @@ int shipper_config_url(const char *path, char *url, size_t size);
  *         '<' or '>'.
  */
 bool shipper_url_is_usable(const char *url);
-
-/**
- * Checks that a Fluent Bit URL's path is exactly /wiresploit.events.
- *
- * Fluent Bit's HTTP input takes the record tag from the path, and Core routes
- * on that one tag. A missing path, a typo, a trailing slash, an extra segment,
- * a query or a fragment all give a tag no output matches.
- *
- * @param url The URL.
- * @return True when everything after the host is "/wiresploit.events".
- */
-bool shipper_url_has_wiresploit_tag(const char *url);
 
 /**
  * A burst just closed. Never blocks; failures warn and are not fatal.

@@ -35,9 +35,6 @@ SHIP_PROTOCOLS = ("uart", "raw")            # what sr2es can forward; see node/e
 # One argv element with an empty value: pi5la then leaves forwarding off even
 # when FLUENT_BIT_URL is set in the environment or node.conf.
 FORWARDING_OFF_ARG = "--fluent-bit-url="
-# The tag Core's Fluent Bit routes on; same value as FLUENT_BIT_TAG in sr2es.py
-# and src/shipper.c. Fluent Bit's HTTP input takes the tag from the URL path.
-FLUENT_BIT_TAG = "wiresploit.events"
 
 
 class InvalidInput(ValueError):
@@ -291,30 +288,29 @@ def _ship_args(form, monitor, channels, warnings):
     return argv
 
 
-def url_has_wiresploit_tag(url):
-    """Return whether a Fluent Bit URL ends with the tag Core routes on.
+def url_is_usable(url):
+    """Return whether pi5la and sr2es would forward to this Fluent Bit URL.
 
     Same rule as ``validate_fluent_bit_url`` in node/exporter/sr2es.py and
-    ``url_has_wiresploit_tag`` in src/shipper.c: Fluent Bit's HTTP input takes
-    the record tag from the path, and Core routes on exactly
-    ``FLUENT_BIT_TAG``. Any other path, a typo or a trailing slash included,
-    gets a tag no output matches, and the events are dropped.
+    ``shipper_url_is_usable`` in src/shipper.c. Any path is accepted, ``/``
+    included: Core's Fluent Bit takes the tag from it and does the routing.
 
     Args:
         url: The configured FLUENT_BIT_URL.
 
     Returns:
-        True for an http:// or https:// URL with a host, no whitespace, no
-        query or fragment, and the path ``/wiresploit.events``.
+        True for an http:// or https:// URL with a host, and no whitespace,
+        credentials, query or fragment.
     """
     if any(char.isspace() for char in url) or "?" in url or "#" in url:
         return False
     try:
         parsed = urllib.parse.urlsplit(url)
+        parsed.port
     except ValueError:
         return False
     return (parsed.scheme in ("http", "https") and bool(parsed.hostname)
-            and parsed.path == "/" + FLUENT_BIT_TAG)
+            and not parsed.username and not parsed.password)
 
 
 def forwarding_env(url):
@@ -327,14 +323,13 @@ def forwarding_env(url):
         url: FLUENT_BIT_URL as loaded from the environment or node.conf.
 
     Returns:
-        A dict with ``forwarding_configured`` and
-        ``forwarding_url_has_tag_path``, both bools. The second keeps its old
-        name and means the URL passes url_has_wiresploit_tag.
+        A dict with ``forwarding_configured`` and ``forwarding_url_usable``,
+        both bools. The second means the URL passes url_is_usable.
     """
     url = (url or "").strip()
     return {
         "forwarding_configured": bool(url),
-        "forwarding_url_has_tag_path": bool(url) and url_has_wiresploit_tag(url),
+        "forwarding_url_usable": bool(url) and url_is_usable(url),
     }
 
 

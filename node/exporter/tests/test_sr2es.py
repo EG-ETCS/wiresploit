@@ -663,19 +663,6 @@ class TestShipping(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(sr2es.ship_directory(d, Opts()), 1)
 
-    def test_a_wrong_tag_path_ships_nothing(self):
-        """A typo in the tag must not delete bursts Fluent Bit then drops."""
-        with tempfile.TemporaryDirectory() as d:
-            sr = self.burst(d, 1)
-            self.write_events(sr, [make_event(1)])
-            opts = Opts()
-            opts.fluent_bit_url = "http://fluent-bit.example:9880/wiresploit.evnts"
-            with mock.patch("sys.stderr", new_callable=io.StringIO):
-                self.assertEqual(sr2es.ship_directory(d, opts), 1)
-            self.assertTrue(os.path.exists(sr))
-            self.assertTrue(os.path.exists(sr + ".ndjson"))
-            self.assertFalse(sr2es.load_sidecar(sr).get("shipped"))
-
     def test_an_empty_ndjson_beside_its_sr_is_decoded_again(self):
         """
         A power cut can leave an empty .ndjson under its final name. Sending
@@ -745,28 +732,19 @@ class TestForwarding(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(sr2es.Error):
                 sr2es.validate_fluent_bit_url(url)
 
-    def test_url_without_the_exact_tag_path_is_rejected(self):
-        """Any other path gets a tag Core does not route: Fluent Bit drops it."""
-        base = "http://fluent-bit.example:9880"
-        for path in ("", "/", "/wiresploit.evnts", "/wiresploit.events/",
-                     "/wiresploit.events/extra", "//wiresploit.events",
-                     "/wiresploit", "/WIRESPLOIT.EVENTS"):
-            with self.subTest(path=path), self.assertRaises(sr2es.Error) as caught:
-                sr2es.validate_fluent_bit_url(base + path)
-            self.assertEqual(str(caught.exception), sr2es.FLUENT_BIT_URL_HINT)
-        self.assertIn("must end with /wiresploit.events, the tag Core's Fluent Bit "
-                      "routes on", sr2es.FLUENT_BIT_URL_HINT)
-
     def test_url_with_a_query_or_fragment_is_rejected(self):
         for suffix in ("?", "?a=1", "#", "#a"):
             with self.subTest(suffix=suffix), self.assertRaises(sr2es.Error):
                 sr2es.validate_fluent_bit_url(URL + suffix)
 
-    def test_url_with_the_exact_tag_path_is_accepted(self):
-        self.assertEqual(sr2es.FLUENT_BIT_TAG, "wiresploit.events")
-        self.assertEqual(sr2es.validate_fluent_bit_url(URL), URL)
-        https = "https://fluent-bit.example/wiresploit.events"
-        self.assertEqual(sr2es.validate_fluent_bit_url(https), https)
+    def test_any_path_is_accepted(self):
+        """Routing is Fluent Bit's job, so the Node sends to the path it is given."""
+        for url in (URL, "http://fluent-bit.example:9880",
+                    "http://fluent-bit.example:9880/",
+                    "https://fluent-bit.example/wiresploit.events",
+                    "http://fluent-bit.example:9880/any/tag"):
+            with self.subTest(url=url):
+                self.assertEqual(sr2es.validate_fluent_bit_url(url), url)
 
     def test_events_go_as_one_json_array_with_stable_ids(self):
         docs = [{"timestamp": "2026-01-01T00:00:00.000000000Z",

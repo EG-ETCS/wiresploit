@@ -423,15 +423,17 @@ Configure `FLUENT_BIT_URL` in `<install_dir>/node.conf`, or set the environment
 variable to override it:
 
 ```ini
-FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
+FLUENT_BIT_URL=http://<core-host>:9880/
 ```
 
-`FLUENT_BIT_URL` has no default, so nothing is forwarded until it is set. The
-URL path must be exactly `/wiresploit.events`, the tag Core's Fluent Bit routes
-on, with no trailing slash, query or fragment. Fluent Bit's HTTP input takes
-the record tag from the path; any other path gets a tag that matches no output,
-so Fluent Bit answers 201 and drops the events. `sr2es` therefore rejects any
-other path, and `pi5la` prints a warning and leaves forwarding off.
+`FLUENT_BIT_URL` has no default, so nothing is forwarded until it is set. Any
+path is accepted, `/` included. Fluent Bit's HTTP input turns the path into the
+record tag, and Core's Fluent Bit does the routing
+([D-28](decisions.md#d-28-nodes-send-to-any-fluent-bit-url-core-does-the-routing)).
+A path such as `/wiresploit.events` also works; it only sets the tag. The URL
+must start with `http://` or `https://` and name a host, with no whitespace,
+credentials, query or fragment. `sr2es` rejects any other URL, and `pi5la`
+prints a warning and leaves forwarding off.
 
 The precedence is command-line flag, environment variable, then `node.conf`.
 `pi5la` reads the project config when it starts the shipper, and `sr2es` uses
@@ -439,7 +441,7 @@ the same URL for manual forwarding.
 
 ```bash
 sr2es capture.sr --baud 115200 --fluent-bit-url ""          # NDJSON only, no forwarding
-sr2es capture.sr --fluent-bit-url "http://<core-host>:9880/wiresploit.events"
+sr2es capture.sr --fluent-bit-url "http://<core-host>:9880/"
 sr2es --ship <install_dir>/captures/mon1                    # retry local bursts
 ```
 
@@ -607,8 +609,8 @@ What the page does:
   Elasticsearch credentials stay on the Core PC. With the switch off, the page
   passes `--fluent-bit-url=` so nothing is forwarded even when a URL is
   configured. With it on, a red pill and note say when `FLUENT_BIT_URL` is not
-  set or does not end with exactly `/wiresploit.events`; the page reads it once
-  at start, so restart the page after changing it.
+  set or is not a usable URL (the same check `sr2es` and `pi5la` apply); the
+  page reads it once at start, so restart the page after changing it.
 - **Live decode**: `pi5la --stream` piped into `sigrok-cli`, the same pipeline
   as `uart-listen`, with the decoded bytes appended as they arrive.
 - **Captures**: list, download, delete, and decode a saved file as UART, I²C or
