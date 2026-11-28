@@ -1,6 +1,5 @@
 """Unit tests for exporter/sr2es.py. Run: python3 -m pytest node/exporter/tests"""
 
-import http.client
 import io
 import json
 import os
@@ -14,6 +13,62 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import sr2es  # noqa: E402
+
+
+URL = "http://fluent-bit.example:9880/wiresploit.events"
+
+
+def make_event(n, pad=0):
+    """A valid event document with its event_id; pad adds payload hex."""
+    event = {"timestamp": "2026-01-01T00:00:%02d.000000000Z" % (n % 60),
+             "event_type": "onboard", "protocol": "RAW", "length_bytes": 0,
+             "payload_hex": "ab" * pad, "psf": {"burst": "b%d" % n}}
+    event["event_id"] = sr2es.stable_event_id(event)
+    return event
+
+
+class Response:
+    """Stand-in for the object urlopen returns."""
+
+    def __init__(self, status=201):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def getcode(self):
+        return self.status
+
+
+class Recorder:
+    """Stand-in for urlopen: records each request and plays back outcomes.
+
+    Each outcome is an HTTP status to answer with, or an exception to raise.
+    Once the outcomes run out every request is answered with 201.
+    """
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.requests = []
+
+    def __call__(self, request, timeout):
+        self.requests.append(request)
+        outcome = self.outcomes.pop(0) if self.outcomes else 201
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return Response(outcome)
+
+    def arrays(self):
+        """The JSON array each request carried, in request order."""
+        return [json.loads(r.data.decode("utf-8")) for r in self.requests]
+
+
+def http_error(code, reason="", body=b""):
+    return urllib.error.HTTPError("http://fluent-bit", code, reason, {},
+                                  io.BytesIO(body))
 
 
 class Opts:
@@ -469,24 +524,73 @@ class TestShipping(unittest.TestCase):
             self.assertTrue(os.path.exists(sr + ".ndjson"))
             self.assertFalse(sr2es.load_sidecar(sr).get("shipped"))
 
+    def write_events(self, sr, events):
+        with open(sr + ".ndjson", "w") as f:
+            for event in events:
+                f.write(json.dumps(event) + "\n")
+
+    def ship_with(self, d, recorder):
+        """Run ship_directory with the real forwarding code and a fake socket."""
+        opts = Opts()
+        opts.fluent_bit_url = URL
+        opener = mock.Mock()
+        opener.open.side_effect = recorder
+        with mock.patch.object(sr2es.urllib.request, "build_opener",
+                               return_value=opener) as build, \
+                mock.patch.object(sr2es.time, "sleep"), \
+                mock.patch("sys.stderr", new_callable=io.StringIO), \
+                mock.patch("sys.stdout", new_callable=io.StringIO):
+            code = sr2es.ship_directory(d, opts)
+        for call in build.call_args_list:
+            self.assertIsInstance(call.args[0], sr2es.NoRedirectHandler)
+        return code
+
+    def test_each_burst_is_one_request_with_all_its_events(self):
+        with tempfile.TemporaryDirectory() as d:
+            first = self.burst(d, 1)
+            second = self.burst(d, 2)
+            first_events = [make_event(n) for n in range(3)]
+            second_events = [make_event(n) for n in range(3, 5)]
+            self.write_events(first, first_events)
+            self.write_events(second, second_events)
+            recorder = Recorder()
+            self.assertEqual(self.ship_with(d, recorder), 0)
+            self.assertTrue(sr2es.load_sidecar(first)["shipped"])
+            self.assertEqual(sr2es.load_sidecar(second)["shipped_docs"], 2)
+        self.assertEqual(recorder.arrays(), [first_events, second_events])
+        for request in recorder.requests:
+            self.assertEqual(request.get_header("Content-type"), "application/json")
+
+    def test_http_400_keeps_capture_and_ndjson_without_retrying(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1)
+            self.write_events(sr, [make_event(1), make_event(2)])
+            recorder = Recorder(http_error(400, "bad request", b"bad JSON"))
+            self.assertEqual(self.ship_with(d, recorder), 1)
+            self.assertTrue(os.path.exists(sr))
+            self.assertTrue(os.path.exists(sr + ".ndjson"))
+            self.assertFalse(sr2es.load_sidecar(sr).get("shipped"))
+        self.assertEqual(len(recorder.requests), 1)
+
+    def test_redirect_keeps_capture_and_ndjson(self):
+        """NoRedirectHandler turns a 302 into an HTTPError: never an acceptance."""
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1)
+            self.write_events(sr, [make_event(1)])
+            recorder = Recorder(http_error(302, "Found"))
+            self.assertEqual(self.ship_with(d, recorder), 1)
+            self.assertTrue(os.path.exists(sr + ".ndjson"))
+            self.assertFalse(sr2es.load_sidecar(sr).get("shipped"))
+        self.assertEqual(len(recorder.requests), 1)
+
     def test_missing_url_is_a_clear_ship_error(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(sr2es.ship_directory(d, Opts()), 1)
 
 
 class TestForwarding(unittest.TestCase):
-    class Response:
-        def __init__(self, status=201):
-            self.status = status
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def getcode(self):
-            return self.status
+    def ndjson(self, d, events):
+        return sr2es.write_ndjson(events, os.path.join(d, "events.ndjson"))
 
     def test_missing_and_invalid_urls_are_rejected(self):
         for url in ("", "fluent-bit:8888", "ftp://fluent-bit:21",
@@ -503,106 +607,165 @@ class TestForwarding(unittest.TestCase):
             self.assertIn("tag path", str(caught.exception))
 
     def test_url_with_tag_path_is_accepted(self):
-        url = "http://fluent-bit.example:9880/wiresploit.events"
-        self.assertEqual(sr2es.validate_fluent_bit_url(url), url)
+        self.assertEqual(sr2es.validate_fluent_bit_url(URL), URL)
 
-    def test_successful_http_acceptance_forwards_stable_id(self):
-        seen = {}
-
-        def open_url(request, timeout):
-            seen["request"] = request
-            seen["timeout"] = timeout
-            return self.Response(201)
-
-        doc = {"timestamp": "2026-01-01T00:00:00.000000000Z",
-               "event_type": "onboard", "protocol": "RAW", "psf": {"burst": "b1"}}
-        status = sr2es.forward_document(
-            doc, "http://fluent-bit.example:9880/wiresploit", urlopen=open_url)
-        event = json.loads(seen["request"].data.decode("utf-8"))
+    def test_events_go_as_one_json_array_with_stable_ids(self):
+        docs = [{"timestamp": "2026-01-01T00:00:00.000000000Z",
+                 "event_type": "onboard", "protocol": "RAW", "psf": {"burst": b}}
+                for b in ("b1", "b2")]
+        recorder = Recorder(201)
+        status = sr2es.forward_events(docs, URL, urlopen=recorder)
         self.assertEqual(status, 201)
-        self.assertEqual(event["event_id"], sr2es.stable_event_id(doc))
-        self.assertEqual(seen["request"].get_header("Content-type"), "application/json")
-        self.assertEqual(seen["request"].get_header("Idempotency-key"), event["event_id"])
+        self.assertEqual(len(recorder.requests), 1)
+        request = recorder.requests[0]
+        self.assertEqual(request.data, json.dumps(
+            recorder.arrays()[0], separators=(",", ":")).encode("utf-8"))
+        array = recorder.arrays()[0]
+        self.assertEqual([e["event_id"] for e in array],
+                         [sr2es.stable_event_id(doc) for doc in docs])
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertIsNone(request.get_header("Idempotency-key"))
+        self.assertNotIn("event_id", docs[0])     # the caller's dicts are untouched
 
     def test_invalid_timestamp_is_rejected_before_http_request(self):
         def should_not_send(*_, **__):
             self.fail("invalid timestamp must be rejected before HTTP forwarding")
 
         with self.assertRaises(sr2es.Error) as caught:
-            sr2es.forward_document(
-                {"timestamp": "2026-11-28T12:45:8Z", "event_id": "invalid"},
-                "http://fluent-bit.example:9880/wiresploit",
-                urlopen=should_not_send)
+            sr2es.forward_events(
+                [make_event(1),
+                 {"timestamp": "2026-11-28T12:45:8Z", "event_id": "invalid"}],
+                URL, urlopen=should_not_send)
         self.assertIn("zero-padded", str(caught.exception))
+
+    def test_an_empty_list_is_not_sent(self):
+        with self.assertRaises(sr2es.Error):
+            sr2es.forward_events([], URL, urlopen=Recorder())
 
     def test_ndjson_is_validated_before_any_event_is_forwarded(self):
         with tempfile.TemporaryDirectory() as d:
-            path = sr2es.write_ndjson([
+            path = self.ndjson(d, [
                 {"event_id": "valid", "timestamp": "2026-01-01T00:00:00Z"},
                 {"event_id": "invalid", "timestamp": "2026-11-28T12:45:8Z"},
-            ], os.path.join(d, "events.ndjson"))
-            with mock.patch.object(sr2es, "forward_document") as send:
+            ])
+            with mock.patch.object(sr2es, "forward_events") as send:
                 with self.assertRaises(sr2es.Error):
-                    sr2es.forward_ndjson(path,
-                                         "http://fluent-bit.example:9880/wiresploit")
+                    sr2es.forward_ndjson(path, URL)
         send.assert_not_called()
 
-    def test_connection_failure_is_reported_as_retryable(self):
-        def fail(*_, **__):
-            raise urllib.error.URLError("connection refused")
+    def test_ndjson_file_goes_as_one_request(self):
+        events = [make_event(n) for n in range(5)]
+        recorder = Recorder()
+        with tempfile.TemporaryDirectory() as d:
+            count = sr2es.forward_ndjson(self.ndjson(d, events), URL,
+                                         urlopen=recorder)
+        self.assertEqual(count, 5)
+        self.assertEqual(recorder.arrays(), [events])
 
+    def test_batches_split_above_the_size_cap_in_order(self):
+        events = [make_event(n, pad=100) for n in range(10)]
+        one = len(sr2es.encode_event(events[0]))
+        cap = 3 * one + 2 + 2          # three events, two commas, two brackets
+        recorder = Recorder()
+        with tempfile.TemporaryDirectory() as d:
+            count = sr2es.forward_ndjson(self.ndjson(d, events), URL,
+                                         urlopen=recorder, max_request_bytes=cap)
+        self.assertEqual(count, 10)
+        arrays = recorder.arrays()
+        self.assertEqual([len(a) for a in arrays], [3, 3, 3, 1])
+        self.assertEqual([e for a in arrays for e in a], events)
+        for request in recorder.requests:
+            self.assertLessEqual(len(request.data), cap)
+
+    def test_the_size_cap_is_read_from_the_constant(self):
+        events = [make_event(n, pad=100) for n in range(4)]
+        one = len(sr2es.encode_event(events[0]))
+        with mock.patch.object(sr2es, "FLUENT_BIT_MAX_REQUEST_BYTES", 2 * one + 3):
+            self.assertEqual([len(b) for b in sr2es.batch_events(events)], [2, 2])
+
+    def test_an_array_exactly_at_the_cap_is_not_split(self):
+        events = [make_event(n) for n in range(4)]
+        exact = len(json.dumps(events, separators=(",", ":")).encode("utf-8"))
+        self.assertEqual(len(sr2es.batch_events(events, exact)), 1)
+        self.assertEqual(len(sr2es.batch_events(events, exact - 1)), 2)
+
+    def test_an_oversized_event_goes_alone(self):
+        small = [make_event(n) for n in range(4)]
+        big = make_event(99, pad=2000)
+        events = small[:2] + [big] + small[2:]
+        cap = 3 * len(sr2es.encode_event(small[0])) + 4
+        self.assertGreater(len(sr2es.encode_event(big)), cap)
+        recorder = Recorder()
+        with tempfile.TemporaryDirectory() as d:
+            sr2es.forward_ndjson(self.ndjson(d, events), URL, urlopen=recorder,
+                                 max_request_bytes=cap)
+        self.assertEqual(recorder.arrays(), [small[:2], [big], small[2:]])
+
+    def test_connection_failure_is_reported_as_retryable(self):
+        recorder = Recorder(urllib.error.URLError("connection refused"))
         with self.assertRaises(sr2es.Error) as caught:
-            sr2es.forward_document({"event_id": "stable",
-                                    "timestamp": "2026-01-01T00:00:00Z"},
-                                   "http://fluent-bit.example:9880/wiresploit",
-                                   urlopen=fail)
+            sr2es.forward_events([make_event(1)], URL, urlopen=recorder)
         self.assertTrue(caught.exception.retryable)
         self.assertIn("cannot reach Fluent Bit", str(caught.exception))
 
-    def test_retry_succeeds_after_transient_failure(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = sr2es.write_ndjson([{"event_id": "stable", "value": 1,
-                                        "timestamp": "2026-01-01T00:00:00.000000000Z"}],
-                                      os.path.join(d, "events.ndjson"))
-            delays = []
-            with mock.patch.object(
-                    sr2es, "forward_document",
-                    side_effect=[sr2es.Error("connection refused", retryable=True), 201]) as send:
-                count = sr2es.forward_ndjson(
-                    path, "http://fluent-bit.example:9880/wiresploit", sleep=delays.append)
-        self.assertEqual(count, 1)
-        self.assertEqual(send.call_count, 2)
-        self.assertEqual(delays, [sr2es.RETRY_BASE_SECONDS])
+    def test_a_failed_batch_is_retried_then_succeeds(self):
+        events = [make_event(n, pad=100) for n in range(4)]
+        cap = 2 * len(sr2es.encode_event(events[0])) + 3
+        # Batch 1 is accepted, batch 2 fails twice and then is accepted.
+        recorder = Recorder(201, urllib.error.URLError("connection refused"),
+                            http_error(503, "busy"), 201)
+        delays = []
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            count = sr2es.forward_ndjson(self.ndjson(d, events), URL,
+                                         sleep=delays.append, urlopen=recorder,
+                                         max_request_bytes=cap)
+        self.assertEqual(count, 4)
+        self.assertEqual(recorder.arrays(),
+                         [events[:2], events[2:], events[2:], events[2:]])
+        self.assertEqual(delays, [sr2es.RETRY_BASE_SECONDS,
+                                  2 * sr2es.RETRY_BASE_SECONDS])
+        self.assertIn("batch 2/2, 2 event(s)", err.getvalue())
+
+    def test_retries_give_up_after_the_last_attempt(self):
+        recorder = Recorder(*[http_error(503, "busy")] * sr2es.FLUENT_BIT_RETRIES)
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaises(sr2es.Error) as caught:
+                sr2es.forward_ndjson(self.ndjson(d, [make_event(1)]), URL,
+                                     sleep=lambda _: None, urlopen=recorder)
+        self.assertTrue(caught.exception.retryable)
+        self.assertEqual(len(recorder.requests), sr2es.FLUENT_BIT_RETRIES)
 
     def test_http_rejection_is_not_retried(self):
-        def reject(*_, **__):
-            raise urllib.error.HTTPError("http://fluent-bit", 400, "invalid event", {},
-                                         io.BytesIO(b"bad JSON"))
-
-        with self.assertRaises(sr2es.Error) as caught:
-            sr2es.forward_document({"event_id": "stable",
-                                    "timestamp": "2026-01-01T00:00:00Z"},
-                                   "http://fluent-bit.example:9880/wiresploit",
-                                   urlopen=reject)
+        recorder = Recorder(http_error(400, "invalid event", b"bad JSON"))
+        delays = []
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(sr2es.Error) as caught:
+                sr2es.forward_ndjson(self.ndjson(d, [make_event(1)]), URL,
+                                     sleep=delays.append, urlopen=recorder)
         self.assertFalse(caught.exception.retryable)
         self.assertIn("HTTP 400", str(caught.exception))
+        self.assertEqual(len(recorder.requests), 1)
+        self.assertEqual(delays, [])
 
     def test_http_server_error_is_retryable(self):
-        def reject(*_, **__):
-            raise urllib.error.HTTPError("http://fluent-bit", 503, "busy", {},
-                                         io.BytesIO(b"temporarily unavailable"))
-
+        recorder = Recorder(http_error(503, "busy", b"temporarily unavailable"))
         with self.assertRaises(sr2es.Error) as caught:
-            sr2es.forward_document({"event_id": "stable",
-                                    "timestamp": "2026-01-01T00:00:00Z"},
-                                   "http://fluent-bit.example:9880/wiresploit",
-                                   urlopen=reject)
+            sr2es.forward_events([make_event(1)], URL, urlopen=recorder)
         self.assertTrue(caught.exception.retryable)
 
     def test_redirect_is_not_treated_as_acceptance(self):
         self.assertIsNone(
             sr2es.NoRedirectHandler().redirect_request(
                 None, None, 302, "Found", {}, "http://other-host/events"))
+        for outcome in (http_error(302, "Found"), 302):
+            with self.subTest(outcome=outcome):
+                with self.assertRaises(sr2es.Error) as caught:
+                    sr2es.forward_events([make_event(1)], URL,
+                                         urlopen=Recorder(outcome))
+                self.assertFalse(caught.exception.retryable)
+                self.assertIn("HTTP 302", str(caught.exception))
 
 
 if __name__ == "__main__":

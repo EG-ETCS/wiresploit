@@ -10,7 +10,8 @@ Owner: node
         -> decode with sigrok-cli, or none at all for --protocol raw
         -> events grouped into messages by idle gap
         -> one document per message, written as NDJSON
-        -> optional HTTP forwarding to Fluent Bit
+        -> optional HTTP forwarding to Fluent Bit: each burst's events as one
+           JSON array per request, split only above FLUENT_BIT_MAX_REQUEST_BYTES
 
 The protocol is declared by whoever ran the capture, never guessed here: pi5la
 records it in each burst's sidecar, and --protocol says it for a capture made
@@ -39,6 +40,13 @@ double can hold at today's epoch values.
     --ship DIR  is how pi5la hands over a burst the instant it closes: it takes
     whatever in DIR has not been acknowledged yet, decodes and forwards it,
     deletes what Fluent Bit accepted, and leaves the rest for another retry.
+
+A burst's events go to Fluent Bit as one JSON array per request, which its HTTP
+input turns into one record per element. A burst whose array would pass
+FLUENT_BIT_MAX_REQUEST_BYTES is split into several requests, in event order;
+an event is never split. A burst counts as accepted only when every request got
+a 2xx answer. If one fails, the whole burst is sent again later, which is safe:
+Elasticsearch indexes each event under its event_id.
 
 FLUENT_BIT_URL is read from the environment or node.conf, with the command-line
 flag taking precedence. Elasticsearch credentials and indexing stay on Core.
@@ -74,7 +82,10 @@ DEFAULT_GAP_BYTES = 10.0         # idle byte-times that end a message
 STALE_LOCK_S = 600               # a lock older than this was left by a dead shipper
 SHIPPED_LOG = "shipped.ndjson"   # audit trail of events accepted by Fluent Bit
 FLUENT_BIT_TIMEOUT_S = 15
-FLUENT_BIT_RETRIES = 3
+FLUENT_BIT_RETRIES = 3          # attempts per request, the first one included
+# Largest JSON array per request. Fluent Bit's HTTP input buffer is 1 MiB
+# (Buffer_Max_Size 1M) and one event can carry 64 KiB of payload hex.
+FLUENT_BIT_MAX_REQUEST_BYTES = 512 * 1024
 RETRY_BASE_SECONDS = 0.5
 
 # psf keys every document carries, whatever the protocol. A protocol's own
@@ -652,34 +663,108 @@ def validate_fluent_bit_url(url):
     return url
 
 
-def forward_document(document, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
-                     urlopen=None):
-    """POST one JSON event and require Fluent Bit's successful HTTP response."""
+def encode_event(event):
+    """Encode one event exactly as it appears inside a request's JSON array.
+
+    Args:
+        event: The event document.
+
+    Returns:
+        The compact JSON text of the event, as UTF-8 bytes.
+    """
+    return json.dumps(event, separators=(",", ":")).encode("utf-8")
+
+
+def batch_events(events, max_bytes=None):
+    """Split events into request-sized batches, in event order.
+
+    A batch is sent as one compact JSON array, so its size is the encoded
+    events plus one comma between each pair and the two brackets. An event is
+    never split: one larger than the cap goes alone in its own batch.
+
+    Args:
+        events: Event documents, in the order they must be sent.
+        max_bytes: Largest encoded array per batch. None uses
+            FLUENT_BIT_MAX_REQUEST_BYTES.
+
+    Returns:
+        A list of non-empty lists of events.
+    """
+    if max_bytes is None:
+        max_bytes = FLUENT_BIT_MAX_REQUEST_BYTES
+    batches = []
+    current = []
+    current_bytes = 2  # the "[" and "]" around the array
+    for event in events:
+        size = len(encode_event(event))
+        added = size + (1 if current else 0)  # a comma before every later event
+        if current and current_bytes + added > max_bytes:
+            batches.append(current)
+            current = []
+            current_bytes = 2
+            added = size
+        current.append(event)
+        current_bytes += added
+    if current:
+        batches.append(current)
+    return batches
+
+
+def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
+                   urlopen=None):
+    """POST events as one JSON array and require a 2xx answer from Fluent Bit.
+
+    Fluent Bit's HTTP input turns each element of the array into one record.
+    Every timestamp is validated and every missing event_id is filled in before
+    anything is sent. There is no Idempotency-Key header: Fluent Bit ignores
+    it, and each record's event_id, the Elasticsearch _id, is what makes a
+    resend idempotent. The caller keeps the array under the input's buffer
+    size; batch_events does that.
+
+    Args:
+        events: Event documents to send in this one request.
+        fluent_bit_url: The Fluent Bit HTTP input URL, tag path included.
+        timeout: Socket timeout, in seconds.
+        urlopen: Replacement for the opener's open(), for tests. None uses an
+            opener that treats redirects as rejection.
+
+    Returns:
+        The HTTP status Fluent Bit answered with.
+
+    Raises:
+        Error: A bad URL or timestamp, an empty list, a non-2xx answer, or no
+            connection. ``retryable`` is set for connection errors and for
+            HTTP 408, 425, 429 and 5xx.
+    """
     url = validate_fluent_bit_url(fluent_bit_url)
-    event = dict(document)
-    validate_timestamp(event.get("timestamp"))
-    event.setdefault("event_id", stable_event_id(event))
-    body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+    if not events:
+        raise Error("no events to forward")
+    batch = []
+    for document in events:
+        event = dict(document)
+        validate_timestamp(event.get("timestamp"))
+        event.setdefault("event_id", stable_event_id(event))
+        batch.append(event)
+    body = json.dumps(batch, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(url, data=body, method="POST")
     request.add_header("Content-Type", "application/json")
-    request.add_header("Idempotency-Key", event["event_id"])
     if urlopen is None:
         opener = urllib.request.build_opener(NoRedirectHandler())
         open_url = opener.open
     else:
         open_url = urlopen
+    what = "%d event(s) from %s" % (len(batch), batch[0]["event_id"])
     try:
         with open_url(request, timeout=timeout) as response:
             status = response.getcode()
             if status < 200 or status >= 300:
-                raise Error("Fluent Bit rejected event %s with HTTP %d" %
-                            (event["event_id"], status))
+                raise Error("Fluent Bit rejected %s with HTTP %d" % (what, status))
             return status
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:300]
         retryable = e.code in (408, 425, 429) or e.code >= 500
-        raise Error("Fluent Bit rejected event %s with HTTP %d: %s" %
-                    (event["event_id"], e.code, detail), retryable=retryable)
+        raise Error("Fluent Bit rejected %s with HTTP %d: %s" %
+                    (what, e.code, detail), retryable=retryable)
     except (urllib.error.URLError, http.client.HTTPException,
             TimeoutError, OSError) as e:
         raise Error("cannot reach Fluent Bit at %s: %s" % (url, e), retryable=True)
@@ -712,26 +797,54 @@ def read_event_ndjson(path):
 
 
 def forward_ndjson(path, fluent_bit_url, retries=FLUENT_BIT_RETRIES,
-                   sleep=time.sleep):
-    """Forward every stored event, retrying transient failures before returning."""
+                   sleep=time.sleep, urlopen=None, max_request_bytes=None):
+    """Forward every event in an NDJSON file as batched JSON-array requests.
+
+    The whole file's timestamps are checked before the first request. The
+    events then go in order, as few requests as the size cap allows, and each
+    request is retried on retryable errors with exponential backoff.
+
+    Args:
+        path: The NDJSON file, one event per line.
+        fluent_bit_url: The Fluent Bit HTTP input URL, tag path included.
+        retries: Attempts per request, the first one included.
+        sleep: Called with the delay in seconds between attempts.
+        urlopen: Passed to forward_events, for tests.
+        max_request_bytes: Largest encoded array per request. None uses
+            FLUENT_BIT_MAX_REQUEST_BYTES.
+
+    Returns:
+        The number of events Fluent Bit accepted, which is every event in the
+        file.
+
+    Raises:
+        Error: The file cannot be read, a timestamp is invalid, or a request
+            failed for good.
+    """
     url = validate_fluent_bit_url(fluent_bit_url)
     events = read_event_ndjson(path)
     # Validate the whole file before sending its first event. This avoids a
-    # partially forwarded batch when a later stored event has a bad timestamp.
+    # partially forwarded file when a later stored event has a bad timestamp.
     for event in events:
         validate_timestamp(event.get("timestamp"))
-    for event in events:
+    batches = batch_events(events, max_request_bytes)
+    # A failure on any batch raises, so the caller keeps the .sr and .ndjson and
+    # a later run sends the whole file again. Batches Fluent Bit already
+    # accepted are then sent twice, which is harmless: Elasticsearch indexes
+    # each event under its event_id, so the resend overwrites the same document.
+    for number, batch in enumerate(batches, 1):
         for attempt in range(1, retries + 1):
             try:
-                forward_document(event, url)
+                forward_events(batch, url, urlopen=urlopen)
                 break
             except Error as e:
                 if not e.retryable or attempt == retries:
                     raise
                 delay = RETRY_BASE_SECONDS * (2 ** (attempt - 1))
                 sys.stderr.write(
-                    "sr2es: retrying event %s after attempt %d/%d failed: %s\n" %
-                    (event["event_id"], attempt, retries, e))
+                    "sr2es: retrying batch %d/%d, %d event(s), after attempt "
+                    "%d/%d failed: %s\n" %
+                    (number, len(batches), len(batch), attempt, retries, e))
                 sleep(delay)
     return len(events)
 
