@@ -368,6 +368,44 @@ class TestMetadata(unittest.TestCase):
         self.assertEqual(items[1][1], 103000000000)
         self.assertEqual(items[1][3]["burst"], "burst-0002.sr")
 
+    def test_the_sidecar_baud_wins_over_the_flag(self):
+        """Re-shipping with a default --baud must decode at the captured baud."""
+        calls = []
+
+        def decode_uart(path, channel, baud, base_gpio, sigrok):
+            calls.append((os.path.basename(path), channel, baud))
+            return ["1000-1100 uart-1: 41", "1200-1300 uart-1: 42"]
+
+        gaps = []
+        real_group = sr2es.group_messages
+
+        def group_messages(events, gap_samples):
+            gaps.append(gap_samples)
+            return real_group(events, gap_samples)
+
+        opts = Opts()
+        opts.baud = 115200
+        with tempfile.TemporaryDirectory() as d:
+            for n, meta in ((1, {"baud": 9600, "decode_channel": 1}), (2, {})):
+                name = os.path.join(d, "burst-%04d.sr" % n)
+                open(name, "wb").close()
+                body = {"samplerate_hz": 2000000, "samples": 100,
+                        "start_time_ns": 10 ** 18, "protocol": "uart"}
+                body.update(meta)
+                with open(name + ".meta.json", "w") as f:
+                    json.dump(body, f)
+            with mock.patch.object(sr2es, "decode_uart", side_effect=decode_uart), \
+                    mock.patch.object(sr2es, "group_messages",
+                                      side_effect=group_messages):
+                docs = sr2es.documents_for(d, opts)
+        self.assertEqual(calls, [("burst-0001.sr", 1, 9600),
+                                 ("burst-0002.sr", 0, 115200)])
+        self.assertAlmostEqual(gaps[0], 10.0 * 10.0 / 9600 * 2e6)
+        self.assertAlmostEqual(gaps[1], 10.0 * 10.0 / 115200 * 2e6)
+        self.assertEqual([doc["psf"]["baud_rate"] for doc in docs], [9600, 115200])
+        # The next sweep's burst starts from the flags again.
+        self.assertEqual((opts.baud, opts.channel), (115200, 0))
+
     def test_missing_index_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(sr2es.Error):
@@ -443,6 +481,45 @@ class TestShipping(unittest.TestCase):
             self.assertFalse(os.path.exists(path + ".tmp"))
             self.assertEqual(sr2es.count_ndjson(path), 1)
 
+    def test_ndjson_is_synced_before_it_is_renamed(self):
+        """The data and the rename both reach the disk, so no empty file is left."""
+        calls = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd):
+            calls.append("fsync-dir" if calls and calls[-1] == "replace"
+                         else "fsync-file")
+            real_fsync(fd)
+
+        def replace(src, dst):
+            calls.append("replace")
+            real_replace(src, dst)
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "out.ndjson")
+            with mock.patch.object(sr2es.os, "fsync", side_effect=fsync), \
+                    mock.patch.object(sr2es.os, "replace", side_effect=replace):
+                sr2es.write_ndjson([make_event(1)], path)
+            self.assertEqual(sr2es.count_ndjson(path), 1)
+        self.assertEqual(calls, ["fsync-file", "replace", "fsync-dir"])
+
+    def test_a_folder_that_cannot_be_synced_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "out.ndjson")
+            real_fsync = os.fsync
+            seen = []
+
+            def fsync(fd):
+                seen.append(fd)
+                if len(seen) > 1:
+                    raise OSError("not supported")
+                real_fsync(fd)
+
+            with mock.patch.object(sr2es.os, "fsync", side_effect=fsync):
+                sr2es.write_ndjson([make_event(1)], path)
+            self.assertEqual(sr2es.count_ndjson(path), 1)
+        self.assertEqual(len(seen), 2)
+
     def test_lock_excludes_a_second_shipper(self):
         with tempfile.TemporaryDirectory() as d:
             sr = self.burst(d, 1)
@@ -476,7 +553,7 @@ class TestShipping(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             sr = self.burst(d, 1, ndjson=True)
             opts = Opts()
-            opts.fluent_bit_url = "http://fluent-bit.example:9880/wiresploit"
+            opts.fluent_bit_url = URL
             with mock.patch.object(sr2es, "forward_ndjson", return_value=1):
                 self.assertEqual(sr2es.ship_directory(d, opts), 0)
             self.assertFalse(os.path.exists(sr))
@@ -514,7 +591,7 @@ class TestShipping(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             sr = self.burst(d, 1, ndjson=True)
             opts = Opts()
-            opts.fluent_bit_url = "http://fluent-bit.example:9880/wiresploit"
+            opts.fluent_bit_url = URL
             with mock.patch.object(sr2es, "forward_ndjson",
                                    side_effect=sr2es.Error("connection refused",
                                                            retryable=True)):
@@ -586,6 +663,77 @@ class TestShipping(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(sr2es.ship_directory(d, Opts()), 1)
 
+    def test_a_wrong_tag_path_ships_nothing(self):
+        """A typo in the tag must not delete bursts Fluent Bit then drops."""
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1)
+            self.write_events(sr, [make_event(1)])
+            opts = Opts()
+            opts.fluent_bit_url = "http://fluent-bit.example:9880/wiresploit.evnts"
+            with mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(sr2es.ship_directory(d, opts), 1)
+            self.assertTrue(os.path.exists(sr))
+            self.assertTrue(os.path.exists(sr + ".ndjson"))
+            self.assertFalse(sr2es.load_sidecar(sr).get("shipped"))
+
+    def test_an_empty_ndjson_beside_its_sr_is_decoded_again(self):
+        """
+        A power cut can leave an empty .ndjson under its final name. Sending
+        it would forward nothing and delete the samples, so decode the .sr.
+        """
+        for content in ("", '{"timestamp": "2026-'):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as d:
+                sr = self.burst(d, 1, protocol="raw", edges=12,
+                                active_channels=[0])
+                with open(sr + ".ndjson", "w") as f:
+                    f.write(content)
+                self.assertFalse(sr2es.pending_bursts(d)[0]["decode"])
+                recorder = Recorder()
+                self.assertEqual(self.ship_with(d, recorder), 0)
+                meta = sr2es.load_sidecar(sr)
+                self.assertTrue(meta["shipped"])
+                self.assertEqual(meta["shipped_docs"], 1)
+                self.assertTrue(os.path.exists(sr))     # raw keeps its samples
+                self.assertFalse(os.path.exists(sr + ".ndjson"))
+            [sent] = recorder.arrays()
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0]["protocol"], "RAW")
+            self.assertEqual(sent[0]["psf"]["edges"], 12)
+
+    def test_an_empty_ndjson_whose_burst_decodes_to_nothing_keeps_the_sr(self):
+        """The decode-again path keeps the rule for a burst with no messages."""
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1)
+            open(sr + ".ndjson", "w").close()
+            recorder = Recorder()
+            with mock.patch.object(sr2es, "decode_uart", return_value=[]):
+                self.assertEqual(self.ship_with(d, recorder), 0)
+            meta = sr2es.load_sidecar(sr)
+            self.assertTrue(meta["shipped"])
+            self.assertEqual(meta["shipped_docs"], 0)
+            self.assertTrue(os.path.exists(sr))
+        self.assertEqual(recorder.requests, [])
+
+    def test_a_corrupt_sidecar_does_not_stop_the_sweep(self):
+        """A sidecar pi5la is still writing is left alone; the rest still ship."""
+        with tempfile.TemporaryDirectory() as d:
+            bad = self.burst(d, 1, sidecar=False)
+            with open(bad + ".meta.json", "w") as f:
+                f.write('{"samplerate_hz": 20')
+            good = self.burst(d, 2)
+            self.write_events(good, [make_event(1)])
+            recorder = Recorder()
+            self.assertEqual(self.ship_with(d, recorder), 1)
+            self.assertTrue(sr2es.load_sidecar(good)["shipped"])
+            self.assertFalse(os.path.exists(good))
+            self.assertTrue(os.path.exists(bad))
+            with open(bad + ".meta.json") as f:
+                self.assertEqual(f.read(), '{"samplerate_hz": 20')
+            self.assertEqual(sorted(os.listdir(d)),
+                             ["burst-0001.sr", "burst-0001.sr.meta.json",
+                              "burst-0002.sr.meta.json", sr2es.SHIPPED_LOG])
+        self.assertEqual(len(recorder.requests), 1)
+
 
 class TestForwarding(unittest.TestCase):
     def ndjson(self, d, events):
@@ -597,16 +745,28 @@ class TestForwarding(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(sr2es.Error):
                 sr2es.validate_fluent_bit_url(url)
 
-    def test_url_without_tag_path_is_rejected(self):
-        """Fluent Bit tags a path-less request http.0 and silently drops it."""
-        for url in ("http://fluent-bit.example:9880",
-                    "http://fluent-bit.example:9880/"):
-            with self.subTest(url=url), self.assertRaises(sr2es.Error) as caught:
-                sr2es.validate_fluent_bit_url(url)
-            self.assertIn("tag path", str(caught.exception))
+    def test_url_without_the_exact_tag_path_is_rejected(self):
+        """Any other path gets a tag Core does not route: Fluent Bit drops it."""
+        base = "http://fluent-bit.example:9880"
+        for path in ("", "/", "/wiresploit.evnts", "/wiresploit.events/",
+                     "/wiresploit.events/extra", "//wiresploit.events",
+                     "/wiresploit", "/WIRESPLOIT.EVENTS"):
+            with self.subTest(path=path), self.assertRaises(sr2es.Error) as caught:
+                sr2es.validate_fluent_bit_url(base + path)
+            self.assertEqual(str(caught.exception), sr2es.FLUENT_BIT_URL_HINT)
+        self.assertIn("must end with /wiresploit.events, the tag Core's Fluent Bit "
+                      "routes on", sr2es.FLUENT_BIT_URL_HINT)
 
-    def test_url_with_tag_path_is_accepted(self):
+    def test_url_with_a_query_or_fragment_is_rejected(self):
+        for suffix in ("?", "?a=1", "#", "#a"):
+            with self.subTest(suffix=suffix), self.assertRaises(sr2es.Error):
+                sr2es.validate_fluent_bit_url(URL + suffix)
+
+    def test_url_with_the_exact_tag_path_is_accepted(self):
+        self.assertEqual(sr2es.FLUENT_BIT_TAG, "wiresploit.events")
         self.assertEqual(sr2es.validate_fluent_bit_url(URL), URL)
+        https = "https://fluent-bit.example/wiresploit.events"
+        self.assertEqual(sr2es.validate_fluent_bit_url(https), https)
 
     def test_events_go_as_one_json_array_with_stable_ids(self):
         docs = [{"timestamp": "2026-01-01T00:00:00.000000000Z",

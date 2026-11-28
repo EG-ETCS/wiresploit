@@ -115,9 +115,12 @@ machine-specific path in code, scripts or docs.
   `node.conf` > built-in default.
 - `FLUENT_BIT_URL` is the Pi's Fluent Bit HTTP input URL, for example
   `http://<core-host>:9880/wiresploit.events`. It has no default. The path is
-  the Fluent Bit tag and is required: without it Fluent Bit tags the event
-  `http.0`, answers 201 and drops it, so `sr2es.py` rejects the URL and `pi5la`
-  leaves forwarding off. Environment overrides `node.conf`, and the
+  the Fluent Bit tag and must be exactly `/wiresploit.events`
+  (`FLUENT_BIT_TAG`, defined once each in `sr2es.py`, `web_ui/args.py` and
+  `src/shipper.c`): any other path, a trailing slash included, gets a tag Core
+  does not route, and Fluent Bit answers 201 and drops the event. So
+  `sr2es.py` rejects the URL and `pi5la` leaves forwarding off. In `node.conf`
+  the last `FLUENT_BIT_URL` line wins, in C as in Python and shell. Environment overrides `node.conf`, and the
   `--fluent-bit-url` flag overrides both. An empty flag
   (`--fluent-bit-url=`) turns forwarding off for that run even when a URL is
   configured; the test page passes it when its forwarding switch is off.
@@ -255,6 +258,11 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   `.ndjson`, and the whole burst is sent again later. That resend is safe
   because Elasticsearch indexes each event under its `event_id`. There is no
   `Idempotency-Key` header: Fluent Bit ignores it. See D-27 in `decisions.md`.
+- `sr2es.py` fsyncs each `.ndjson` before renaming it. A sweep that finds an
+  empty or unparsable `.ndjson` beside its `.sr` decodes the `.sr` again rather
+  than marking the burst shipped with 0 events. A re-shipped burst decodes at
+  its sidecar's baud and channel. A sidecar that cannot be parsed fails only
+  that burst for that sweep.
 - `web_ui/args.py` has two protocol lists with similar names and different
   jobs: `PROTOCOLS` (uart, i2c, spi) picks a **sigrok decoder** for the live and
   decode views; `SHIP_PROTOCOLS` (uart, raw) matches `sr2es.py`'s table and

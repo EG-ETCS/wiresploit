@@ -427,11 +427,11 @@ FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
 ```
 
 `FLUENT_BIT_URL` has no default, so nothing is forwarded until it is set. The
-URL must end with the Fluent Bit tag path (`/wiresploit.events`). Fluent Bit's
-HTTP input takes the record tag from the path; without one the tag is
-`http.0`, which matches no output, so Fluent Bit answers 201 and drops the
-events. `sr2es` therefore rejects a URL without a tag path, and `pi5la` prints
-a warning and leaves forwarding off.
+URL path must be exactly `/wiresploit.events`, the tag Core's Fluent Bit routes
+on, with no trailing slash, query or fragment. Fluent Bit's HTTP input takes
+the record tag from the path; any other path gets a tag that matches no output,
+so Fluent Bit answers 201 and drops the events. `sr2es` therefore rejects any
+other path, and `pi5la` prints a warning and leaves forwarding off.
 
 The precedence is command-line flag, environment variable, then `node.conf`.
 `pi5la` reads the project config when it starts the shipper, and `sr2es` uses
@@ -607,8 +607,8 @@ What the page does:
   Elasticsearch credentials stay on the Core PC. With the switch off, the page
   passes `--fluent-bit-url=` so nothing is forwarded even when a URL is
   configured. With it on, a red pill and note say when `FLUENT_BIT_URL` is not
-  set or has no tag path; the page reads it once at start, so restart the page
-  after changing it.
+  set or does not end with exactly `/wiresploit.events`; the page reads it once
+  at start, so restart the page after changing it.
 - **Live decode**: `pi5la --stream` piped into `sigrok-cli`, the same pipeline
   as `uart-listen`, with the decoded bytes appended as they arrive.
 - **Captures**: list, download, delete, and decode a saved file as UART, I²C or

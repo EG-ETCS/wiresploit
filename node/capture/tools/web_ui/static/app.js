@@ -227,7 +227,7 @@ function updateForwardingWarning() {
     forwardingNoTagPath.classList.toggle("hidden", !noTag);
     forwardingPill.classList.toggle("hidden", !missing && !noTag);
     forwardingPill.textContent = missing ? "Fluent Bit URL not set"
-        : noTag ? "Fluent Bit URL has no tag path" : "";
+        : noTag ? "Fluent Bit URL does not end with /wiresploit.events" : "";
 }
 
 shipToggle.addEventListener("change", updateShip);

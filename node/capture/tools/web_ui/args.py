@@ -35,6 +35,9 @@ SHIP_PROTOCOLS = ("uart", "raw")            # what sr2es can forward; see node/e
 # One argv element with an empty value: pi5la then leaves forwarding off even
 # when FLUENT_BIT_URL is set in the environment or node.conf.
 FORWARDING_OFF_ARG = "--fluent-bit-url="
+# The tag Core's Fluent Bit routes on; same value as FLUENT_BIT_TAG in sr2es.py
+# and src/shipper.c. Fluent Bit's HTTP input takes the tag from the URL path.
+FLUENT_BIT_TAG = "wiresploit.events"
 
 
 class InvalidInput(ValueError):
@@ -288,25 +291,30 @@ def _ship_args(form, monitor, channels, warnings):
     return argv
 
 
-def url_has_tag_path(url):
-    """Return whether a Fluent Bit URL names a tag in its path.
+def url_has_wiresploit_tag(url):
+    """Return whether a Fluent Bit URL ends with the tag Core routes on.
 
     Same rule as ``validate_fluent_bit_url`` in node/exporter/sr2es.py and
-    ``url_has_tag_path`` in src/shipper.c: Fluent Bit's HTTP input takes the
-    record tag from the path, so a path that is empty or only ``/`` gets the
-    tag ``http.0``, which no output matches.
+    ``url_has_wiresploit_tag`` in src/shipper.c: Fluent Bit's HTTP input takes
+    the record tag from the path, and Core routes on exactly
+    ``FLUENT_BIT_TAG``. Any other path, a typo or a trailing slash included,
+    gets a tag no output matches, and the events are dropped.
 
     Args:
         url: The configured FLUENT_BIT_URL.
 
     Returns:
-        True when the path holds more than slashes.
+        True for an http:// or https:// URL with a host, no whitespace, no
+        query or fragment, and the path ``/wiresploit.events``.
     """
+    if any(char.isspace() for char in url) or "?" in url or "#" in url:
+        return False
     try:
-        path = urllib.parse.urlsplit(url).path
+        parsed = urllib.parse.urlsplit(url)
     except ValueError:
         return False
-    return path.strip("/") != ""
+    return (parsed.scheme in ("http", "https") and bool(parsed.hostname)
+            and parsed.path == "/" + FLUENT_BIT_TAG)
 
 
 def forwarding_env(url):
@@ -320,12 +328,13 @@ def forwarding_env(url):
 
     Returns:
         A dict with ``forwarding_configured`` and
-        ``forwarding_url_has_tag_path``, both bools.
+        ``forwarding_url_has_tag_path``, both bools. The second keeps its old
+        name and means the URL passes url_has_wiresploit_tag.
     """
     url = (url or "").strip()
     return {
         "forwarding_configured": bool(url),
-        "forwarding_url_has_tag_path": bool(url) and url_has_tag_path(url),
+        "forwarding_url_has_tag_path": bool(url) and url_has_wiresploit_tag(url),
     }
 
 

@@ -290,10 +290,10 @@ pi5la --rate 2M --monitor <install_dir>/captures/mon1 \
 ```
 
 `FLUENT_BIT_URL` has no default; until it is set, bursts stay on disk. The URL
-must end with the Fluent Bit tag path (`/wiresploit.events`): without it Fluent
-Bit tags the events `http.0`, which matches no output, answers 201 and drops
-them. `pi5la` therefore prints a warning at start and leaves forwarding off,
-and `sr2es` rejects the URL. An empty `--fluent-bit-url=` turns forwarding off
+path must be exactly `/wiresploit.events`, the tag Core's Fluent Bit routes on,
+with no trailing slash: any other path gets a tag that matches no output, and
+Fluent Bit answers 201 and drops the events. `pi5la` therefore prints a warning
+at start and leaves forwarding off, and `sr2es` rejects the URL. An empty `--fluent-bit-url=` turns forwarding off
 for one run even when a URL is configured; the capture test page passes it
 when its forwarding switch is off.
 

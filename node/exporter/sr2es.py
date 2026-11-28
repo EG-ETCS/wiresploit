@@ -81,6 +81,12 @@ MAX_TEXT = 2000                  # psf.text stays well under the 8191 ignore_abo
 DEFAULT_GAP_BYTES = 10.0         # idle byte-times that end a message
 STALE_LOCK_S = 600               # a lock older than this was left by a dead shipper
 SHIPPED_LOG = "shipped.ndjson"   # audit trail of events accepted by Fluent Bit
+# The tag Core's Fluent Bit routes on (core/fluent-bit/fluent-bit.conf). Its
+# HTTP input takes the tag from the URL path, so the path must be exactly this.
+FLUENT_BIT_TAG = "wiresploit.events"
+FLUENT_BIT_URL_HINT = (
+    "FLUENT_BIT_URL must end with /%s, the tag Core's Fluent Bit routes on, "
+    "for example http://<core-host>:9880/%s" % (FLUENT_BIT_TAG, FLUENT_BIT_TAG))
 FLUENT_BIT_TIMEOUT_S = 15
 FLUENT_BIT_RETRIES = 3          # attempts per request, the first one included
 # Largest JSON array per request. Fluent Bit's HTTP input buffer is 1 MiB
@@ -463,6 +469,7 @@ class ProtocolSpec:
 
 
 def _uart_decode(path, opts):
+    # documents_for sets opts.channel and opts.baud from the burst's sidecar.
     return decode_uart(path, opts.channel, opts.baud, opts.base_gpio, opts.sigrok)
 
 
@@ -586,11 +593,22 @@ def stable_event_id(document):
 
 def documents_for(path, opts):
     """Every document a capture yields, in burst then sample order."""
+    flag_channel, flag_baud = opts.channel, opts.baud
+    try:
+        return _documents_for(path, opts, flag_channel, flag_baud)
+    finally:
+        # A sweep calls this once per burst with the same opts, so one burst's
+        # sidecar must not become the next burst's default.
+        opts.channel, opts.baud = flag_channel, flag_baud
+
+
+def _documents_for(path, opts, flag_channel, flag_baud):
+    """documents_for's loop; flag_channel and flag_baud are the defaults."""
     docs = []
-    flag_channel = opts.channel
     for sr_path, start_ns, rate_hz, extra in load_meta(path):
         opts.current_file = sr_path
         opts.channel = flag_channel     # one burst's sidecar must not set the next's
+        opts.baud = flag_baud
 
         # A burst records the protocol it was captured under. Trust that over
         # the command line: the flag may just be a sweep's default, while the
@@ -607,6 +625,10 @@ def documents_for(path, opts):
         spec = PROTOCOLS[declared]
         if extra.get("_decode_channel") is not None:
             opts.channel = int(extra["_decode_channel"])
+        # The baud the burst was captured at, like its channel, beats the flag:
+        # a sweep's --baud is only a default.
+        if extra.get("_baud"):
+            opts.baud = int(extra["_baud"])
 
         if spec.decode is None:
             samples = extra.get("_samples") or 0
@@ -623,14 +645,50 @@ def documents_for(path, opts):
 
 
 def write_ndjson(docs, path):
-    """Write one event document per line, atomically, for retries and audit."""
+    """Write one event document per line, atomically, for retries and audit.
+
+    The file is flushed to disk before it is renamed into place, and the
+    folder after, so a power cut cannot leave an empty or partial .ndjson
+    under the final name: the shipper would read it as a decoded burst.
+
+    Args:
+        docs: Event documents; a missing event_id is filled in.
+        path: Where the file goes.
+
+    Returns:
+        The path written.
+    """
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         for doc in docs:
             doc.setdefault("event_id", stable_event_id(doc))
             f.write(json.dumps(doc) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
+    fsync_directory(os.path.dirname(path) or ".")
     return path
+
+
+def fsync_directory(directory):
+    """Flush a folder's entries to disk, so a rename in it survives a power cut.
+
+    Best effort: some platforms and file systems refuse to open or sync a
+    folder, and that is ignored.
+
+    Args:
+        directory: The folder to sync.
+    """
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 # --------------------------------------------------------------------------
@@ -652,14 +710,13 @@ def validate_fluent_bit_url(url):
         raise Error("FLUENT_BIT_URL must not contain credentials")
     if port is not None and not 1 <= port <= 65535:
         raise Error("FLUENT_BIT_URL port must be between 1 and 65535")
-    if parsed.query or parsed.fragment:
+    if parsed.query or parsed.fragment or "?" in url or "#" in url:
         raise Error("FLUENT_BIT_URL must not contain a query or fragment")
-    # Fluent Bit's HTTP input takes the record tag from the path. Without one
-    # the tag is http.0, no output matches it, and Fluent Bit drops the event
-    # after answering 201.
-    if parsed.path.strip("/") == "":
-        raise Error("FLUENT_BIT_URL must end with the Fluent Bit tag path, "
-                    "for example http://<core-host>:9880/wiresploit.events")
+    # Fluent Bit's HTTP input takes the record tag from the path, and Core
+    # routes on one exact tag. Any other path (none, a typo, a trailing slash)
+    # gets a tag no output matches: Fluent Bit answers 201 and drops the event.
+    if parsed.path != "/" + FLUENT_BIT_TAG:
+        raise Error(FLUENT_BIT_URL_HINT)
     return url
 
 
@@ -872,11 +929,21 @@ def pending_bursts(directory):
       .sr present, sidecar not marked shipped -> decode it and forward
       .ndjson but no .sr                      -> a forward failed; retry it
       sidecar marked shipped                  -> done, skip
+
+    A sidecar that cannot be parsed, usually one pi5la is still writing,
+    gives a work item with an ``error`` key, so the sweep can count it as a
+    failure and leave it for the next one.
     """
     work = []
     seen = set()
     for sr_path in glob.glob(os.path.join(directory, "burst-*.sr")):
-        meta = load_sidecar(sr_path)
+        try:
+            meta = load_sidecar(sr_path)
+        except Error as e:
+            seen.add(sr_path)
+            work.append({"sr": sr_path, "ndjson": sr_path + ".ndjson",
+                         "decode": True, "error": str(e)})
+            continue
         if meta is None:
             continue            # still being written: no sidecar means not final
         seen.add(sr_path)
@@ -983,7 +1050,8 @@ def ship_directory(directory, opts):
     Ship everything outstanding in a monitor directory. Returns an exit code.
 
     Whatever fails is left exactly as it was, so the next burst's shipper picks
-    it up when Fluent Bit becomes reachable again.
+    it up when Fluent Bit becomes reachable again. A failure on one burst,
+    such as a sidecar pi5la is still writing, never stops the sweep.
     """
     if not opts.fluent_bit_url:
         sys.stderr.write("sr2es: --ship needs FLUENT_BIT_URL or --fluent-bit-url\n")
@@ -997,50 +1065,107 @@ def ship_directory(directory, opts):
     failures = 0
     for work in pending_bursts(directory):
         sr_path = work["sr"]
+        if work.get("error"):
+            sys.stderr.write("sr2es: %s: %s; left for the next sweep\n"
+                             % (os.path.basename(sr_path), work["error"]))
+            failures += 1
+            continue
         lock = take_lock(sr_path)
         if not lock:
             continue            # another shipper has it
         try:
-            docs = None
-            if work["decode"]:
-                opts.current_file = sr_path
-                try:
-                    docs = documents_for(sr_path, opts)
-                except Error as e:
-                    sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
-                    failures += 1
-                    continue
-                if not docs:
-                    # Nothing on the wire this decoder understood. Saying so once
-                    # and marking it shipped beats retrying it on every burst.
-                    sys.stderr.write("sr2es: %s: nothing decoded; not retrying\n"
-                                     % os.path.basename(sr_path))
-                    mark_shipped(sr_path, 0, keep_sr=True)
-                    continue
-                write_ndjson(docs, work["ndjson"])
-
-            try:
-                started = time.monotonic()
-                n = forward_ndjson(work["ndjson"], opts.fluent_bit_url)
-            except Error as e:
-                sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
-                sys.stderr.write("sr2es: %s is kept for retry\n"
-                                 % os.path.basename(work["ndjson"]))
+            if not ship_burst(directory, work, opts):
                 failures += 1
-                continue
-
-            elapsed_ms = int((time.monotonic() - started) * 1000)
-            keep = PROTOCOLS[declared_protocol(sr_path, opts)].decode is None
-            mark_shipped(sr_path, n, keep_sr=keep)
-            log_shipped(directory, sr_path, n, elapsed_ms)
-            print("forwarded %s: %d event(s) accepted by Fluent Bit" %
-                  (os.path.basename(sr_path), n))
+        except Error as e:
+            sys.stderr.write("sr2es: %s: %s; left for the next sweep\n"
+                             % (os.path.basename(sr_path), e))
+            failures += 1
         finally:
             try:
                 os.unlink(lock)
             except OSError:
                 pass
     return 1 if failures else 0
+
+
+def ndjson_is_usable(path):
+    """Return whether an existing .ndjson holds at least one event.
+
+    Args:
+        path: The burst's .ndjson file.
+
+    Returns:
+        False when the file is empty or cannot be parsed, which is what a
+        power cut during an older, unsynced write can leave behind.
+    """
+    try:
+        return bool(read_event_ndjson(path))
+    except Error:
+        return False
+
+
+def ship_burst(directory, work, opts):
+    """Decode one burst if needed, forward it, and mark it shipped on success.
+
+    Args:
+        directory: The monitor session directory.
+        work: One item from pending_bursts.
+        opts: The parsed command line.
+
+    Returns:
+        True when the burst is done (forwarded, or nothing to decode), False
+        when it failed and stays on disk for a retry.
+
+    Raises:
+        Error: The burst's sidecar cannot be read.
+    """
+    sr_path = work["sr"]
+    decode = work["decode"]
+    if not decode and os.path.exists(sr_path) and \
+            not ndjson_is_usable(work["ndjson"]):
+        # Forwarding an empty file would mark the burst shipped and delete
+        # its samples. The .sr is still here, so decode it again instead.
+        sys.stderr.write("sr2es: %s is empty or unreadable; decoding %s again\n"
+                         % (os.path.basename(work["ndjson"]),
+                            os.path.basename(sr_path)))
+        try:
+            os.unlink(work["ndjson"])
+        except OSError:
+            pass
+        decode = True
+
+    if decode:
+        opts.current_file = sr_path
+        try:
+            docs = documents_for(sr_path, opts)
+        except Error as e:
+            sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
+            return False
+        if not docs:
+            # Nothing on the wire this decoder understood. Saying so once
+            # and marking it shipped beats retrying it on every burst.
+            sys.stderr.write("sr2es: %s: nothing decoded; not retrying\n"
+                             % os.path.basename(sr_path))
+            mark_shipped(sr_path, 0, keep_sr=True)
+            return True
+        write_ndjson(docs, work["ndjson"])
+
+    try:
+        started = time.monotonic()
+        n = forward_ndjson(work["ndjson"], opts.fluent_bit_url)
+    except Error as e:
+        sys.stderr.write("sr2es: %s: %s\n" % (os.path.basename(sr_path), e))
+        sys.stderr.write("sr2es: %s is kept for retry\n"
+                         % os.path.basename(work["ndjson"]))
+        return False
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    keep = PROTOCOLS[declared_protocol(sr_path, opts)].decode is None
+    mark_shipped(sr_path, n, keep_sr=keep)
+    log_shipped(directory, sr_path, n, elapsed_ms)
+    print("forwarded %s: %d event(s) accepted by Fluent Bit" %
+          (os.path.basename(sr_path), n))
+    return True
 
 
 def declared_protocol(sr_path, opts):

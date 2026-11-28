@@ -76,7 +76,7 @@ C tests, in `node/capture/tests/unit/`:
 | `test_util` | `src/util.c`: SI number parsing, clock dividers, clock helpers |
 | `test_idle` | `src/idle.c`: activity scan on packed words |
 | `test_burst` | `src/burst.c`: the monitor-mode burst state machine |
-| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, and that a Fluent Bit URL without a tag path leaves forwarding off |
+| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, that only a Fluent Bit URL ending in exactly `/wiresploit.events` turns forwarding on, and how `node.conf` duplicate and overlong lines are read |
 
 `test_record` compiles `record.c` and `shipper.c` directly and replaces
 `capture_stream()` with a stub that feeds synthetic periods. The header
@@ -176,7 +176,10 @@ forwarding. `test_sr2es` replaces the HTTP opener with a fake that records each
 request. It checks that a burst goes as one JSON-array request holding all its
 events, that a burst above the size cap is split into several requests in event
 order and never splits an event, that an array exactly at the cap is not split
-and an oversized event goes alone, that a URL without a tag path is rejected,
+and an oversized event goes alone, that a URL whose path is not exactly
+`/wiresploit.events` is rejected, that an empty `.ndjson` beside its `.sr` is
+decoded again, that a corrupt sidecar does not stop the sweep, that the sidecar
+baud wins over `--baud`,
 that no `Idempotency-Key` header is sent, and that connection failures and
 HTTP 5xx are retried while HTTP 400 and redirects are not, with the burst's
 `.sr` and `.ndjson` kept after any failure.

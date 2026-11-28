@@ -254,6 +254,13 @@ class TestShipping(unittest.TestCase):
 class TestForwardingEnv(unittest.TestCase):
     """What the page is told about FLUENT_BIT_URL, without the URL itself."""
 
+    def test_the_tag_matches_the_exporter(self):
+        self.assertEqual(args.FLUENT_BIT_TAG, "wiresploit.events")
+        self.assertTrue(args.url_has_wiresploit_tag(
+            "http://127.0.0.1:9/wiresploit.events"))
+        self.assertFalse(args.url_has_wiresploit_tag(
+            "http://127.0.0.1:9/wiresploit.events/"))
+
     def test_flags(self):
         cases = [
             ("", False, False),
@@ -262,8 +269,16 @@ class TestForwardingEnv(unittest.TestCase):
             ("http://127.0.0.1:9", True, False),
             ("http://127.0.0.1:9/", True, False),
             ("http://127.0.0.1:9//", True, False),
+            ("http://127.0.0.1:9/wiresploit.evnts", True, False),
+            ("https://core.test:9880/wiresploit.events/", True, False),
+            ("http://127.0.0.1:9/wiresploit.events/extra", True, False),
+            ("http://127.0.0.1:9/wiresploit.events?a=1", True, False),
+            ("http://127.0.0.1:9/wiresploit.events#a", True, False),
+            ("ftp://127.0.0.1:9/wiresploit.events", True, False),
+            ("http:///wiresploit.events", True, False),
+            ("http://127.0.0.1:9/wiresploit .events", True, False),
             ("http://127.0.0.1:9/wiresploit.events", True, True),
-            ("https://core.test:9880/wiresploit.events/", True, True),
+            ("https://core.test:9880/wiresploit.events", True, True),
         ]
         for url, configured, tagged in cases:
             self.assertEqual(args.forwarding_env(url),

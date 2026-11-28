@@ -22,13 +22,14 @@
 #define PI5LA_SHIPPER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <sys/types.h>
 
 #include "record.h"
 
 /** Shipper state. Set up with shipper_init(). */
 typedef struct {
-    /** False when FLUENT_BIT_URL is unset or has no tag path. */
+    /** False when FLUENT_BIT_URL is unset, unusable or has the wrong tag path. */
     bool enabled;
     /** The recording options (URL, index, script path, labels). */
     const record_opts_t *opts;
@@ -53,9 +54,10 @@ typedef struct {
  *
  * A missing script is an error here, at startup, rather than a silent failure
  * once per burst. The URL precedence is command line, environment, then
- * node.conf. With no configured URL, or a URL without a tag path after the
- * host (Fluent Bit would drop those events), this disables forwarding and
- * returns 0.
+ * node.conf. With no configured URL, a URL that does not fit the 1024-byte
+ * buffer, one that fails shipper_url_is_usable(), or one whose path is not
+ * exactly /wiresploit.events (Fluent Bit would drop those events), this
+ * prints one warning, disables forwarding and returns 0.
  *
  * @param s         Shipper to initialise.
  * @param opts      Recording options; must outlive the shipper.
@@ -65,6 +67,47 @@ typedef struct {
  */
 int shipper_init(shipper_t *s, const record_opts_t *opts, record_stats_t *stats,
                  unsigned base_gpio);
+
+/**
+ * Reads FLUENT_BIT_URL from a node.conf file.
+ *
+ * The last FLUENT_BIT_URL line wins, as in node_config.py and
+ * scripts/lib/config.sh. Matching outer quotes are removed. A line longer
+ * than 2047 bytes, or one holding a NUL byte, is skipped whole; if its key is
+ * FLUENT_BIT_URL, the result is -1, since that URL cannot fit.
+ *
+ * @param path Path of the node.conf file.
+ * @param url  Receives the value; set to "" unless the result is 1.
+ * @param size Size of @p url in bytes.
+ * @return 1 when found and it fits, 0 when the file or the key is missing,
+ *         -1 when the last FLUENT_BIT_URL value does not fit in @p url.
+ */
+int shipper_config_url(const char *path, char *url, size_t size);
+
+/**
+ * Checks the parts of a Fluent Bit URL that sr2es.py also checks.
+ *
+ * pi5la refuses a URL here, at startup, that every sr2es run would reject, so
+ * it never reports forwarding while each shipper run fails.
+ *
+ * @param url The URL.
+ * @return True for an http:// or https:// URL with a non-empty host, no
+ *         credentials, a port (if any) of 1 to 65535, and no whitespace,
+ *         '<' or '>'.
+ */
+bool shipper_url_is_usable(const char *url);
+
+/**
+ * Checks that a Fluent Bit URL's path is exactly /wiresploit.events.
+ *
+ * Fluent Bit's HTTP input takes the record tag from the path, and Core routes
+ * on that one tag. A missing path, a typo, a trailing slash, an extra segment,
+ * a query or a fragment all give a tag no output matches.
+ *
+ * @param url The URL.
+ * @return True when everything after the host is "/wiresploit.events".
+ */
+bool shipper_url_has_wiresploit_tag(const char *url);
 
 /**
  * A burst just closed. Never blocks; failures warn and are not fatal.

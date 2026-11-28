@@ -307,9 +307,24 @@ say something new: add a new one that replaces it, and mark the old one
 - **Decision:**
     - `FLUENT_BIT_URL` has no default. Until a Node sets it, nothing is
       forwarded and bursts stay on disk.
-    - The URL must end with the Fluent Bit tag path, for example
-      `http://<core-host>:9880/wiresploit.events`. `sr2es.py` rejects a URL
-      with no path, and `pi5la`'s shipper warns once and leaves forwarding off.
+    - The URL path must be exactly `/wiresploit.events` (`FLUENT_BIT_TAG` in
+      `sr2es.py`, `web_ui/args.py` and `src/shipper.c`), with no trailing
+      slash, query or fragment, for example
+      `http://<core-host>:9880/wiresploit.events`. `sr2es.py` rejects any other
+      URL, and `pi5la`'s shipper warns once and leaves forwarding off. The
+      shipper also refuses at startup what `sr2es.py` would refuse (a scheme
+      other than http or https, an empty host, credentials, whitespace) and a
+      URL longer than its 1024-byte buffer. In `node.conf`, the last
+      `FLUENT_BIT_URL` line wins, in C as in Python and shell.
+    - `.ndjson` files are flushed with `fsync` before the rename, and the
+      folder after it. A sweep that finds an empty or unparsable `.ndjson`
+      beside its `.sr` deletes it and decodes the `.sr` again, so a burst is
+      never marked shipped with 0 events while its samples could still give
+      some.
+    - A re-shipped UART burst decodes at the baud in its sidecar, like its
+      channel and protocol; `--baud` is only the default. A sidecar that
+      cannot be parsed, usually one `pi5la` is still writing, fails that burst
+      for this sweep only; the other bursts still ship.
     - `sr2es.py` sends a burst's events as one compact JSON array per HTTP
       request; Fluent Bit's HTTP input makes one record of each element. A
       burst whose array would pass 512 KiB (`FLUENT_BIT_MAX_REQUEST_BYTES`) is
@@ -328,7 +343,9 @@ say something new: add a new one that replaces it, and mark the old one
       path. A URL with no path gets the tag `http.0`, which matches no output,
       so Fluent Bit answers 201 and drops the event. `sr2es.py` would take the
       201 as acceptance and delete the burst, so the data would be lost with
-      no error anywhere.
+      no error anywhere. Core routes on the exact tag `wiresploit.events`, so
+      a typo or a trailing slash loses data the same way; only the exact path
+      is safe.
     - **No default:** the old default was one team machine's address. A Node
       that has not been configured must not send events to someone else's
       machine.
