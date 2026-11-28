@@ -131,12 +131,13 @@ sigrok-cli -i /tmp/u.sr -P uart:rx=GPIO2:baudrate=115200 -B uart=rx
 To keep the UART across reboots, let `setup_pi.sh` enable it, or add
 `dtparam=uart0=on` to `/boot/firmware/config.txt` and reboot.
 
-**In the test page, Live decode:** protocol UART, channel 0 (= GPIO 2), baud
-115200, rate 2M, then Start, then make sure traffic is flowing. In the live view
-sigrok names channels `0..7`, so the decoder uses `rx=0`; in a saved `.sr` it is
-`rx=GPIO2`.
+**In the test page:** turn on forwarding with protocol UART, decode channel 0
+(= GPIO 2) and baud 115200, then Start monitoring. Each burst shows its decoded
+bytes in the burst details. For a gapless live stream use `uart-listen`
+instead. In a live stream sigrok names channels `0..7`, so the decoder uses
+`rx=0`; in a saved `.sr` it is `rx=GPIO2`.
 
-Live decode runs sigrok's Python decoder: keep the rate modest, about 16–20× the
+`uart-listen` runs sigrok's Python decoder: keep the rate modest, about 16–20× the
 baud rate (2M for 115200). Too high and the pipe falls behind, and pi5la stops
 with a DMA ring overflow.
 

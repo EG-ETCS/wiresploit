@@ -1,5 +1,6 @@
 """Unit tests for exporter/sr2es.py. Run: python3 -m pytest node/exporter/tests"""
 
+import contextlib
 import io
 import json
 import os
@@ -972,6 +973,147 @@ class TestShipping(unittest.TestCase):
                              ["burst-0001.sr", "burst-0001.sr.meta.json",
                               "burst-0002.sr.meta.json", sr2es.SHIPPED_LOG])
         self.assertEqual(len(recorder.requests), 1)
+
+
+def uart_doc(payload):
+    """A UART document carrying these bytes, one sample apart."""
+    message = [
+        {
+            "start": i * 10,
+            "end": i * 10 + 9,
+            "byte": b,
+            "error": False,
+            "text": f"{b:02X}",
+        }
+        for i, b in enumerate(payload)
+    ]
+    return sr2es.build_document(message, 10**18, 2e6, Opts(), {})
+
+
+class TestPreview(unittest.TestCase):
+    """The preview file keeps a burst's first bytes after its .sr is deleted."""
+
+    burst = TestShipping.burst
+
+    def read(self, sr):
+        with open(sr + ".preview.json") as f:
+            return json.load(f)
+
+    def test_preview_holds_the_bytes_as_hex_and_ascii(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 7)
+            path = sr2es.write_preview(sr, [uart_doc(b"Hi\n"), uart_doc(b"\x00~\xff")])
+            self.assertEqual(path, os.path.join(d, "burst-0007.sr.preview.json"))
+            self.assertFalse(os.path.exists(path + ".tmp"))
+            preview = self.read(sr)
+        self.assertEqual(
+            preview,
+            {
+                "protocol": "UART",
+                "events": 2,
+                "bytes_hex": "48 69 0A 00 7E FF",
+                "ascii": "Hi..~.",
+                "truncated": False,
+            },
+        )
+
+    def test_preview_keeps_the_first_256_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1)
+            sr2es.write_preview(sr, [uart_doc(b"A" * 200), uart_doc(b"B" * 100)])
+            preview = self.read(sr)
+        kept = preview["bytes_hex"].split(" ")
+        self.assertEqual(len(kept), sr2es.PREVIEW_MAX_BYTES)
+        self.assertEqual(kept[199:201], ["41", "42"])
+        self.assertEqual(preview["ascii"], "A" * 200 + "B" * 56)
+        self.assertTrue(preview["truncated"])
+        self.assertEqual(preview["events"], 2)
+
+    def test_exactly_256_bytes_is_not_truncated(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1)
+            sr2es.write_preview(sr, [uart_doc(b"A" * sr2es.PREVIEW_MAX_BYTES)])
+            preview = self.read(sr)
+        self.assertEqual(len(preview["ascii"]), sr2es.PREVIEW_MAX_BYTES)
+        self.assertFalse(preview["truncated"])
+
+    def test_odd_payload_hex_is_parsed_without_failing(self):
+        self.assertEqual(sr2es.payload_bytes("48 69 0"), b"Hi")
+        self.assertEqual(sr2es.payload_bytes("4a6B"), b"Jk")
+        self.assertEqual(sr2es.payload_bytes(None), b"")
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1)
+            docs = [
+                {"protocol": "UART", "payload_hex": "zz 41"},
+                {"protocol": "UART", "payload_hex": 7},
+            ]
+            sr2es.write_preview(sr, docs)
+            preview = self.read(sr)
+        self.assertEqual(preview["bytes_hex"], "41")
+        self.assertEqual(preview["events"], 2)
+
+    def test_a_raw_burst_gets_no_preview(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1, protocol="raw")
+            doc = sr2es.build_raw_document(10**18, 2e6, Opts(), {}, 100)
+            self.assertIsNone(sr2es.write_preview(sr, [doc]))
+            self.assertFalse(os.path.exists(sr + ".preview.json"))
+
+    def test_the_preview_survives_mark_shipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1, ndjson=True)
+            sr2es.write_preview(sr, [uart_doc(b"Hi")])
+            sr2es.mark_shipped(sr, docs=1, keep_sr=False)
+            self.assertFalse(os.path.exists(sr))
+            self.assertFalse(os.path.exists(sr + ".ndjson"))
+            self.assertEqual(self.read(sr)["bytes_hex"], "48 69")
+            self.assertEqual(sr2es.pending_bursts(d), [])
+
+    def test_a_preview_is_never_taken_for_work(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 1, sr=False, sidecar=False)
+            for name in (".preview.json", ".preview.json.tmp"):
+                with open(sr + name, "w") as f:
+                    f.write("{}\n")
+            self.assertEqual(sr2es.pending_bursts(d), [])
+
+    def ship(self, d, sr, **patches):
+        """Run ship_burst on one burst with decoding and forwarding faked."""
+        opts = Opts()
+        opts.fluent_bit_url = URL
+        work = {"sr": sr, "ndjson": sr + ".ndjson", "decode": True}
+        patches.setdefault("documents_for", mock.Mock(return_value=[uart_doc(b"Hi")]))
+        patches.setdefault("forward_ndjson", mock.Mock(return_value=1))
+        with contextlib.ExitStack() as stack:
+            for name, value in patches.items():
+                stack.enter_context(mock.patch.object(sr2es, name, value))
+            stack.enter_context(mock.patch.object(sys, "stdout", io.StringIO()))
+            err = stack.enter_context(mock.patch.object(sys, "stderr", io.StringIO()))
+            ok = sr2es.ship_burst(d, work, opts)
+        return ok, err.getvalue()
+
+    def test_ship_burst_writes_the_preview(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 3)
+            ok, err = self.ship(d, sr)
+            self.assertTrue(ok)
+            self.assertEqual(err, "")
+            self.assertFalse(os.path.exists(sr))
+            self.assertTrue(sr2es.load_sidecar(sr)["shipped"])
+            self.assertEqual(self.read(sr)["ascii"], "Hi")
+
+    def test_a_preview_failure_does_not_fail_the_burst(self):
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.burst(d, 3)
+            ok, err = self.ship(
+                d, sr, write_preview=mock.Mock(side_effect=OSError("disk full"))
+            )
+            self.assertTrue(ok)
+            self.assertTrue(sr2es.load_sidecar(sr)["shipped"])
+            self.assertFalse(os.path.exists(sr + ".preview.json"))
+        self.assertEqual(
+            err, "sr2es: cannot write burst-0003.sr.preview.json: disk full\n"
+        )
 
 
 class TestForwarding(unittest.TestCase):

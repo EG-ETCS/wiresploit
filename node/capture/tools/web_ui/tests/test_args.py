@@ -380,16 +380,6 @@ class TestDecoders(unittest.TestCase):
                                               "cs": "3"})
         self.assertIn("spi:clk=GPIO2:mosi=GPIO3:cs=GPIO5", spi)
 
-    def test_live_uses_numeric_channel_names(self):
-        capture, decode, warnings = args.live_commands(
-            {"rate": "2M", "channels": "8", "protocol": "uart", "rx": "0",
-             "baudrate": "115200"}, pi5la="/bin/pi5la")
-        self.assertEqual(capture, ["/bin/pi5la", "--rate", "2M", "--channels", "8",
-                                   "--base-gpio", "2", "--stream"])
-        self.assertIn("binary:numchannels=8:samplerate=2000000", decode)
-        self.assertIn("uart:rx=0:baudrate=115200", decode)
-        self.assertTrue(any("decoders run in Python" in w for w in warnings))
-
     def test_rejects_bad_decoders(self):
         cases = [
             {"protocol": "morse", "rx": "0"},

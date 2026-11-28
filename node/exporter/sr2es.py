@@ -61,6 +61,9 @@ double can hold at today's epoch values.
     --ship DIR  is how pi5la hands over a burst the instant it closes: it takes
     whatever in DIR has not been acknowledged yet, decodes and forwards it,
     deletes what Fluent Bit accepted, and leaves the rest for another retry.
+    Each decoded burst also gets a small burst-NNNN.sr.preview.json with its
+    first PREVIEW_MAX_BYTES bytes, kept like the sidecar, so the test page can
+    show a burst's bytes after its .sr and .ndjson are gone.
 
 A burst's events go to Fluent Bit as one JSON array per request, which its HTTP
 input turns into one record per element. A burst whose array would pass
@@ -104,6 +107,7 @@ MAX_TEXT = 2000                  # psf.text stays well under the 8191 ignore_abo
 DEFAULT_GAP_BYTES = 10.0         # idle byte-times that end a message
 STALE_LOCK_S = 600               # a lock older than this was left by a dead shipper
 SHIPPED_LOG = "shipped.ndjson"   # audit trail of events accepted by Fluent Bit
+PREVIEW_MAX_BYTES = 256          # bytes kept per burst in <burst>.sr.preview.json
 FLUENT_BIT_TIMEOUT_S = 15
 FLUENT_BIT_RETRIES = 3          # attempts per request, the first one included
 # Largest JSON array per request. Fluent Bit's HTTP input buffer is 1 MiB
@@ -813,6 +817,83 @@ def write_ndjson(docs, path):
     return path
 
 
+def payload_bytes(value):
+    """Turn a document's payload_hex into bytes, tolerating odd input.
+
+    sr2es writes payload_hex as contiguous lowercase hex, but an event file
+    from elsewhere may carry spaces, uppercase or an odd final digit. Anything
+    that is not a hex digit is dropped, and so is a trailing half byte.
+
+    Args:
+        value: The payload_hex value, normally a str.
+
+    Returns:
+        The bytes it holds; empty for anything that is not a str.
+    """
+    if not isinstance(value, str):
+        return b""
+    digits = re.sub(r"[^0-9A-Fa-f]", "", value)
+    return bytes.fromhex(digits[: len(digits) // 2 * 2])
+
+
+def write_preview(sr_path, docs):
+    """Write the first bytes of a decoded burst to <sr_path>.preview.json.
+
+    The test page shows a burst's bytes from this file, because the .sr and
+    .ndjson are deleted once Fluent Bit accepts the burst. Like the sidecar it
+    is never deleted. It is written atomically, flushed before the rename and
+    the folder after, like write_ndjson.
+
+    The file holds one JSON object:
+
+        protocol   the documents' protocol, for example "UART"
+        events     number of documents in the burst
+        bytes_hex  the first PREVIEW_MAX_BYTES payload bytes of all documents,
+                   in order, as uppercase pairs: "48 69 0A"
+        ascii      the same bytes, 0x20-0x7E as is and anything else as "."
+        truncated  true when the burst holds more bytes than were kept
+
+    Args:
+        sr_path: The burst's .sr file.
+        docs: The burst's event documents, in order.
+
+    Returns:
+        The path written, or None when no document has a payload_hex (a raw
+        burst), in which case nothing is written.
+
+    Raises:
+        OSError: The file cannot be written.
+    """
+    with_payload = [doc for doc in docs if "payload_hex" in doc]
+    if not with_payload:
+        return None
+    kept = bytearray()
+    truncated = False
+    for doc in with_payload:
+        kept += payload_bytes(doc["payload_hex"])
+        if len(kept) > PREVIEW_MAX_BYTES:
+            truncated = True
+            del kept[PREVIEW_MAX_BYTES:]
+            break
+    preview = {
+        "protocol": str(docs[0].get("protocol", "")),
+        "events": len(docs),
+        "bytes_hex": " ".join(f"{b:02X}" for b in kept),
+        "ascii": "".join(chr(b) if 0x20 <= b <= 0x7E else "." for b in kept),
+        "truncated": truncated,
+    }
+    path = sr_path + ".preview.json"
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(preview, f)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    fsync_directory(os.path.dirname(path) or ".")
+    return path
+
+
 def fsync_directory(directory):
     """Flush a folder's entries to disk, so a rename in it survives a power cut.
 
@@ -1094,6 +1175,8 @@ def pending_bursts(directory):
     """
     work = []
     seen = set()
+    # Both patterns end in a fixed suffix, so a burst's .meta.json, .lock,
+    # .preview.json and their .tmp files are never taken for work.
     for sr_path in glob.glob(os.path.join(directory, "burst-*.sr")):
         try:
             meta = load_sidecar(sr_path)
@@ -1152,7 +1235,8 @@ def mark_shipped(sr_path, docs, keep_sr):
     Record that Fluent Bit accepted a burst, and clean up what it no longer needs.
 
     The sidecar is the tombstone and always stays: it is what says the burst
-    existed and was shipped, even once its samples are gone.
+    existed and was shipped, even once its samples are gone. The preview
+    (write_preview) stays too, so the burst's bytes can still be shown.
     """
     meta = load_sidecar(sr_path) or {}
     meta["shipped"] = True
@@ -1309,6 +1393,13 @@ def ship_burst(directory, work, opts):
             mark_shipped(sr_path, 0, keep_sr=True)
             return True
         write_ndjson(docs, work["ndjson"])
+        try:
+            write_preview(sr_path, docs)
+        except Exception as e:  # noqa: BLE001
+            # The preview is for the test page only: nothing about it may stop
+            # the burst from shipping.
+            name = os.path.basename(sr_path)
+            sys.stderr.write(f"sr2es: cannot write {name}.preview.json: {e}\n")
 
     try:
         started = time.monotonic()
