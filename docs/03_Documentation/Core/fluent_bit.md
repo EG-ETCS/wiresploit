@@ -40,13 +40,20 @@ docker compose -f compose.yaml run --rm fluent-bit --dry-run \
 Set the Core PC hostname and exposed port in each Node's `<install_dir>/node.conf`:
 
 ```ini
-FLUENT_BIT_URL=http://<core-host>:8888/wiresploit.events
+FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
 ```
 
 The path `wiresploit.events` becomes the Fluent Bit tag and matches the
-Elasticsearch output. The environment variable `FLUENT_BIT_URL` overrides
-`node.conf`; `pi5la --fluent-bit-url URL` overrides both for one run. Restrict
-the exposed port to the Node network with the Core PC firewall.
+Elasticsearch output. The path is required: without it Fluent Bit uses the
+default tag `http.0`, which matches no output, so it answers 201 and drops the
+event. `sr2es` rejects such a URL and `pi5la` leaves forwarding off. The
+environment variable `FLUENT_BIT_URL` overrides `node.conf`;
+`pi5la --fluent-bit-url URL` overrides both for one run.
+
+Inside the container the HTTP input listens on port 8888. `compose.yaml` maps
+it to the host port `FLUENT_BIT_PORT` from `.env` (default 9880), and Node URLs
+use the host port. Restrict that port to the Node network with the Core PC
+firewall.
 
 Each HTTP request carries one JSON event with a stable `event_id`. Fluent Bit
 uses that field as Elasticsearch `_id` with the `index` operation, making

@@ -34,7 +34,7 @@ DEFAULTS = {
     "CAPTURES_DIR": "captures",
     "WEB_UI_HOST": "0.0.0.0",
     "WEB_UI_PORT": "9090",
-    "FLUENT_BIT_URL": "http://100.84.139.85:9880",
+    "FLUENT_BIT_URL": "",
 }
 
 # Where pi5la lives: an installed Node first, then a build in the repo.

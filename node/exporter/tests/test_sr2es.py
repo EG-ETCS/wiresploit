@@ -422,7 +422,7 @@ class TestShipping(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             sr = self.burst(d, 1, ndjson=True)
             opts = Opts()
-            opts.fluent_bit_url = "http://fluent-bit.example:8888/wiresploit"
+            opts.fluent_bit_url = "http://fluent-bit.example:9880/wiresploit"
             with mock.patch.object(sr2es, "forward_ndjson", return_value=1):
                 self.assertEqual(sr2es.ship_directory(d, opts), 0)
             self.assertFalse(os.path.exists(sr))
@@ -460,7 +460,7 @@ class TestShipping(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             sr = self.burst(d, 1, ndjson=True)
             opts = Opts()
-            opts.fluent_bit_url = "http://fluent-bit.example:8888/wiresploit"
+            opts.fluent_bit_url = "http://fluent-bit.example:9880/wiresploit"
             with mock.patch.object(sr2es, "forward_ndjson",
                                    side_effect=sr2es.Error("connection refused",
                                                            retryable=True)):
@@ -494,6 +494,18 @@ class TestForwarding(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(sr2es.Error):
                 sr2es.validate_fluent_bit_url(url)
 
+    def test_url_without_tag_path_is_rejected(self):
+        """Fluent Bit tags a path-less request http.0 and silently drops it."""
+        for url in ("http://fluent-bit.example:9880",
+                    "http://fluent-bit.example:9880/"):
+            with self.subTest(url=url), self.assertRaises(sr2es.Error) as caught:
+                sr2es.validate_fluent_bit_url(url)
+            self.assertIn("tag path", str(caught.exception))
+
+    def test_url_with_tag_path_is_accepted(self):
+        url = "http://fluent-bit.example:9880/wiresploit.events"
+        self.assertEqual(sr2es.validate_fluent_bit_url(url), url)
+
     def test_successful_http_acceptance_forwards_stable_id(self):
         seen = {}
 
@@ -505,7 +517,7 @@ class TestForwarding(unittest.TestCase):
         doc = {"timestamp": "2026-01-01T00:00:00.000000000Z",
                "event_type": "onboard", "protocol": "RAW", "psf": {"burst": "b1"}}
         status = sr2es.forward_document(
-            doc, "http://fluent-bit.example:8888/wiresploit", urlopen=open_url)
+            doc, "http://fluent-bit.example:9880/wiresploit", urlopen=open_url)
         event = json.loads(seen["request"].data.decode("utf-8"))
         self.assertEqual(status, 201)
         self.assertEqual(event["event_id"], sr2es.stable_event_id(doc))
@@ -519,7 +531,7 @@ class TestForwarding(unittest.TestCase):
         with self.assertRaises(sr2es.Error) as caught:
             sr2es.forward_document(
                 {"timestamp": "2026-11-28T12:45:8Z", "event_id": "invalid"},
-                "http://fluent-bit.example:8888/wiresploit",
+                "http://fluent-bit.example:9880/wiresploit",
                 urlopen=should_not_send)
         self.assertIn("zero-padded", str(caught.exception))
 
@@ -532,7 +544,7 @@ class TestForwarding(unittest.TestCase):
             with mock.patch.object(sr2es, "forward_document") as send:
                 with self.assertRaises(sr2es.Error):
                     sr2es.forward_ndjson(path,
-                                         "http://fluent-bit.example:8888/wiresploit")
+                                         "http://fluent-bit.example:9880/wiresploit")
         send.assert_not_called()
 
     def test_connection_failure_is_reported_as_retryable(self):
@@ -542,7 +554,7 @@ class TestForwarding(unittest.TestCase):
         with self.assertRaises(sr2es.Error) as caught:
             sr2es.forward_document({"event_id": "stable",
                                     "timestamp": "2026-01-01T00:00:00Z"},
-                                   "http://fluent-bit.example:8888/wiresploit",
+                                   "http://fluent-bit.example:9880/wiresploit",
                                    urlopen=fail)
         self.assertTrue(caught.exception.retryable)
         self.assertIn("cannot reach Fluent Bit", str(caught.exception))
@@ -557,7 +569,7 @@ class TestForwarding(unittest.TestCase):
                     sr2es, "forward_document",
                     side_effect=[sr2es.Error("connection refused", retryable=True), 201]) as send:
                 count = sr2es.forward_ndjson(
-                    path, "http://fluent-bit.example:8888/wiresploit", sleep=delays.append)
+                    path, "http://fluent-bit.example:9880/wiresploit", sleep=delays.append)
         self.assertEqual(count, 1)
         self.assertEqual(send.call_count, 2)
         self.assertEqual(delays, [sr2es.RETRY_BASE_SECONDS])
@@ -570,7 +582,7 @@ class TestForwarding(unittest.TestCase):
         with self.assertRaises(sr2es.Error) as caught:
             sr2es.forward_document({"event_id": "stable",
                                     "timestamp": "2026-01-01T00:00:00Z"},
-                                   "http://fluent-bit.example:8888/wiresploit",
+                                   "http://fluent-bit.example:9880/wiresploit",
                                    urlopen=reject)
         self.assertFalse(caught.exception.retryable)
         self.assertIn("HTTP 400", str(caught.exception))
@@ -583,7 +595,7 @@ class TestForwarding(unittest.TestCase):
         with self.assertRaises(sr2es.Error) as caught:
             sr2es.forward_document({"event_id": "stable",
                                     "timestamp": "2026-01-01T00:00:00Z"},
-                                   "http://fluent-bit.example:8888/wiresploit",
+                                   "http://fluent-bit.example:9880/wiresploit",
                                    urlopen=reject)
         self.assertTrue(caught.exception.retryable)
 

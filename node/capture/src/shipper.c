@@ -110,6 +110,25 @@ static bool resolve_fluent_bit_url(shipper_t *s)
     return true;
 }
 
+/*
+ * Fluent Bit's HTTP input takes the record tag from the URL path. A URL with
+ * no path, or just "/", gets the default tag http.0, which matches no output:
+ * Fluent Bit answers 201 and drops the event, and sr2es would then delete the
+ * burst. Called once from shipper_init(), never from the capture path.
+ */
+static bool url_has_tag_path(const char *url)
+{
+    const char *p = strstr(url, "://");
+
+    p = p ? p + 3 : url;
+    p = strchr(p, '/');
+    if (!p)
+        return false;
+    while (*p == '/')
+        p++;
+    return *p != '\0' && *p != '?' && *p != '#';
+}
+
 extern char **environ;
 
 static bool is_executable(const char *path)
@@ -173,6 +192,12 @@ int shipper_init(shipper_t *s, const record_opts_t *opts, record_stats_t *stats,
         return 0;
     if (!resolve_fluent_bit_url(s)) {
         fprintf(stderr, "shipper: FLUENT_BIT_URL is not configured; bursts will stay on disk\n");
+        return 0;
+    }
+    if (!url_has_tag_path(s->fluent_bit_url)) {
+        fprintf(stderr, "shipper: FLUENT_BIT_URL has no tag path (for example "
+                        "/wiresploit.events); Fluent Bit would drop the events, "
+                        "so bursts will stay on disk\n");
         return 0;
     }
     if (resolve_script(s))

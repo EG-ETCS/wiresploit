@@ -107,11 +107,11 @@ class TestFluentBitConfig(unittest.TestCase):
     def test_environment_overrides_config_file(self):
         tmp = tempfile.mkdtemp()
         try:
-            root = make_node(tmp, "FLUENT_BIT_URL=http://file-host:8888/wiresploit\n")
+            root = make_node(tmp, "FLUENT_BIT_URL=http://file-host:9880/wiresploit\n")
             config = node_config.load_config(
-                root, environ={"FLUENT_BIT_URL": "http://env-host:8888/wiresploit"})
+                root, environ={"FLUENT_BIT_URL": "http://env-host:9880/wiresploit"})
             self.assertEqual(config.get("FLUENT_BIT_URL"),
-                             "http://env-host:8888/wiresploit")
+                             "http://env-host:9880/wiresploit")
         finally:
             shutil.rmtree(tmp)
 

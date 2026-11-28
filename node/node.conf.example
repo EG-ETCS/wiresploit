@@ -31,5 +31,5 @@ WEB_UI_PORT=9090
 
 # Fluent Bit HTTP input on the Core PC. Leave empty to keep bursts local.
 # Override with FLUENT_BIT_URL in the environment. Example form:
-# http://100.84.139.85:9880/wiresploit.events
-FLUENT_BIT_URL= http://100.84.139.85:9880
+# http://<core-host>:9880/wiresploit.events
+FLUENT_BIT_URL=

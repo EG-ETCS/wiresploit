@@ -238,7 +238,7 @@ sigrok-cli -i capture.sr --show
 
 ```bash
 # Set FLUENT_BIT_URL in node.conf, or export it to override the project config
-export FLUENT_BIT_URL="http://<core-host>:8888/wiresploit.events"
+export FLUENT_BIT_URL="http://<core-host>:9880/wiresploit.events"
 <install_dir>/bin/sr2es capture.sr --baud 115200                 # -> capture.sr.ndjson
 <install_dir>/bin/sr2es capture.sr                                # forward to Fluent Bit
 <install_dir>/bin/sr2es --ship <install_dir>/captures/mon1       # retry local bursts

@@ -422,7 +422,7 @@ Configure `FLUENT_BIT_URL` in `<install_dir>/node.conf`, or set the environment
 variable to override it:
 
 ```ini
-FLUENT_BIT_URL=http://<core-host>:8888/wiresploit.events
+FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
 ```
 
 The precedence is command-line flag, environment variable, then `node.conf`.
@@ -431,7 +431,7 @@ the same URL for manual forwarding.
 
 ```bash
 sr2es capture.sr --baud 115200                              # writes capture.sr.ndjson
-sr2es capture.sr --fluent-bit-url "http://<core-host>:8888/wiresploit.events"
+sr2es capture.sr --fluent-bit-url "http://<core-host>:9880/wiresploit.events"
 sr2es --ship <install_dir>/captures/mon1                    # retry local bursts
 ```
 

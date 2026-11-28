@@ -279,13 +279,13 @@ Core PC. The URL is set in `<install_dir>/node.conf` or overridden through the
 environment; a CLI flag overrides both:
 
 ```ini
-FLUENT_BIT_URL=http://<core-host>:8888/wiresploit.events
+FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
 ```
 
 ```bash
 # Equivalent command-line override for one run.
 pi5la --rate 2M --monitor <install_dir>/captures/mon1 \
-      --fluent-bit-url "http://<core-host>:8888/wiresploit.events" \
+      --fluent-bit-url "http://<core-host>:9880/wiresploit.events" \
       --protocol uart --decode-channel 0 --baud 115200
 ```
 

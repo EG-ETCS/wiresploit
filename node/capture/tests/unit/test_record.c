@@ -12,6 +12,7 @@
 
 #include "check.h"
 #include "record.h"
+#include "shipper.h"
 
 #define PERIOD_WORDS 1024                       /* 4096 samples at 8 channels */
 #define PERIOD_SAMPLES (PERIOD_WORDS * 4)
@@ -303,6 +304,21 @@ int main(void)
     }
     opts.protocol = NULL;
     opts.baud = 0;
+
+    /* --- a URL without a Fluent Bit tag path leaves forwarding off ------- */
+    {
+        shipper_t ship;
+
+        opts.sr2es_path = "/bin/true";
+        opts.fluent_bit_url = "http://fluent-bit.example:9880";
+        CHECK(shipper_init(&ship, &opts, NULL, 2) == 0 && !ship.enabled);
+        opts.fluent_bit_url = "http://fluent-bit.example:9880/";
+        CHECK(shipper_init(&ship, &opts, NULL, 2) == 0 && !ship.enabled);
+        opts.fluent_bit_url = "http://fluent-bit.example:9880/wiresploit.events";
+        CHECK(shipper_init(&ship, &opts, NULL, 2) == 0 && ship.enabled);
+        opts.fluent_bit_url = NULL;
+        opts.sr2es_path = NULL;
+    }
     rm_dir(dir);
 
     /* --- continuous with a silence timeout ------------------------------- */

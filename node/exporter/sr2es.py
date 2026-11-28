@@ -47,7 +47,7 @@ Examples:
 
     sr2es.py capture.sr --baud 115200
     sr2es.py captures/mon-test --channel 0
-    sr2es.py --ship captures/mon-test --fluent-bit-url "http://<core-host>:8888/wiresploit.events"
+    sr2es.py --ship captures/mon-test --fluent-bit-url "http://<core-host>:9880/wiresploit.events"
 """
 
 import argparse
@@ -643,6 +643,12 @@ def validate_fluent_bit_url(url):
         raise Error("FLUENT_BIT_URL port must be between 1 and 65535")
     if parsed.query or parsed.fragment:
         raise Error("FLUENT_BIT_URL must not contain a query or fragment")
+    # Fluent Bit's HTTP input takes the record tag from the path. Without one
+    # the tag is http.0, no output matches it, and Fluent Bit drops the event
+    # after answering 201.
+    if parsed.path.strip("/") == "":
+        raise Error("FLUENT_BIT_URL must end with the Fluent Bit tag path, "
+                    "for example http://<core-host>:9880/wiresploit.events")
     return url
 
 

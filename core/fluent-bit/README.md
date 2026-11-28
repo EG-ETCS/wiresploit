@@ -35,7 +35,12 @@ FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
 The environment variable `FLUENT_BIT_URL` overrides the value in `node.conf`,
 and `pi5la --fluent-bit-url URL` overrides both. The HTTP input path supplies
 the Fluent Bit tag `wiresploit.events`, which routes to the Elasticsearch
-output. Restrict port 9880 to the Node network using the Core PC's firewall.
+output. The path is required: a URL without it gets the default tag `http.0`,
+which matches no output, so Node tools reject it.
+
+Inside the container the HTTP input listens on port 8888. `compose.yaml` maps
+it to the host port `FLUENT_BIT_PORT` (default 9880), and Node URLs use the
+host port. Restrict that port to the Node network using the Core PC's firewall.
 
 ## Validate the configuration
 

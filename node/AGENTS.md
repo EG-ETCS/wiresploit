@@ -113,8 +113,11 @@ machine-specific path in code, scripts or docs.
   from `node/node.conf.example`, which documents each key. Keep it at mode 600.
 - **Precedence**, highest first: command-line flag > environment variable >
   `node.conf` > built-in default.
-- `FLUENT_BIT_URL` is the Pi's Fluent Bit HTTP input URL. For example, it ends
-  in `/wiresploit.events`; environment overrides `node.conf`, and the
+- `FLUENT_BIT_URL` is the Pi's Fluent Bit HTTP input URL, for example
+  `http://<core-host>:9880/wiresploit.events`. It has no default. The path is
+  the Fluent Bit tag and is required: without it Fluent Bit tags the event
+  `http.0`, answers 201 and drops it, so `sr2es.py` rejects the URL and `pi5la`
+  leaves forwarding off. Environment overrides `node.conf`, and the
   `--fluent-bit-url` flag overrides both.
 - Relative paths in `node.conf` resolve against the Node root.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given

@@ -28,7 +28,7 @@
 
 /** Shipper state. Set up with shipper_init(). */
 typedef struct {
-    /** False when FLUENT_BIT_URL is unset. */
+    /** False when FLUENT_BIT_URL is unset or has no tag path. */
     bool enabled;
     /** The recording options (URL, index, script path, labels). */
     const record_opts_t *opts;
@@ -53,7 +53,9 @@ typedef struct {
  *
  * A missing script is an error here, at startup, rather than a silent failure
  * once per burst. The URL precedence is command line, environment, then
- * node.conf. With no configured URL this disables forwarding and returns 0.
+ * node.conf. With no configured URL, or a URL without a tag path after the
+ * host (Fluent Bit would drop those events), this disables forwarding and
+ * returns 0.
  *
  * @param s         Shipper to initialise.
  * @param opts      Recording options; must outlive the shipper.
