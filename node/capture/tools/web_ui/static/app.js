@@ -9,7 +9,12 @@ const captureNote = document.getElementById("capture-note");
 const shipToggle = document.getElementById("ship-toggle");
 const shipFields = document.getElementById("ship-fields");
 const shipProtocol = document.getElementById("ship-protocol");
+const forwardingPill = document.getElementById("forwarding-pill");
+const forwardingMissingUrl = document.getElementById("forwarding-missing-url");
+const forwardingNoTagPath = document.getElementById("forwarding-no-tag-path");
 let events = null;
+/* Until /api/status answers, assume the URL is fine rather than flash a warning. */
+let forwarding = { forwarding_configured: true, forwarding_url_has_tag_path: true };
 let captureTimer = null;
 
 /* While a job runs, nothing else asks the server what is on disk, so bursts --
@@ -103,6 +108,10 @@ async function refreshStatus() {
     const res = await fetch("/api/status");
     const data = await res.json();
     setState(data.job);
+    if (data.env) {
+        forwarding = data.env;
+        updateForwardingWarning();
+    }
     return data.job;
 }
 
@@ -198,11 +207,27 @@ function updateShip() {
     document.querySelectorAll(".s-uart").forEach((el) =>
         el.classList.toggle("hidden", raw));
 
+    updateForwardingWarning();
+
     const note = document.getElementById("ship-protocol-note");
     note.classList.toggle("hidden", !on);
     note.className = "pill" + (on ? "" : " hidden");
     note.textContent = raw ? "one document per burst, .sr files kept"
                            : "one document per decoded message";
+}
+
+/* pi5la reads FLUENT_BIT_URL from this server's environment or node.conf, both
+   fixed when the server started. Say up front when forwarding cannot work. */
+function updateForwardingWarning() {
+    const on = shipToggle.checked && captureMode() === "monitor";
+    const missing = on && !forwarding.forwarding_configured;
+    const noTag = on && !missing && !forwarding.forwarding_url_has_tag_path;
+
+    forwardingMissingUrl.classList.toggle("hidden", !missing);
+    forwardingNoTagPath.classList.toggle("hidden", !noTag);
+    forwardingPill.classList.toggle("hidden", !missing && !noTag);
+    forwardingPill.textContent = missing ? "Fluent Bit URL not set"
+        : noTag ? "Fluent Bit URL has no tag path" : "";
 }
 
 shipToggle.addEventListener("change", updateShip);

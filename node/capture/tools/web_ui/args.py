@@ -17,6 +17,7 @@ and src/idle.c, and the option checks in src/main.c.
 
 import datetime
 import re
+import urllib.parse
 
 MAX_GPIO = 28              # CAPTURE_GPIO_COUNT
 VALID_CHANNELS = (1, 2, 4, 8)
@@ -31,6 +32,9 @@ DEFAULTS = {"gap": "100ms", "pre": "10ms", "post": "50ms", "max_size": "4G"}
 TRIGGERS = ("rising", "falling", "high", "low")
 PROTOCOLS = ("uart", "i2c", "spi")          # sigrok decoders, for the live/decode views
 SHIP_PROTOCOLS = ("uart", "raw")            # what sr2es can forward; see node/exporter/sr2es.py
+# One argv element with an empty value: pi5la then leaves forwarding off even
+# when FLUENT_BIT_URL is set in the environment or node.conf.
+FORWARDING_OFF_ARG = "--fluent-bit-url="
 
 
 class InvalidInput(ValueError):
@@ -237,16 +241,19 @@ def capture_command(form, pi5la="pi5la", out_path="capture.sr"):
 
 def _ship_args(form, monitor, channels, warnings):
     """
-    Live Fluent Bit forwarding flags, or nothing when it is switched off.
+    Live Fluent Bit forwarding flags.
 
     Mirrors the checks in src/main.c so the page reports a bad combination
     before a capture is started rather than after pi5la refuses it.
 
     The URL is configured in node.conf or FLUENT_BIT_URL, never in a form
-    field, so the same project setting is used by pi5la and sr2es.
+    field, so the same project setting is used by pi5la and sr2es. In monitor
+    mode pi5la forwards whenever it finds a URL there, so with the switch off
+    an empty ``--fluent-bit-url=`` turns forwarding off. Continuous mode gets
+    no flag at all: pi5la refuses ``--fluent-bit-url`` without ``--monitor``.
     """
     if not _flag(form.get("ship")):
-        return []
+        return [FORWARDING_OFF_ARG] if monitor else []
 
     if not monitor:
         raise InvalidInput(
@@ -279,6 +286,47 @@ def _ship_args(form, monitor, channels, warnings):
         argv += ["--uart-type", uart_type]
 
     return argv
+
+
+def url_has_tag_path(url):
+    """Return whether a Fluent Bit URL names a tag in its path.
+
+    Same rule as ``validate_fluent_bit_url`` in node/exporter/sr2es.py and
+    ``url_has_tag_path`` in src/shipper.c: Fluent Bit's HTTP input takes the
+    record tag from the path, so a path that is empty or only ``/`` gets the
+    tag ``http.0``, which no output matches.
+
+    Args:
+        url: The configured FLUENT_BIT_URL.
+
+    Returns:
+        True when the path holds more than slashes.
+    """
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:
+        return False
+    return path.strip("/") != ""
+
+
+def forwarding_env(url):
+    """Describe the configured Fluent Bit URL without exposing it.
+
+    The page uses this to warn, before a capture starts, that forwarding is
+    switched on but cannot work. The URL itself never goes to the browser.
+
+    Args:
+        url: FLUENT_BIT_URL as loaded from the environment or node.conf.
+
+    Returns:
+        A dict with ``forwarding_configured`` and
+        ``forwarding_url_has_tag_path``, both bools.
+    """
+    url = (url or "").strip()
+    return {
+        "forwarding_configured": bool(url),
+        "forwarding_url_has_tag_path": bool(url) and url_has_tag_path(url),
+    }
 
 
 def live_commands(form, pi5la="pi5la", sigrok="sigrok-cli"):

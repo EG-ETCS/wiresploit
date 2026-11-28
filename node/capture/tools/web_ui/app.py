@@ -207,8 +207,20 @@ def _pump(job, stream, kind):
     return t
 
 
-def create_app(runner):
+def create_app(runner, config=None):
+    """Build the Flask app around one Runner.
+
+    Args:
+        runner: The Runner that holds the one allowed job.
+        config: The loaded NodeConfig, used to tell the page whether a
+            FLUENT_BIT_URL is set. None behaves as if no URL is set.
+    """
     app = Flask(__name__)
+    # pi5la inherits this process's environment and reads node.conf when it
+    # starts, so what was loaded here is what a capture started from this page
+    # will use. Only booleans reach the browser, never the URL.
+    forwarding_url = config.get("FLUENT_BIT_URL") if config is not None else ""
+    forwarding = argbuild.forwarding_env(forwarding_url)
 
     @app.get("/")
     def index():
@@ -285,8 +297,8 @@ def create_app(runner):
     def status():
         job = runner.current()
         if job is None:
-            return jsonify(job=None)
-        return jsonify(job=job.status(), lines=job.lines[-200:])
+            return jsonify(job=None, env=forwarding)
+        return jsonify(job=job.status(), lines=job.lines[-200:], env=forwarding)
 
     @app.get("/api/events")
     def events():
@@ -481,7 +493,7 @@ def main():
     print("pi5la web UI on http://%s:%d  (captures in %s)" % (opts.host, opts.port,
                                                               runner.captures_dir))
     print("No authentication: keep this on a trusted network.")
-    create_app(runner).run(host=opts.host, port=opts.port, threaded=True)
+    create_app(runner, config).run(host=opts.host, port=opts.port, threaded=True)
 
 
 if __name__ == "__main__":

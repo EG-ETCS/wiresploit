@@ -20,6 +20,7 @@
     <span>8-channel logic analyzer &middot; GPIO 2&ndash;9 &middot; Raspberry Pi 5</span>
   </div>
   <div class="topbar-right">
+    <span id="forwarding-pill" class="pill failed hidden"></span>
     <span id="job-state" class="pill">idle</span>
   </div>
 </div>
@@ -90,6 +91,23 @@
             <label class="s-uart">Decode channel <input name="decode_channel" value="0"></label>
             <label class="s-uart">Baud rate <input name="baud" value="115200"></label>
             <label class="s-uart">Line type <input name="uart_type" placeholder="TTL-3V3"></label>
+          </div>
+
+          <div id="forwarding-missing-url" class="note danger hidden">
+            <span>
+              <b><code>FLUENT_BIT_URL</code> is not set.</b>
+              Bursts will stay on disk. Set it in <code>node.conf</code>, or export it,
+              and restart this page.
+            </span>
+          </div>
+          <div id="forwarding-no-tag-path" class="note danger hidden">
+            <span>
+              <b><code>FLUENT_BIT_URL</code> has no tag path.</b>
+              pi5la will not forward, and bursts will stay on disk. The URL must end with
+              the tag path, for example
+              <code>http://&lt;core-host&gt;:9880/wiresploit.events</code>. Fix it in
+              <code>node.conf</code>, or export it, and restart this page.
+            </span>
           </div>
 
           <p class="hint">

@@ -583,7 +583,11 @@ What the page does:
   `UART` for one event per decoded message, or `Raw` for one event per burst
   with no decoder (the `.sr` files are then kept, since a raw event carries no
   payload). The URL comes from `node.conf` or the environment; index and
-  Elasticsearch credentials stay on the Core PC.
+  Elasticsearch credentials stay on the Core PC. With the switch off, the page
+  passes `--fluent-bit-url=` so nothing is forwarded even when a URL is
+  configured. With it on, a red pill and note say when `FLUENT_BIT_URL` is not
+  set or has no tag path; the page reads it once at start, so restart the page
+  after changing it.
 - **Live decode**: `pi5la --stream` piped into `sigrok-cli`, the same pipeline
   as `uart-listen`, with the decoded bytes appended as they arrive.
 - **Captures**: list, download, delete, and decode a saved file as UART, I²C or

@@ -165,10 +165,36 @@ class TestShipping(unittest.TestCase):
         return argv[argv.index("--protocol"):], warnings
 
     def test_off_by_default(self):
+        """No switch in monitor mode: forwarding is turned off explicitly."""
         argv, _ = args.capture_command({"rate": "2M", "monitor": "true"},
                                        "/bin/pi5la", "/c/mon-1")
+        self.assertEqual(argv.count("--fluent-bit-url="), 1)
         self.assertNotIn("--fluent-bit-url", argv)
         self.assertNotIn("--protocol", argv)
+
+    def test_switch_off_in_monitor_mode_disables_forwarding(self):
+        """pi5la forwards whenever node.conf has a URL, so off must say so."""
+        argv, _ = args.capture_command(self.form(ship="false"), "/bin/pi5la",
+                                       "/c/mon-1")
+        flags = [a for a in argv if a.startswith("--fluent-bit-url")]
+        self.assertEqual(flags, ["--fluent-bit-url="])
+        self.assertNotIn("--protocol", argv)
+
+    def test_switch_on_passes_no_url(self):
+        """pi5la reads the URL from the environment or node.conf itself."""
+        argv, _ = args.capture_command(self.form(), "/bin/pi5la", "/c/mon-1")
+        self.assertFalse([a for a in argv if a.startswith("--fluent-bit-url")])
+        self.assertIn("--protocol", argv)
+
+    def test_continuous_mode_never_gets_the_flag(self):
+        """pi5la refuses --fluent-bit-url without --monitor, even empty."""
+        for ship in ("false", "", None):
+            form = {"rate": "2M", "channels": "8", "monitor": "false"}
+            if ship is not None:
+                form["ship"] = ship
+            argv, _ = args.capture_command(form, "/bin/pi5la", "/c/x.sr")
+            self.assertFalse([a for a in argv if a.startswith("--fluent-bit-url")],
+                             msg=repr(ship))
 
     def test_uart_forwards_the_decode_settings(self):
         argv, warnings = self.ship_args(ship_protocol="uart", decode_channel="3",
@@ -214,7 +240,78 @@ class TestShipping(unittest.TestCase):
             "/bin/pi5la", "/c/mon-1")
         joined = " ".join(argv)
         self.assertNotIn("untrusted-form-host", joined)
-        self.assertNotIn("--fluent-bit-url", argv)
+        self.assertFalse([a for a in argv if a.startswith("--fluent-bit-url")])
+
+    def test_form_url_is_ignored_with_the_switch_off(self):
+        argv, _ = args.capture_command(
+            self.form(ship="false", fluent_bit_url="http://untrusted-form-host:8888"),
+            "/bin/pi5la", "/c/mon-1")
+        self.assertNotIn("untrusted-form-host", " ".join(argv))
+        flags = [a for a in argv if a.startswith("--fluent-bit-url")]
+        self.assertEqual(flags, ["--fluent-bit-url="])
+
+
+class TestForwardingEnv(unittest.TestCase):
+    """What the page is told about FLUENT_BIT_URL, without the URL itself."""
+
+    def test_flags(self):
+        cases = [
+            ("", False, False),
+            (None, False, False),
+            ("  ", False, False),
+            ("http://127.0.0.1:9", True, False),
+            ("http://127.0.0.1:9/", True, False),
+            ("http://127.0.0.1:9//", True, False),
+            ("http://127.0.0.1:9/wiresploit.events", True, True),
+            ("https://core.test:9880/wiresploit.events/", True, True),
+        ]
+        for url, configured, tagged in cases:
+            self.assertEqual(args.forwarding_env(url),
+                             {"forwarding_configured": configured,
+                              "forwarding_url_has_tag_path": tagged}, msg=repr(url))
+
+
+try:
+    import flask  # noqa: F401
+except ImportError:
+    flask = None
+
+
+class _Config:
+    """Stands in for node_config.NodeConfig: only get() is used."""
+
+    def __init__(self, url):
+        self.url = url
+
+    def get(self, key):
+        return self.url if key == "FLUENT_BIT_URL" else ""
+
+
+@unittest.skipIf(flask is None, "Flask is not installed")
+class TestStatusEnv(unittest.TestCase):
+    """/api/status reports the forwarding flags and never the URL."""
+
+    def status(self, config):
+        import app  # noqa: E402  (needs Flask)
+
+        runner = app.Runner("/bin/false", "sigrok-cli", "/nonexistent")
+        client = app.create_app(runner, config).test_client()
+        response = client.get("/api/status")
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_flags_and_no_url(self):
+        url = "http://127.0.0.1:9/wiresploit.events"
+        response = self.status(_Config(url))
+        self.assertEqual(response.get_json()["env"],
+                         {"forwarding_configured": True,
+                          "forwarding_url_has_tag_path": True})
+        self.assertNotIn(b"127.0.0.1", response.data)
+
+    def test_without_config(self):
+        self.assertEqual(self.status(None).get_json()["env"],
+                         {"forwarding_configured": False,
+                          "forwarding_url_has_tag_path": False})
 
 
 class TestCaptureRefs(unittest.TestCase):
