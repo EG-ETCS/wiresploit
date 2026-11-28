@@ -349,9 +349,9 @@ Flags:
 - `--fluent-bit-url` overrides `FLUENT_BIT_URL`, and an empty value turns
   forwarding off; `--sr2es PATH` overrides the script.
 
-You can retry a folder after the fact with `sr2es --ship DIR`. The Core output
-is disabled until its ingestion endpoint and acknowledgement contract are
-defined. See the [Core Fluent Bit guide](../Core/fluent_bit.md).
+You can retry a folder after the fact with `sr2es --ship DIR`. What Core's
+Fluent Bit and index expect is in the capture guide's
+[What Core expects](capture_guide.md#what-core-expects).
 
 ---
 

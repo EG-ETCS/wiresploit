@@ -462,3 +462,15 @@ say something new: add a new one that replaces it, and mark the old one
   a flattened field are indexed as keywords, so numeric `psf` values compare as
   strings.
 - **Date:** 2026-11-28.
+
+### D-30. Core's Fluent Bit deployment is not kept in this repository
+
+- **Decision:** `core/fluent-bit/` and the Core Fluent Bit guide are removed.
+  Fluent Bit and Elasticsearch on the Core PC are set up and run by the Core
+  team. What a Node relies on (any URL path routed, the `wiresploit-event`
+  strict mapping, requests up to 512 KiB) is kept in the capture guide,
+  "What Core expects". Mentions of `core/fluent-bit/` in D-26 to D-29 are
+  history.
+- **Why:** the Node team does not operate the Core PC, and the repo config had
+  already drifted from the running one.
+- **Date:** 2026-11-28.

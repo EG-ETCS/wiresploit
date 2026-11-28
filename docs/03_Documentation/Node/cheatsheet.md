@@ -251,5 +251,5 @@ export FLUENT_BIT_URL="http://<core-host>:9880/"
 Each burst goes as one JSON-array request, split only above 512 KiB. A failed
 request keeps the burst's `.sr` and `.ndjson` for the next `--ship`.
 
-For the Core PC Fluent Bit deployment, see the
-[Core Fluent Bit guide](../Core/fluent_bit.md).
+What Core's Fluent Bit and index expect: the capture guide's
+[What Core expects](capture_guide.md#what-core-expects).
