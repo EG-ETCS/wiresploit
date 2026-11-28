@@ -12,8 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-import sr2es  # noqa: E402
-
+import sr2es
 
 URL = "http://fluent-bit.example:9880/wiresploit.events"
 

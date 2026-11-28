@@ -1,6 +1,7 @@
 [
   {
     "duration": 417000,
+    "event_id": "7e4ec454afad7d99d3e159ee406205fa90a340491ec808821460b177e084acd3",
     "event_type": "onboard",
     "length_bytes": 5,
     "payload_hex": "68656c6c6f",

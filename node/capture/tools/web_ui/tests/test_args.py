@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-import args  # noqa: E402
+import args
 
 
 class TestParsing(unittest.TestCase):
@@ -272,7 +272,7 @@ class TestForwardingEnv(unittest.TestCase):
 
 
 try:
-    import flask  # noqa: F401
+    import flask
 except ImportError:
     flask = None
 
@@ -292,7 +292,7 @@ class TestStatusEnv(unittest.TestCase):
     """/api/status reports the forwarding flags and never the URL."""
 
     def status(self, config):
-        import app  # noqa: E402  (needs Flask)
+        import app
 
         runner = app.Runner("/bin/false", "sigrok-cli", "/nonexistent")
         client = app.create_app(runner, config).test_client()
