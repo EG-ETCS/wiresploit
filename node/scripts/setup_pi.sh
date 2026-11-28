@@ -13,7 +13,24 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 # shellcheck source=lib/config.sh disable=SC1091
 source "$SCRIPT_DIR/lib/config.sh"
 
-PI_PACKAGES=(libzip4 sigrok-cli python3 python3-flask whiptail)
+OS_RELEASE_FILE="${PI5LA_OS_RELEASE:-/etc/os-release}"
+
+# libzip_package: the libzip runtime package for this Debian release. The Pi
+# binaries are linked against the libzip of the release the dev container was
+# built on (see node/docker/Dockerfile): libzip.so.4 on Bookworm, libzip.so.5
+# on Trixie and later.
+libzip_package() {
+    local codename=""
+    if [[ -r "$OS_RELEASE_FILE" ]]; then
+        codename="$(sed -n 's/^VERSION_CODENAME=//p' "$OS_RELEASE_FILE" | tr -d '"')"
+    fi
+    case "$codename" in
+    bookworm) printf 'libzip4\n' ;;
+    *) printf 'libzip5\n' ;;
+    esac
+}
+
+PI_PACKAGES=("$(libzip_package)" sigrok-cli python3 python3-flask whiptail)
 PIO_DEVICE="${PI5LA_PIO_DEVICE:-/dev/pio0}"
 GPIO_GROUP="gpio"
 UART_CONFIG_LINE="dtparam=uart0=on"
@@ -34,7 +51,8 @@ Run it as your normal user, not with sudo: it asks before each step that
 needs root and runs sudo itself.
 
 Runs on the Pi, from the Node install folder:
-  1. installs libzip4 sigrok-cli python3 python3-flask whiptail with apt
+  1. installs libzip5 (libzip4 on Bookworm), sigrok-cli, python3,
+     python3-flask and whiptail with apt
      (shows the command and asks before running sudo apt-get)
   2. checks /dev/pio0 and that you are in the gpio group (offers to add you)
   3. asks for each setting in a dialog, pre-filled with the current value or
@@ -148,6 +166,20 @@ find_missing_packages() {
     done
 }
 
+# find_unloadable_binaries: print each bin/ program that can't load a shared
+# library, with the missing library. This catches binaries built for another
+# Debian release than the Pi's.
+find_unloadable_binaries() {
+    local program missing_libraries
+    command -v ldd >/dev/null || return 0
+    for program in "$NODE_ROOT"/bin/pi5la "$NODE_ROOT"/bin/ratesweep \
+        "$NODE_ROOT"/bin/bitprobe "$NODE_ROOT"/bin/fdebugtest; do
+        [[ -x "$program" ]] || continue
+        missing_libraries="$(ldd "$program" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')"
+        [[ -z "$missing_libraries" ]] || printf '%s: %s\n' "${program##*/}" "$missing_libraries"
+    done
+}
+
 is_in_gpio_group() {
     id -nG "$TARGET_USER" 2>/dev/null | tr ' ' '\n' | grep -qx "$GPIO_GROUP"
 }
@@ -186,7 +218,7 @@ EOF
 # ------------------------------------------------------------ --check
 
 run_check() {
-    local problem_count=0 missing key value mode
+    local problem_count=0 missing key value mode unloadable line
     log_info "Node folder: $NODE_ROOT"
 
     missing="$(find_missing_packages | tr '\n' ' ')"
@@ -195,6 +227,18 @@ run_check() {
         problem_count=$((problem_count + 1))
     else
         log_info "[ok]      packages: ${PI_PACKAGES[*]}"
+    fi
+
+    unloadable="$(find_unloadable_binaries)"
+    if [[ -n "$unloadable" ]]; then
+        while IFS= read -r line; do
+            log_info "[missing] libraries for $line"
+        done <<<"$unloadable"
+        log_info "          The binaries were built for another Debian release: rebuild"
+        log_info "          the dev container with this Pi's release (node/docker/Dockerfile)"
+        problem_count=$((problem_count + 1))
+    else
+        log_info "[ok]      bin/ programs find all their libraries"
     fi
 
     if [[ -e "$PIO_DEVICE" ]]; then

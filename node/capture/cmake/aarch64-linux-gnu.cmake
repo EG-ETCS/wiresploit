@@ -1,5 +1,5 @@
-# Cross-compile toolchain: build the Pi 5 (aarch64, Debian Bookworm) binaries on
-# an x86-64 Debian Bookworm machine, normally the dev container
+# Cross-compile toolchain: build the Pi 5 (aarch64) binaries on an x86-64
+# Debian machine of the same release as the Pi, normally the dev container
 # (node/docker/Dockerfile). node/scripts/build_pi.sh passes this file.
 #
 # Needs: crossbuild-essential-arm64, libzip-dev:arm64 (Debian multiarch), and

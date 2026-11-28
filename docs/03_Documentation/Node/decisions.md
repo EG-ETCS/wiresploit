@@ -216,16 +216,20 @@ say something new: add a new one that replaces it, and mark the old one
   repo, the container and any Pi, wherever it is copied.
 - **Date:** 2026-11-28.
 
-### D-21. Cross-compile in an x86 Debian Bookworm container
+### D-21. Cross-compile in an x86 Debian container of the Pi's release
 
-- **Decision:** build and test in a dev container based on `debian:bookworm`
-  with arm64 multiarch libraries matching Pi OS Bookworm. pioasm is built
+- **Decision:** build and test in a dev container based on the same Debian
+  release as the Pi (`DEBIAN_RELEASE`, default `trixie`), with arm64 multiarch
+  libraries matching that Pi OS release. pioasm is built
   natively (it runs at build time); piolib is cross-built and linked statically,
-  so the Pi only needs `libzip4`. The raspberrypi/utils and pico-sdk commits are
+  so the Pi only needs libzip (`libzip5` on Trixie). The raspberrypi/utils and pico-sdk commits are
   pinned with `ARG`s. The Pi receives finished binaries.
 - **Why:** any teammate can build, test and ship to a Pi from a laptop, with
   repeatable builds. Rejected: QEMU arm64 emulation (about 10× slower to build);
   building natively on each Pi.
+- **Update:** the first Pi (pi5la) runs Trixie, and Bookworm-built binaries
+  failed there with `libzip.so.4 => not found`. The default became Trixie, and
+  `setup_pi.sh --check` now reports bin/ programs that can't load a library.
 - **Date:** 2026-11-28.
 
 ### D-22. `setup_pi.sh` installs and configures; it doesn't build
