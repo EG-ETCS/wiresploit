@@ -14,13 +14,6 @@
 
 #define SHIP_MAX_ARGS 32
 
-/*
- * The tag Core's Fluent Bit routes on (core/fluent-bit/fluent-bit.conf). Its
- * HTTP input takes the tag from the URL path, so the path must be exactly
- * "/" FLUENT_BIT_TAG. Same value as FLUENT_BIT_TAG in exporter/sr2es.py.
- */
-#define FLUENT_BIT_TAG "wiresploit.events"
-
 /* Longest node.conf line read; a longer one is skipped whole. */
 #define CONFIG_LINE_MAX 2047
 
@@ -183,8 +176,9 @@ bool shipper_url_is_usable(const char *url)
     else
         return false;
     for (p = url; *p; p++)
-        if (isspace((unsigned char)*p) || *p == '<' || *p == '>')
-            return false;
+        if (isspace((unsigned char)*p) || *p == '<' || *p == '>' ||
+            *p == '?' || *p == '#')
+            return false;       /* sr2es refuses a query or fragment too */
     end = host + strcspn(host, "/?#");
     if (memchr(host, '@', (size_t)(end - host)))
         return false;           /* credentials, which sr2es refuses */
@@ -211,22 +205,6 @@ bool shipper_url_is_usable(const char *url)
             return false;
     }
     return true;
-}
-
-/*
- * Fluent Bit's HTTP input takes the record tag from the URL path, and Core
- * routes on exactly FLUENT_BIT_TAG. Any other path (none, "/", a typo, a
- * trailing slash, an extra segment) gets a tag no output matches: Fluent Bit
- * answers 201 and drops the event, and sr2es would then delete the burst.
- * Called once from shipper_init(), never from the capture path.
- */
-bool shipper_url_has_wiresploit_tag(const char *url)
-{
-    const char *p = strstr(url, "://");
-
-    p = p ? p + 3 : url;
-    p = strchr(p, '/');
-    return p && strcmp(p, "/" FLUENT_BIT_TAG) == 0;
 }
 
 extern char **environ;
@@ -304,15 +282,9 @@ int shipper_init(shipper_t *s, const record_opts_t *opts, record_stats_t *stats,
     }
     if (!shipper_url_is_usable(s->fluent_bit_url)) {
         fprintf(stderr, "shipper: FLUENT_BIT_URL must be an http:// or https:// URL "
-                        "with a host, no credentials and no spaces; bursts will stay "
+                        "with a host, no credentials, no spaces and no query; bursts "
+                        "will stay "
                         "on disk\n");
-        return 0;
-    }
-    if (!shipper_url_has_wiresploit_tag(s->fluent_bit_url)) {
-        fprintf(stderr, "shipper: FLUENT_BIT_URL must end with /" FLUENT_BIT_TAG
-                        ", the tag Core's Fluent Bit routes on, for example "
-                        "http://<core-host>:9880/" FLUENT_BIT_TAG
-                        "; bursts will stay on disk\n");
         return 0;
     }
     if (resolve_script(s))

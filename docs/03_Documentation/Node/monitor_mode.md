@@ -279,23 +279,26 @@ Core PC. The URL is set in `<install_dir>/node.conf` or overridden through the
 environment; a CLI flag overrides both:
 
 ```ini
-FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
+FLUENT_BIT_URL=http://<core-host>:9880/
 ```
 
 ```bash
 # Equivalent command-line override for one run.
 pi5la --rate 2M --monitor <install_dir>/captures/mon1 \
-      --fluent-bit-url "http://<core-host>:9880/wiresploit.events" \
+      --fluent-bit-url "http://<core-host>:9880/" \
       --protocol uart --decode-channel 0 --baud 115200
 ```
 
-`FLUENT_BIT_URL` has no default; until it is set, bursts stay on disk. The URL
-path must be exactly `/wiresploit.events`, the tag Core's Fluent Bit routes on,
-with no trailing slash: any other path gets a tag that matches no output, and
-Fluent Bit answers 201 and drops the events. `pi5la` therefore prints a warning
-at start and leaves forwarding off, and `sr2es` rejects the URL. An empty `--fluent-bit-url=` turns forwarding off
-for one run even when a URL is configured; the capture test page passes it
-when its forwarding switch is off.
+`FLUENT_BIT_URL` has no default; until it is set, bursts stay on disk. Any
+path is accepted, `/` included: Fluent Bit's HTTP input turns the path into the
+record tag, and Core's Fluent Bit does the routing
+([D-28](decisions.md#d-28-nodes-send-to-any-fluent-bit-url-core-does-the-routing)).
+A path such as `/wiresploit.events` also works and only sets the tag. A URL
+without `http://` or `https://` or a host, or with whitespace, credentials, a
+query or a fragment, is refused: `pi5la` prints a warning at start and leaves
+forwarding off, and `sr2es` rejects the URL. An empty `--fluent-bit-url=` turns
+forwarding off for one run even when a URL is configured; the capture test page
+passes it when its forwarding switch is off.
 
 A message reaches Fluent Bit after `--gap` + `--post` + decode and forwarding
 time after the line falls quiet, plus the DMA period fill time from §6.

@@ -40,13 +40,18 @@ docker compose -f compose.yaml run --rm fluent-bit --dry-run \
 Set the Core PC hostname and exposed port in each Node's `<install_dir>/node.conf`:
 
 ```ini
-FLUENT_BIT_URL=http://<core-host>:9880/wiresploit.events
+FLUENT_BIT_URL=http://<core-host>:9880/
 ```
 
-The path `wiresploit.events` becomes the Fluent Bit tag and matches the
-Elasticsearch output. The path is required: without it Fluent Bit uses the
-default tag `http.0`, which matches no output, so it answers 201 and drops the
-event. `sr2es` rejects such a URL and `pi5la` leaves forwarding off. The
+Nodes accept any path, `/` included, and leave routing to Core. The HTTP input
+turns the path into the record tag: `/` gets the input's default tag, for
+example `http.0`, and a path such as `/wiresploit.events` gets the tag
+`wiresploit.events`. The Elasticsearch output uses `Match *`, so every tag is
+routed. Keep a catch-all output: Fluent Bit answers 201 for a record whose tag
+matches no output and drops it, and the Node then deletes the burst. See
+[D-28](../Node/decisions.md#d-28-nodes-send-to-any-fluent-bit-url-core-does-the-routing).
+`sr2es` and `pi5la` still refuse a URL without `http://` or `https://` or a
+host, or with whitespace, credentials, a query or a fragment. The
 environment variable `FLUENT_BIT_URL` overrides `node.conf`;
 `pi5la --fluent-bit-url URL` overrides both for one run.
 

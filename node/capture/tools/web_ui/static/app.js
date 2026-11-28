@@ -11,10 +11,10 @@ const shipFields = document.getElementById("ship-fields");
 const shipProtocol = document.getElementById("ship-protocol");
 const forwardingPill = document.getElementById("forwarding-pill");
 const forwardingMissingUrl = document.getElementById("forwarding-missing-url");
-const forwardingNoTagPath = document.getElementById("forwarding-no-tag-path");
+const forwardingBadUrl = document.getElementById("forwarding-bad-url");
 let events = null;
 /* Until /api/status answers, assume the URL is fine rather than flash a warning. */
-let forwarding = { forwarding_configured: true, forwarding_url_has_tag_path: true };
+let forwarding = { forwarding_configured: true, forwarding_url_usable: true };
 let captureTimer = null;
 
 /* While a job runs, nothing else asks the server what is on disk, so bursts --
@@ -221,13 +221,13 @@ function updateShip() {
 function updateForwardingWarning() {
     const on = shipToggle.checked && captureMode() === "monitor";
     const missing = on && !forwarding.forwarding_configured;
-    const noTag = on && !missing && !forwarding.forwarding_url_has_tag_path;
+    const bad = on && !missing && !forwarding.forwarding_url_usable;
 
     forwardingMissingUrl.classList.toggle("hidden", !missing);
-    forwardingNoTagPath.classList.toggle("hidden", !noTag);
-    forwardingPill.classList.toggle("hidden", !missing && !noTag);
+    forwardingBadUrl.classList.toggle("hidden", !bad);
+    forwardingPill.classList.toggle("hidden", !missing && !bad);
     forwardingPill.textContent = missing ? "Fluent Bit URL not set"
-        : noTag ? "Fluent Bit URL does not end with /wiresploit.events" : "";
+        : bad ? "Fluent Bit URL is not usable" : "";
 }
 
 shipToggle.addEventListener("change", updateShip);

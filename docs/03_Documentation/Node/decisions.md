@@ -302,7 +302,7 @@ say something new: add a new one that replaces it, and mark the old one
 
 ### D-27. One batched request per burst, and a required tag path
 
-- **Status:** Extends D-26.
+- **Status:** Extends D-26. Tag path rule replaced by D-28.
 
 - **Decision:**
     - `FLUENT_BIT_URL` has no default. Until a Node sets it, nothing is
@@ -361,4 +361,43 @@ say something new: add a new one that replaces it, and mark the old one
       carry 64 KiB of payload hex.
     - **`Idempotency-Key`:** Fluent Bit ignores it. `event_id` is what makes a
       resend idempotent.
+- **Date:** 2026-11-28.
+
+### D-28. Nodes send to any Fluent Bit URL; Core does the routing
+
+- **Status:** Replaces the tag path rule in D-27. The rest of D-27 stands.
+
+- **Decision:**
+    - The Node sends to whatever `FLUENT_BIT_URL` it is given, and Core's
+      Fluent Bit does all routing. Any path is accepted, `/` included. The
+      recommended form is the root, `http://<core-host>:9880/`. A path such as
+      `/wiresploit.events` also works; it only sets the record tag.
+    - `sr2es.py` (`validate_fluent_bit_url`), `pi5la` (`shipper_url_is_usable`
+      in `src/shipper.c`) and the capture test page (`url_is_usable` in
+      `web_ui/args.py`) still require an `http://` or `https://` URL with a
+      host, and refuse whitespace, credentials, a query or a fragment.
+      `sr2es.py` also refuses a port outside 1 to 65535, and `pi5la` a URL
+      longer than its 1024-byte buffer. `FLUENT_BIT_TAG`,
+      `FLUENT_BIT_URL_HINT`, `shipper_url_has_wiresploit_tag` and
+      `url_has_wiresploit_tag` are removed.
+    - The test page's status flag `forwarding_url_has_tag_path` is renamed
+      `forwarding_url_usable`. Its note now says "FLUENT_BIT_URL is not a
+      usable URL".
+    - `core/fluent-bit/fluent-bit.conf` uses `Match *` on the Elasticsearch
+      output and on the commented Core output, so every tag the HTTP input
+      derives from the path is routed. For `/` that is the input's default
+      tag, for example `http.0`.
+- **Why:**
+    - The Node should not need to know how Core routes. A tag check on the
+      Node copied Core's routing into three files on every Pi.
+    - The team's running Fluent Bit accepts posts to `/`, so the root is the
+      simplest URL that works.
+    - Routing is now changed in one place, `core/fluent-bit/fluent-bit.conf`,
+      without a Node release.
+- **Risk:** the data-loss case from D-27 moves to Core. Fluent Bit still
+  answers 201 for a record whose tag matches no output, and the Node then
+  deletes the burst. Core's configuration must keep a catch-all output
+  (`Match *`, or an equivalent set of outputs that covers every tag a Node can
+  send). A change that narrows `Match` must come with the matching Node URL
+  change.
 - **Date:** 2026-11-28.

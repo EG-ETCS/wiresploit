@@ -114,14 +114,17 @@ machine-specific path in code, scripts or docs.
 - **Precedence**, highest first: command-line flag > environment variable >
   `node.conf` > built-in default.
 - `FLUENT_BIT_URL` is the Pi's Fluent Bit HTTP input URL, for example
-  `http://<core-host>:9880/wiresploit.events`. It has no default. The path is
-  the Fluent Bit tag and must be exactly `/wiresploit.events`
-  (`FLUENT_BIT_TAG`, defined once each in `sr2es.py`, `web_ui/args.py` and
-  `src/shipper.c`): any other path, a trailing slash included, gets a tag Core
-  does not route, and Fluent Bit answers 201 and drops the event. So
-  `sr2es.py` rejects the URL and `pi5la` leaves forwarding off. In `node.conf`
-  the last `FLUENT_BIT_URL` line wins, in C as in Python and shell. Environment overrides `node.conf`, and the
-  `--fluent-bit-url` flag overrides both. An empty flag
+  `http://<core-host>:9880/`. It has no default. Any path is accepted, `/`
+  included: Fluent Bit's HTTP input turns the path into the record tag, and
+  routing on it is Core's job (D-28 in `decisions.md`). A path such as
+  `/wiresploit.events` also works and only sets the tag. `sr2es.py`
+  (`validate_fluent_bit_url`), `src/shipper.c` (`shipper_url_is_usable`) and
+  `web_ui/args.py` (`url_is_usable`) apply the same check: `http://` or
+  `https://`, a host, and no whitespace, credentials, query or fragment.
+  Change all three together. On a refused URL `sr2es.py` exits with an error
+  and `pi5la` warns once and leaves forwarding off. In `node.conf` the last
+  `FLUENT_BIT_URL` line wins, in C as in Python and shell. Environment
+  overrides `node.conf`, and the `--fluent-bit-url` flag overrides both. An empty flag
   (`--fluent-bit-url=`) turns forwarding off for that run even when a URL is
   configured; the test page passes it when its forwarding switch is off.
 - Relative paths in `node.conf` resolve against the Node root.

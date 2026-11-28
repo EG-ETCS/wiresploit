@@ -76,7 +76,7 @@ C tests, in `node/capture/tests/unit/`:
 | `test_util` | `src/util.c`: SI number parsing, clock dividers, clock helpers |
 | `test_idle` | `src/idle.c`: activity scan on packed words |
 | `test_burst` | `src/burst.c`: the monitor-mode burst state machine |
-| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, that only a Fluent Bit URL ending in exactly `/wiresploit.events` turns forwarding on, and how `node.conf` duplicate and overlong lines are read |
+| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, that any well-formed http or https Fluent Bit URL turns forwarding on whatever its path, that a URL with a query, fragment, other scheme, empty host, credentials, whitespace, a bad port or a length past the 1024-byte buffer is refused, and how `node.conf` duplicate and overlong lines are read |
 
 `test_record` compiles `record.c` and `shipper.c` directly and replaces
 `capture_stream()` with a stub that feeds synthetic periods. The header
@@ -176,9 +176,9 @@ forwarding. `test_sr2es` replaces the HTTP opener with a fake that records each
 request. It checks that a burst goes as one JSON-array request holding all its
 events, that a burst above the size cap is split into several requests in event
 order and never splits an event, that an array exactly at the cap is not split
-and an oversized event goes alone, that a URL whose path is not exactly
-`/wiresploit.events` is rejected, that an empty `.ndjson` beside its `.sr` is
-decoded again, that a corrupt sidecar does not stop the sweep, that the sidecar
+and an oversized event goes alone, that a URL with any path is accepted, `/`
+and no path included, while a malformed URL is rejected, that an empty
+`.ndjson` beside its `.sr` is decoded again, that a corrupt sidecar does not stop the sweep, that the sidecar
 baud wins over `--baud`,
 that no `Idempotency-Key` header is sent, and that connection failures and
 HTTP 5xx are retried while HTTP 400 and redirects are not, with the burst's
@@ -332,7 +332,7 @@ Checked by hand on the same run, outside `test_pi.sh`:
     (`--es-url`, `_bulk`) that
     [D-26](../03_Documentation/Node/decisions.md#d-26-nodes-forward-events-through-core-side-fluent-bit)
     replaced. It is kept as history. It does not validate forwarding to Fluent
-    Bit (`--fluent-bit-url`, batched JSON-array requests, the tag path), which
+    Bit (`--fluent-bit-url`, batched JSON-array requests), which
     has not yet run on a Pi against the Core PC.
 
 Add a row when a change to the capture path is checked on a Pi.

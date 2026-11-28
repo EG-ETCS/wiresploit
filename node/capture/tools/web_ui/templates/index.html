@@ -100,15 +100,13 @@
               and restart this page.
             </span>
           </div>
-          <div id="forwarding-no-tag-path" class="note danger hidden">
+          <div id="forwarding-bad-url" class="note danger hidden">
             <span>
-              <b><code>FLUENT_BIT_URL</code> does not end with
-              <code>/wiresploit.events</code>.</b>
-              pi5la will not forward, and bursts will stay on disk. The URL must end with
-              <code>/wiresploit.events</code>, the tag Core's Fluent Bit routes on, for
-              example <code>http://&lt;core-host&gt;:9880/wiresploit.events</code>, with
-              no trailing slash. Fix it in <code>node.conf</code>, or export it, and
-              restart this page.
+              <b><code>FLUENT_BIT_URL</code> is not a usable URL.</b>
+              pi5la will not forward, and bursts will stay on disk. Give an
+              <code>http://</code> or <code>https://</code> URL with a host and no spaces,
+              credentials or query, for example <code>http://&lt;core-host&gt;:9880/</code>.
+              Fix it in <code>node.conf</code>, or export it, and restart this page.
             </span>
           </div>
 
