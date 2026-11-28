@@ -259,10 +259,14 @@ bool record_dut_id_is_valid(const char *id)
  * The DUT ID, when one was given. record_run() has checked it with
  * record_dut_id_is_valid(), so it needs no JSON escaping.
  */
+/*
+ * Always written, "" when no DUT was given: sr2es then knows the burst was
+ * captured with no DUT and does not fill one in from a later DUT_ID setting,
+ * which would change its event_id on a resend.
+ */
 static void write_dut_id(const rec_t *r, FILE *f)
 {
-    if (r->opts->dut_id && r->opts->dut_id[0])
-        fprintf(f, "  \"dut_id\": \"%s\",\n", r->opts->dut_id);
+    fprintf(f, "  \"dut_id\": \"%s\",\n", r->opts->dut_id ? r->opts->dut_id : "");
 }
 
 /*

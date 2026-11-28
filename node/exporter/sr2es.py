@@ -229,7 +229,7 @@ def load_meta(path):
             raise Error("cannot read %s: %s" % (index_path, e))
         rate = float(index["samplerate_hz"])
         # The DUT ID is recorded once for the session, not per burst entry.
-        session = {"dut_id": index["dut_id"]} if index.get("dut_id") else {}
+        session = {"dut_id": index["dut_id"]} if "dut_id" in index else {}
         for burst in index.get("bursts", []):
             items.append((
                 os.path.join(path, burst["file"]),
@@ -748,8 +748,9 @@ def _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id=None):
         opts.dut_id = flag_dut_id
         # The DUT the burst was captured from beats the flag and node.conf, so
         # sending it again later keeps its dut_id and so its event_id.
-        if extra.get("_dut_id"):
-            if not valid_dut_id(extra["_dut_id"]):
+        # "" is recorded too: captured with no DUT, so none is filled in later.
+        if "_dut_id" in extra:
+            if extra["_dut_id"] and not valid_dut_id(extra["_dut_id"]):
                 raise Error("%s.meta.json has an invalid dut_id %r"
                             % (sr_path, extra["_dut_id"]))
             opts.dut_id = extra["_dut_id"]

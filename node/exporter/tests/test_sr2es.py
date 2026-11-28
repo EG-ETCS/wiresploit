@@ -428,6 +428,16 @@ class TestIdentityFields(unittest.TestCase):
         self.assertEqual(opts.dut_id, "flag-dut")
         self.assertIsNone(opts.session_id)
 
+    def test_a_recorded_empty_dut_id_is_not_filled_in_later(self):
+        """Captured with no DUT: a DUT_ID set since must not change the event."""
+        opts = ids_opts(session_id=None, dut_id="set-later")
+        opts.protocol = "raw"
+        with tempfile.TemporaryDirectory() as d:
+            sr = self.write_burst(d, 1, dut_id="")
+            docs = sr2es.documents_for(sr, opts)
+        self.assertNotIn("dut_id", docs[0])
+        self.assertEqual(opts.dut_id, "set-later")
+
     def test_no_dut_id_anywhere_leaves_it_out(self):
         opts = ids_opts(session_id=None, dut_id="")
         opts.protocol = "raw"

@@ -192,7 +192,7 @@ int main(void)
         CHECK(strstr(index, "\"clock_synchronised\":") != NULL);
         CHECK(strstr(index, "\"edges\": 0,") == NULL);               /* it did move */
         CHECK(strstr(index, "\"shipped\"") == NULL);                 /* nothing ships it */
-        CHECK(strstr(index, "\"dut_id\"") == NULL);                  /* none given */
+        CHECK(strstr(index, "\"dut_id\": \"\",") != NULL);              /* none given */
         free(index);
     }
 
@@ -301,7 +301,7 @@ int main(void)
         CHECK(strstr(index, "\"protocol\": \"uart\"") != NULL);
         CHECK(strstr(index, "\"decode_channel\": 0") != NULL);
         CHECK(strstr(index, "\"baud\": 115200") != NULL);
-        CHECK(strstr(index, "\"dut_id\"") == NULL);
+        CHECK(strstr(index, "\"dut_id\": \"\",") != NULL);
         free(index);
     }
     rm_dir(dir);
@@ -526,7 +526,7 @@ int main(void)
     index = slurp(path, NULL);
     CHECK(index != NULL);
     if (index) {
-        CHECK(strstr(index, "\"dut_id\"") == NULL);
+        CHECK(strstr(index, "\"dut_id\": \"\",") != NULL);
         free(index);
     }
     unlink(path);
