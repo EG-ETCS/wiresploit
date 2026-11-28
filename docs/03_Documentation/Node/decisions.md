@@ -278,7 +278,8 @@ say something new: add a new one that replaces it, and mark the old one
 
 ### D-26. Nodes forward events through Core-side Fluent Bit
 
-- **Status:** Extended by D-27 (the URL rules and request batching).
+- **Status:** Extended by D-27 (the URL rules and request batching). The
+  Elasticsearch output's use of `event_id` as `_id` is replaced by D-29.
 
 - **Decision:** Fluent Bit runs on the Core PC. Raspberry Pi Nodes send each
   decoded event to its HTTP input using `FLUENT_BIT_URL`, set in `node.conf`
@@ -302,7 +303,9 @@ say something new: add a new one that replaces it, and mark the old one
 
 ### D-27. One batched request per burst, and a required tag path
 
-- **Status:** Extends D-26. Tag path rule replaced by D-28.
+- **Status:** Extends D-26. Tag path rule replaced by D-28. The statements
+  that a resend overwrites the same documents by `event_id` are replaced by
+  D-29.
 
 - **Decision:**
     - `FLUENT_BIT_URL` has no default. Until a Node sets it, nothing is
@@ -400,4 +403,62 @@ say something new: add a new one that replaces it, and mark the old one
   (`Match *`, or an equivalent set of outputs that covers every tag a Node can
   send). A change that narrows `Match` must come with the matching Node URL
   change.
+- **Date:** 2026-11-28.
+
+### D-29. Event identity fields and `event_id` inside `psf`
+
+- **Status:** Replaces the parts of D-26 and D-27 that say Elasticsearch uses
+  `event_id` as `_id` and that a resend overwrites the same documents.
+
+- **Decision:**
+    - Every event `sr2es.py` sends has these top-level fields, in this order:
+      `timestamp`, `node_id`, `session_id`, `dut_id`, `event_type`, `protocol`,
+      `duration`, `length_bytes`, `payload_hex` (UART only), `psf`. They match
+      the Core index `wiresploit-event`, whose mapping is `dynamic: strict`.
+    - `node_id` is `NODE_NAME` from the environment or `node.conf` (default
+      `wiresploit-node`); `sr2es --node-id` overrides it.
+    - `session_id` comes from the path alone: a monitor session folder gives
+      its base name, for example `mon-20260921-112520`; a `burst-NNNN.sr`
+      gives its folder's name, so a burst sent by hand gets the same
+      `session_id` as `--ship`; a standalone `.sr` gives its file name.
+    - `dut_id` is the new `DUT_ID` setting (environment or `node.conf`), with
+      `--dut-id` on `pi5la` and `sr2es` and a "DUT ID" field on the capture
+      test page. A DUT ID is 1 to 64 characters of `[A-Za-z0-9._:-]`, checked
+      the same way by `pi5la` (`record_dut_id_is_valid`), `sr2es.py`
+      (`valid_dut_id`), `web_ui/args.py` and `setup_pi.sh`, which asks for it.
+      An empty `--dut-id=` means no DUT ID for that run, whatever `DUT_ID` is
+      set to. With no DUT ID, the event has no `dut_id` field.
+    - `pi5la` resolves the DUT ID once at startup and records `dut_id` in
+      every burst sidecar, in `index.json` and in the `--out` `.meta.json`,
+      always: `""` when there is none. In `sr2es.py` the recorded value wins
+      over `--dut-id` and `DUT_ID`, an empty one included.
+    - There is no top-level `event_id`. It is `psf.event_id`, the last key in
+      `psf`: the SHA-256 of the canonical document without `psf.event_id`, so
+      it covers `node_id`, `session_id` and `dut_id`. An event file written by
+      an older `sr2es.py` with a top-level `event_id` is converted on read,
+      keeping the value.
+    - `core/fluent-bit/fluent-bit.conf` no longer sets `Id_Key`, which named
+      the old top-level `event_id`, and uses `Write_Operation create`, as the
+      running Core does. Elasticsearch generates each `_id`. `.env.example` sets `ES_INDEX=wiresploit-event`.
+- **Why:**
+    - **Strict index:** Core's index rejects any top-level field its mapping
+      does not list, with `strict_dynamic_mapping_exception`. A top-level
+      `event_id` was rejected that way. The team decided not to add `event_id`
+      to the mapping; `psf` is a flattened field, so a key inside it needs no
+      mapping change.
+    - **Queryable origin:** an analyst needs to filter events by Node, by
+      capture session and by DUT. As top-level `keyword` fields they can be
+      filtered and aggregated exactly; inside `psf` they would only be
+      flattened keywords.
+    - **Empty `dut_id` recorded on purpose:** a burst captured with no DUT must
+      keep no `dut_id` when it is resent after `DUT_ID` is set. Otherwise the
+      resend would gain a `dut_id`, and so a different `psf.event_id`, for the
+      same capture. The sidecar wins for the same reason when the DUT ID has
+      changed since the capture.
+- **Trade-off:** Elasticsearch no longer uses `event_id` as `_id`, so a resend
+  is not idempotent. A burst sent again after a failed request, or a chunk
+  Fluent Bit sends again, can store an event twice. Each copy has the same
+  `psf.event_id`, so duplicates can be found and removed on Core. Values inside
+  a flattened field are indexed as keywords, so numeric `psf` values compare as
+  strings.
 - **Date:** 2026-11-28.

@@ -127,6 +127,15 @@ machine-specific path in code, scripts or docs.
   overrides `node.conf`, and the `--fluent-bit-url` flag overrides both. An empty flag
   (`--fluent-bit-url=`) turns forwarding off for that run even when a URL is
   configured; the test page passes it when its forwarding switch is off.
+- `NODE_NAME` (default `wiresploit-node`) becomes every event's `node_id`;
+  `sr2es --node-id` overrides it for one run.
+- `DUT_ID` is the device under test, sent as `dut_id`. It has no default: empty
+  means events carry no `dut_id`. `pi5la --dut-id`, `sr2es --dut-id` and the
+  test page's "DUT ID" field override it, and an empty `--dut-id=` means none
+  for that run. A DUT ID is 1 to 64 characters of `[A-Za-z0-9._:-]`; `pi5la`
+  (`record_dut_id_is_valid`), `sr2es.py` (`valid_dut_id`), `web_ui/args.py`
+  (`DUT_ID_RE`) and `setup_pi.sh` (`is_dut_id`) apply the same rule. Change
+  them together.
 - Relative paths in `node.conf` resolve against the Node root.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given
   with `--sr2es PATH`; `sr2es.py` next to its own binary (the build folder);
@@ -258,9 +267,13 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   `FLUENT_BIT_MAX_REQUEST_BYTES` (512 KiB, half the Fluent Bit input's 1 MiB
   buffer). Never split an event across requests. A burst counts as accepted
   only when every request got a 2xx answer; any failure keeps its `.sr` and
-  `.ndjson`, and the whole burst is sent again later. That resend is safe
-  because Elasticsearch indexes each event under its `event_id`. There is no
+  `.ndjson`, and the whole burst is sent again later. There is no
   `Idempotency-Key` header: Fluent Bit ignores it. See D-27 in `decisions.md`.
+- **A resend can duplicate events.** Core's Fluent Bit has no `Id_Key`, so
+  Elasticsearch generates each `_id`, and events of a burst sent again are
+  stored again. Copies share their `psf.event_id`, which is how Core finds
+  them. Keep `psf.event_id` stable: the same capture must always give the same
+  document (D-29).
 - `sr2es.py` fsyncs each `.ndjson` before renaming it. A sweep that finds an
   empty or unparsable `.ndjson` beside its `.sr` decodes the `.sr` again rather
   than marking the burst shipped with 0 events. A re-shipped burst decodes at
@@ -273,6 +286,20 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 - `sr2es.py` documents have a **flat `psf`**: a common core plus the declared
   protocol's fields, no sub-objects. A new protocol is a `PROTOCOLS` entry and
   must not shadow a core field name; an import-time assert enforces this.
+- **Event shape is Core's strict mapping.** Top-level fields, in order:
+  `timestamp`, `node_id`, `session_id`, `dut_id`, `event_type`, `protocol`,
+  `duration`, `length_bytes`, `payload_hex` (UART only), `psf`. The index
+  `wiresploit-event` is `dynamic: strict` and rejects any other top-level field
+  with `strict_dynamic_mapping_exception`. Put a new field in `psf`, or agree a
+  mapping change with Core first. Empty `node_id`, `session_id` or `dut_id`
+  are left out, not sent as `""`.
+- **`event_id` lives in `psf`**, as its last key: `psf.event_id` is the
+  SHA-256 of the canonical document without it, so it covers the identity
+  fields. Never send a top-level `event_id`; an older event file that has one
+  is converted on read (`stamp_event_id`). `session_id` is derived from the
+  path only (`session_id_for`), and `pi5la` always records `dut_id` in the
+  sidecar, `""` when none, which wins in `sr2es.py`, so a resend keeps the same
+  fields and the same `psf.event_id`.
 - `sr2es.py` timestamps are UTC ISO 8601 with zero-padded date/time fields and
   nine fractional digits. Validate timestamps before HTTP forwarding; never
   replace an invalid capture timestamp with the current time.

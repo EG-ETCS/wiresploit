@@ -40,7 +40,7 @@ UART_CONFIG_TEXT="
 # Added by setup_pi.sh: UART0 on GPIO14/15 for the pi5la loopback test
 $UART_CONFIG_LINE"
 # Settings asked for on screen; everything else in node.conf is left alone.
-DIALOG_KEYS=(NODE_NAME WEB_UI_HOST WEB_UI_PORT FLUENT_BIT_URL)
+DIALOG_KEYS=(NODE_NAME DUT_ID WEB_UI_HOST WEB_UI_PORT FLUENT_BIT_URL)
 SECRET_KEYS=()
 
 show_usage() {
@@ -141,6 +141,12 @@ is_dialog_key() {
 # is_port <value>: true for 1..65535 (decimal, no leading zero).
 is_port() {
     [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && ((10#$1 <= 65535))
+}
+
+# is_dut_id <value>: true for 1-64 of A-Z a-z 0-9 . _ : -, the rule pi5la
+# (record_dut_id_is_valid), sr2es.py and the test page apply.
+is_dut_id() {
+    [[ "$1" =~ ^[A-Za-z0-9._:-]{1,64}$ ]]
 }
 
 # format_setting <key> <value>: print a setting for a summary, secrets masked.
@@ -381,8 +387,22 @@ ask_port_setting() {
     done
 }
 
+# ask_dut_id_setting <key> <prompt>: like ask_setting, until the answer is a
+# valid DUT ID or blank.
+ask_dut_id_setting() {
+    local key="$1" prompt="$2"
+    while true; do
+        ask_setting "$key" "$prompt"
+        [[ -z "${settings[$key]}" ]] && return
+        is_dut_id "${settings[$key]}" && return
+        show_message "${settings[$key]} is not a valid DUT ID: use 1-64 letters, digits, . _ : or -."
+        settings[$key]=""
+    done
+}
+
 ask_settings() {
     ask_setting NODE_NAME "Node name, shown in captures and logs:"
+    ask_dut_id_setting DUT_ID "Device under test ID, recorded with every event (letters, digits, . _ : -). Leave empty if not known yet."
     ask_setting WEB_UI_HOST "Capture test page (web_ui) bind address. It has no login: 127.0.0.1 keeps it on this Pi; 0.0.0.0 opens it to the network."
     ask_port_setting WEB_UI_PORT "Capture test page (web_ui) port:"
     ask_setting FLUENT_BIT_URL "Fluent Bit HTTP input URL on the Core PC. Leave empty to keep bursts local."
@@ -402,6 +422,8 @@ read_settings_file() {
         fi
     done < <(list_conf_keys "$file")
     is_port "${settings[WEB_UI_PORT]}" || die "$file: WEB_UI_PORT=${settings[WEB_UI_PORT]} is not a port number"
+    [[ -z "${settings[DUT_ID]}" ]] || is_dut_id "${settings[DUT_ID]}" ||
+        die "$file: DUT_ID=${settings[DUT_ID]} is not a valid DUT ID (1-64 of A-Z a-z 0-9 . _ : -)"
 }
 
 format_summary() {

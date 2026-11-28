@@ -1,9 +1,9 @@
 [
   {
     "duration": 8192000,
-    "event_id": "1fa015060eee5c6e5ddae444a5f4b9a8b854287b17a82507a2125bebec2274e9",
     "event_type": "onboard",
     "length_bytes": 0,
+    "node_id": "test-node",
     "protocol": "RAW",
     "psf": {
       "active_channels": [
@@ -18,6 +18,7 @@
       "edges": 4,
       "end_sample": 8192,
       "error": false,
+      "event_id": "1e45b4cc4c41beb88dc3026aeaad3968f17347b5e6cce7d16323ef8466e83b6f",
       "file": "two_bursts.sr",
       "first_edge_time_ns": 1767225601002000000,
       "gap_before_s": 0.0,
@@ -27,6 +28,7 @@
       "start_sample": 0,
       "text": ""
     },
+    "session_id": "two_bursts.sr",
     "timestamp": "2026-01-01T00:00:01.002000000Z"
   }
 ]

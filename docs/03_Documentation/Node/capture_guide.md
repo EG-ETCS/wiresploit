@@ -216,6 +216,12 @@ lines described in `node.conf.example`. A setting is taken from, highest
 first: the command-line flag, an environment variable with the same name,
 `node.conf`, then the built-in default.
 
+Two settings say where events come from. `NODE_NAME` (default
+`wiresploit-node`) is sent as every event's `node_id`. `DUT_ID` names the
+device under test and is sent as `dut_id`; leave it empty when it is not known
+yet, and events then carry no `dut_id`. A DUT ID is 1 to 64 letters, digits or
+`. _ : -`; `setup_pi.sh` asks for both.
+
 ### Driver and permissions
 
 pi5la runs as a normal user. **Don't run it under `sudo`.**
@@ -297,6 +303,7 @@ Above that, or for long sessions, use `--monitor`.
 | `--silence-timeout` | Wait for the first level change on any captured channel, keeping `--pre` of lead-in, then stop once the line has been quiet this long. Every captured channel counts: tie unused buffer inputs to GND, or they may never go quiet. |
 | `--gap`, `--pre`, `--post` | Burst end, lead-in and tail. See [monitor mode, flags](monitor_mode.md#3-flags). `--pre` also sets the lead-in for `--silence-timeout`. |
 | `--fluent-bit-url URL` | Override the configured Fluent Bit HTTP input URL for this run. An empty value (`--fluent-bit-url=`) turns forwarding off. `--monitor` only. See [monitor mode, live forwarding](monitor_mode.md#9-live-forwarding-to-fluent-bit). |
+| `--dut-id ID` | Device under test ID for this run, recorded with every burst and the `--out` sidecar and sent as `dut_id` (default: `DUT_ID` from the environment, then `node.conf`). 1 to 64 letters, digits or `. _ : -`. An empty value (`--dut-id=`) means no DUT ID for this run. |
 | `--protocol P` | What is on the bus, declared up front: `uart` (default) or `raw`. Recorded with every burst. |
 | `--decode-channel N` | Which captured channel to decode (default 0; unused by `raw`). |
 | `--baud N` | UART baud rate (default 115200). |
@@ -442,6 +449,7 @@ the same URL for manual forwarding.
 ```bash
 sr2es capture.sr --baud 115200 --fluent-bit-url ""          # NDJSON only, no forwarding
 sr2es capture.sr --fluent-bit-url "http://<core-host>:9880/"
+sr2es old.sr --dut-id router-01 --node-id bench-node        # sidecar records no dut_id
 sr2es --ship <install_dir>/captures/mon1                    # retry local bursts
 ```
 
@@ -460,9 +468,12 @@ a separate `sr2es --ship DIR` process. Without a URL, bursts remain on disk.
   after every request for the burst gets a 2xx answer from Fluent Bit; raw
   bursts keep their `.sr` file. After any failure both files stay, and a later
   sweep sends the whole burst again.
-- **Resending is safe.** Every event carries a stable `event_id`, which the
-  Fluent Bit Elasticsearch output uses as `_id` with the `index` operation. A
-  batch sent twice overwrites the same documents instead of adding copies.
+- **A resend can store an event twice.** Every event carries a stable
+  `psf.event_id`, the same each time the burst is decoded, but Core's
+  Elasticsearch output generates its own `_id`. A burst sent again after a
+  failure can therefore add copies of events Fluent Bit already accepted. Core
+  finds them by their shared `psf.event_id`
+  ([D-29](decisions.md#d-29-event-identity-fields-and-event_id-inside-psf)).
 
 Install and configure Fluent Bit on the Core PC using the
 [Core Fluent Bit guide](../Core/fluent_bit.md). Elasticsearch credentials and
@@ -494,6 +505,9 @@ capture knew what was on the wire.
 ```json
 {
   "timestamp": "2026-09-21T11:25:25.278009000Z",
+  "node_id": "wiresploit-node",
+  "session_id": "mon-20260921-112520",
+  "dut_id": "router-01",
   "event_type": "onboard",
   "protocol": "UART",
   "duration": 1004500,
@@ -509,10 +523,37 @@ capture knew what was on the wire.
     "clock_synchronised": true, "clock_max_error_us": 1234,
     "clock_drift_ns": -41200,
     "uart_type": "TTL-3V3", "baud_rate": 115200,
-    "data_bits": 8, "parity": "none", "stop_bits": 1, "framing_error": false
+    "data_bits": 8, "parity": "none", "stop_bits": 1, "framing_error": false,
+    "event_id": "9a1f…c27e"
   }
 }
 ```
+
+The top-level fields are, in this order: `timestamp`, `node_id`, `session_id`,
+`dut_id`, `event_type`, `protocol`, `duration`, `length_bytes`, `payload_hex`
+(UART only) and `psf`. They are the fields of Core's strict index mapping,
+listed in the [Core Fluent Bit guide](../Core/fluent_bit.md#index-mapping);
+Elasticsearch rejects an event with any other top-level field. Anything new
+goes in `psf`.
+
+- **`node_id`** is `NODE_NAME` from the environment or `node.conf` (default
+  `wiresploit-node`). `sr2es --node-id` overrides it.
+- **`session_id`** comes from the path: a monitor session folder gives its
+  name, for example `mon-20260921-112520`, and so does a `burst-NNNN.sr` in it,
+  so a burst sent by hand gets the same `session_id` as `--ship`. A standalone
+  `.sr` gives its file name, for example `capture.sr`.
+- **`dut_id`** is the DUT ID recorded in the burst's sidecar, else
+  `sr2es --dut-id`, else `DUT_ID`. pi5la always records it, `""` when there was
+  none, and the recorded value wins: a burst captured with no DUT stays without
+  a `dut_id` even if `DUT_ID` is set before it is resent. `sr2es --dut-id` and
+  `DUT_ID` therefore only apply to a capture whose sidecar has no `dut_id` key,
+  such as one from an older pi5la. Set the DUT ID with `pi5la --dut-id` when
+  capturing. With no DUT ID the field is left out.
+- **`psf.event_id`** is the last key in `psf`: the SHA-256 of the canonical
+  document without `psf.event_id`, so it covers the identity fields and is the
+  same every time the same capture is decoded. There is no top-level
+  `event_id`; an event file from an older `sr2es` that has one is converted on
+  read, keeping its value.
 
 **`psf` is flat**: no `psd` level and no sub-objects. It carries a common core,
 present whatever the protocol, and the declared protocol's own fields beside it:
@@ -525,15 +566,16 @@ present whatever the protocol, and the declared protocol's own fields beside it:
 - **UART adds:** `uart_type`, `baud_rate`, `data_bits`, `parity`, `stop_bits`,
   `framing_error`.
 - **RAW adds:** `edges`, `active_channels`.
+- **Last, for every protocol:** `event_id`.
 
 Because `psf` is flat, a protocol field that shadowed a core one would silently
 replace it, so `sr2es.py` asserts at import that none can.
 
 !!! note "Older documents"
-    This shape differs from the older documents in `wiresploit-poc1`, which nest
-    a flat `psd` under `psf`. The two sit side by side in the index. The
-    `wiresploit-analyst` role cannot delete, so the old ones stay until an admin
-    removes them.
+    Events now go to the `wiresploit-event` index. The earliest test documents
+    are in `wiresploit-poc1`, with a flat `psd` under `psf` and none of the
+    identity fields. The `wiresploit-analyst` role cannot delete, so they stay
+    until an admin removes them.
 
 - **Messages** are bytes grouped by idle gap: a new message starts when the line
   has been quiet for more than `--gap-bytes` byte-times (default 10, about
@@ -596,8 +638,10 @@ What the page does:
 
 - **Capture**: continuous or monitor mode, rate, channels, base GPIO, silence
   timeout, optional caps, trigger and DMA buffer, with presets for UART, I²C and
-  SPI. Start and Stop; Stop sends SIGINT, so pi5la still writes the partial
-  file. pi5la's own output (stall events, throughput, `silence timeout: …`,
+  SPI. The **DUT ID** field passes `--dut-id`, checked with the same rule as
+  pi5la; left empty, pi5la uses `DUT_ID` from the environment or `node.conf`.
+  Start and Stop; Stop sends SIGINT, so pi5la still writes the partial file.
+  pi5la's own output (stall events, throughput, `silence timeout: …`,
   bursts) streams into the page, and rates above the proven 50 MB/s show a
   warning.
 - **Send each burst to Fluent Bit as it ends**: in monitor mode, this switch

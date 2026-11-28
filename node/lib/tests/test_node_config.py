@@ -124,5 +124,25 @@ class TestFluentBitConfig(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class TestDutIdConfig(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_default_is_empty(self):
+        config = node_config.load_config(make_node(self.tmp), environ={})
+        self.assertEqual(node_config.DEFAULTS["DUT_ID"], "")
+        self.assertEqual(config.get("DUT_ID"), "")
+
+    def test_config_file_then_environment(self):
+        root = make_node(self.tmp, "DUT_ID=file-dut\n")
+        self.assertEqual(node_config.load_config(root, environ={}).get("DUT_ID"),
+                         "file-dut")
+        config = node_config.load_config(root, environ={"DUT_ID": "env-dut"})
+        self.assertEqual(config.get("DUT_ID"), "env-dut")
+
+
 if __name__ == "__main__":
     unittest.main()

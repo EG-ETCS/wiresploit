@@ -19,18 +19,39 @@ some other way. Adding I2C or SPI means adding a PROTOCOLS entry, not rewriting
 this. Only "uart" decodes today; "raw" ships a burst undecoded, so a bus nothing
 understands still gets timestamped and stored.
 
-Document fields:
+Document fields, in this order:
 
     timestamp     date_nanos, when the message's first bit was sampled
+    node_id       the Node that captured it: --node-id, else NODE_NAME from the
+                  environment or node.conf; left out when empty
+    session_id    the monitor session folder's name (mon-20260921-112520), or
+                  the capture file's name for a single .sr capture. A burst file
+                  named burst-NNNN.sr belongs to its folder's session, so
+                  sending one burst by hand gives the same session_id as --ship
+    dut_id        the device under test: the burst's sidecar, else --dut-id,
+                  else DUT_ID from the environment or node.conf; left out when
+                  empty
     event_type    "onboard"
     protocol      "UART", "RAW", ...
     duration      nanoseconds from the first bit to the last
     length_bytes  bytes in the message
-    payload_hex   the message's bytes, lowercase hex
+    payload_hex   the message's bytes, lowercase hex (UART only)
     psf           flat: a common core (channel, gpio, file, burst, samples,
                   clock state, first_edge_time_ns) plus the declared protocol's
                   own fields (baud_rate and friends for UART, edges and
-                  active_channels for raw)
+                  active_channels for raw), and last psf.event_id
+
+psf.event_id is the SHA-256 of the canonical document without psf.event_id
+itself, so it covers node_id, session_id and dut_id and is the same every time
+the same capture is decoded. It sits inside psf because the Core index's
+top-level mapping is strict and psf is a flattened field. An event file written
+by an older sr2es with a top-level event_id is converted on read: the value
+moves into psf.
+
+A DUT ID is 1-64 characters of A-Z a-z 0-9 . _ : -, the rule pi5la and the
+test page also apply. ``--dut-id ""`` means no DUT ID for this run, even when
+DUT_ID is set in the environment or node.conf; a burst's sidecar still wins,
+so a resend keeps the DUT ID the burst was captured with.
 
 Absolute time comes from the sidecar pi5la writes beside every capture
 (``<capture>.sr.meta.json``, or burst-NNNN.sr.meta.json in a monitor session), which
@@ -46,16 +67,18 @@ input turns into one record per element. A burst whose array would pass
 FLUENT_BIT_MAX_REQUEST_BYTES is split into several requests, in event order;
 an event is never split. A burst counts as accepted only when every request got
 a 2xx answer. If one fails, the whole burst is sent again later, which is safe:
-Elasticsearch indexes each event under its event_id.
+each event carries the same psf.event_id every time, for Core to index it under.
 
-FLUENT_BIT_URL is read from the environment or node.conf, with the command-line
-flag taking precedence. Elasticsearch credentials and indexing stay on Core.
+FLUENT_BIT_URL, NODE_NAME and DUT_ID are read from the environment or node.conf,
+with the command-line flag taking precedence. Elasticsearch credentials and
+indexing stay on Core.
 
 Examples:
 
     sr2es.py capture.sr --baud 115200
     sr2es.py captures/mon-test --channel 0
     sr2es.py --ship captures/mon-test --fluent-bit-url "http://<core-host>:9880/"
+    sr2es.py capture.sr --node-id bench-node --dut-id ""
 """
 
 import argparse
@@ -87,6 +110,10 @@ FLUENT_BIT_RETRIES = 3          # attempts per request, the first one included
 # (Buffer_Max_Size 1M) and one event can carry 64 KiB of payload hex.
 FLUENT_BIT_MAX_REQUEST_BYTES = 512 * 1024
 RETRY_BASE_SECONDS = 0.5
+DEFAULT_NODE_ID = "wiresploit-node"   # NODE_NAME's default, outside a Node folder
+DUT_ID_MAX = 64
+DUT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,%d}" % DUT_ID_MAX)
+BURST_FILE_RE = re.compile(r"^burst-\d+\.sr$")
 
 # psf keys every document carries, whatever the protocol. A protocol's own
 # fields sit beside these, flat, so nothing here may be shadowed.
@@ -94,7 +121,7 @@ CORE_FIELDS = (
     "channel", "gpio", "port", "file", "burst", "byte_count", "text", "error",
     "start_sample", "end_sample", "samplerate_hz", "gap_before_s",
     "first_edge_time_ns", "clock_synchronised", "clock_max_error_us",
-    "clock_drift_ns", "time_source", "errors", "payload_truncated",
+    "clock_drift_ns", "time_source", "errors", "payload_truncated", "event_id",
 )
 
 # Sidecar keys passed straight into psf. Everything else in a sidecar is either
@@ -155,7 +182,7 @@ def psf_from_meta(meta):
     """The sidecar fields that belong in a document, as psf keys."""
     extra = {k: meta[k] for k in PASSTHROUGH_FIELDS if meta.get(k) is not None}
     for key in ("protocol", "decode_channel", "baud", "edges", "active_channels",
-                "samples"):
+                "samples", "dut_id"):
         if meta.get(key) is not None:
             extra["_" + key] = meta[key]       # consumed below, not emitted as-is
     return extra
@@ -201,12 +228,14 @@ def load_meta(path):
         except OSError as e:
             raise Error("cannot read %s: %s" % (index_path, e))
         rate = float(index["samplerate_hz"])
+        # The DUT ID is recorded once for the session, not per burst entry.
+        session = {"dut_id": index["dut_id"]} if "dut_id" in index else {}
         for burst in index.get("bursts", []):
             items.append((
                 os.path.join(path, burst["file"]),
                 meta_start_ns(burst),
                 rate,
-                psf_from_meta(dict(burst, burst=burst["file"])),
+                psf_from_meta(dict(burst, burst=burst["file"], **session)),
             ))
         if not items:
             raise Error("%s has no bursts" % path)
@@ -500,8 +529,60 @@ for _name, _spec in PROTOCOLS.items():
     assert not _clash, "protocol %s shadows core psf field(s): %s" % (_name, _clash)
 
 
+def valid_dut_id(value):
+    """Return whether a DUT ID follows the rule pi5la and the test page apply.
+
+    Args:
+        value: The candidate ID.
+
+    Returns:
+        True for a string of 1 to DUT_ID_MAX characters, each a letter, a
+        digit, ``.``, ``_``, ``:`` or ``-``.
+    """
+    return isinstance(value, str) and bool(DUT_ID_RE.fullmatch(value))
+
+
+def session_id_for(path):
+    """Name the capture session a path belongs to, from the path alone.
+
+    Args:
+        path: A monitor session folder, a burst-NNNN.sr inside one, or a
+            single .sr capture.
+
+    Returns:
+        The folder's base name for a session folder or a burst file in one,
+        otherwise the capture file's name. No clock is read, so the same path
+        always gives the same ID.
+    """
+    full = os.path.abspath(path)
+    if os.path.isdir(full):
+        return os.path.basename(full)
+    name = os.path.basename(full)
+    if BURST_FILE_RE.match(name):
+        return os.path.basename(os.path.dirname(full))
+    return name
+
+
+def identity_fields(opts):
+    """The top-level fields that say where an event came from, in order.
+
+    Args:
+        opts: The parsed command line; ``node_id``, ``session_id`` and
+            ``dut_id`` are read when present.
+
+    Returns:
+        A dict of node_id, session_id and dut_id, each left out when empty.
+    """
+    fields = {}
+    for key in ("node_id", "session_id", "dut_id"):
+        value = getattr(opts, key, None)
+        if value:
+            fields[key] = value
+    return fields
+
+
 def build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None):
-    """One decoded message -> one document."""
+    """One decoded message -> one document, with psf.event_id set last."""
     spec = spec or PROTOCOLS[opts.protocol]
     first, last = message[0], message[-1]
     payload = bytes(e["byte"] for e in message if e["byte"] is not None)
@@ -533,15 +614,17 @@ def build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None):
 
     document = {
         "timestamp": iso_nanos(start_ns + int(round(first["start"] * 1e9 / rate_hz))),
+    }
+    document.update(identity_fields(opts))
+    document.update({
         "event_type": EVENT_TYPE,
         "protocol": spec.name,
         "duration": int(round((last["end"] - first["start"]) / rate_hz * 1e9)),
         "length_bytes": len(payload),
         "payload_hex": hex_payload,
         "psf": psf,
-    }
-    document["event_id"] = stable_event_id(document)
-    return document
+    })
+    return stamp_event_id(document)
 
 
 def build_raw_document(start_ns, rate_hz, opts, extra_psf, samples):
@@ -569,40 +652,108 @@ def build_raw_document(start_ns, rate_hz, opts, extra_psf, samples):
     first_edge = extra_psf.get("first_edge_time_ns")
     document = {
         "timestamp": iso_nanos(int(first_edge) if first_edge else start_ns),
+    }
+    document.update(identity_fields(opts))
+    document.update({
         "event_type": EVENT_TYPE,
         "protocol": spec.name,
         "duration": int(round(samples / rate_hz * 1e9)),
         "length_bytes": 0,
         "psf": psf,
-    }
-    document["event_id"] = stable_event_id(document)
-    return document
+    })
+    return stamp_event_id(document)
 
 
 def stable_event_id(document):
-    """Return a deterministic ID for this event's current document contents."""
-    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    """Return a deterministic ID for an event document's contents.
+
+    The hash covers the canonical JSON of the document without psf.event_id,
+    and without a top-level event_id an older sr2es wrote, so hashing a
+    document that already carries its ID gives that same ID.
+
+    Args:
+        document: The event document.
+
+    Returns:
+        The SHA-256 of the canonical document, as lowercase hex.
+    """
+    body = {key: value for key, value in document.items() if key != "event_id"}
+    psf = body.get("psf")
+    if isinstance(psf, dict) and "event_id" in psf:
+        body["psf"] = {key: value for key, value in psf.items() if key != "event_id"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def stamp_event_id(document):
+    """Give a document its psf.event_id, as psf's last key, and nothing top-level.
+
+    A top-level event_id, which an older sr2es wrote, is moved into psf with
+    its value kept, so a resend of an old event file reaches the strict index
+    with the ID it was first sent under. A document that already has
+    psf.event_id keeps it.
+
+    Args:
+        document: The event document; changed in place.
+
+    Returns:
+        The same document.
+
+    Raises:
+        Error: The document's psf is not a JSON object.
+    """
+    legacy_id = document.pop("event_id", None)
+    psf = document.setdefault("psf", {})
+    if not isinstance(psf, dict):
+        raise Error("an event's psf must be a JSON object, got %r" % (psf,))
+    event_id = psf.pop("event_id", None) or legacy_id or stable_event_id(document)
+    psf["event_id"] = event_id
+    return document
+
+
+def event_id_of(document):
+    """Return a document's psf.event_id, or None when it has none."""
+    psf = document.get("psf")
+    return psf.get("event_id") if isinstance(psf, dict) else None
+
+
 def documents_for(path, opts):
-    """Every document a capture yields, in burst then sample order."""
+    """Every document a capture yields, in burst then sample order.
+
+    ``opts.session_id`` names the session; when it is unset, session_id_for
+    derives it from ``path``.
+    """
     flag_channel, flag_baud = opts.channel, opts.baud
+    flag_dut_id = getattr(opts, "dut_id", None)
+    flag_session_id = getattr(opts, "session_id", None)
+    if not flag_session_id:
+        opts.session_id = session_id_for(path)
     try:
-        return _documents_for(path, opts, flag_channel, flag_baud)
+        return _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id)
     finally:
         # A sweep calls this once per burst with the same opts, so one burst's
         # sidecar must not become the next burst's default.
         opts.channel, opts.baud = flag_channel, flag_baud
+        opts.dut_id = flag_dut_id
+        opts.session_id = flag_session_id
 
 
-def _documents_for(path, opts, flag_channel, flag_baud):
-    """documents_for's loop; flag_channel and flag_baud are the defaults."""
+def _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id=None):
+    """documents_for's loop; the flag_ arguments are the defaults."""
     docs = []
     for sr_path, start_ns, rate_hz, extra in load_meta(path):
         opts.current_file = sr_path
         opts.channel = flag_channel     # one burst's sidecar must not set the next's
         opts.baud = flag_baud
+        opts.dut_id = flag_dut_id
+        # The DUT the burst was captured from beats the flag and node.conf, so
+        # sending it again later keeps its dut_id and so its event_id.
+        # "" is recorded too: captured with no DUT, so none is filled in later.
+        if "_dut_id" in extra:
+            if extra["_dut_id"] and not valid_dut_id(extra["_dut_id"]):
+                raise Error("%s.meta.json has an invalid dut_id %r"
+                            % (sr_path, extra["_dut_id"]))
+            opts.dut_id = extra["_dut_id"]
 
         # A burst records the protocol it was captured under. Trust that over
         # the command line: the flag may just be a sweep's default, while the
@@ -646,7 +797,7 @@ def write_ndjson(docs, path):
     under the final name: the shipper would read it as a decoded burst.
 
     Args:
-        docs: Event documents; a missing event_id is filled in.
+        docs: Event documents; each gets its psf.event_id (stamp_event_id).
         path: Where the file goes.
 
     Returns:
@@ -654,9 +805,7 @@ def write_ndjson(docs, path):
     """
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        for doc in docs:
-            doc.setdefault("event_id", stable_event_id(doc))
-            f.write(json.dumps(doc) + "\n")
+        f.writelines(json.dumps(stamp_event_id(doc)) + "\n" for doc in docs)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
@@ -763,10 +912,11 @@ def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
     """POST events as one JSON array and require a 2xx answer from Fluent Bit.
 
     Fluent Bit's HTTP input turns each element of the array into one record.
-    Every timestamp is validated and every missing event_id is filled in before
-    anything is sent. There is no Idempotency-Key header: Fluent Bit ignores
-    it, and each record's event_id, the Elasticsearch _id, is what makes a
-    resend idempotent. The caller keeps the array under the input's buffer
+    Every timestamp is validated and every event gets its psf.event_id before
+    anything is sent; no top-level event_id is ever sent. There is no
+    Idempotency-Key header: Fluent Bit ignores it, and each record's
+    psf.event_id, the same on every resend, is what lets Core index a resend
+    over the first copy. The caller keeps the array under the input's buffer
     size; batch_events does that.
 
     Args:
@@ -789,10 +939,11 @@ def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
         raise Error("no events to forward")
     batch = []
     for document in events:
-        event = dict(document)
+        event = dict(document)          # the caller's dicts stay as they are
+        if isinstance(event.get("psf"), dict):
+            event["psf"] = dict(event["psf"])
         validate_timestamp(event.get("timestamp"))
-        event.setdefault("event_id", stable_event_id(event))
-        batch.append(event)
+        batch.append(stamp_event_id(event))
     body = json.dumps(batch, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(url, data=body, method="POST")
     request.add_header("Content-Type", "application/json")
@@ -801,7 +952,7 @@ def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
         open_url = opener.open
     else:
         open_url = urlopen
-    what = "%d event(s) from %s" % (len(batch), batch[0]["event_id"])
+    what = "%d event(s) from psf.event_id %s" % (len(batch), event_id_of(batch[0]))
     try:
         with open_url(request, timeout=timeout) as response:
             status = response.getcode()
@@ -819,7 +970,21 @@ def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
 
 
 def read_event_ndjson(path):
-    """Read event documents, also accepting the older bulk-action file format."""
+    """Read event documents, also accepting older file formats.
+
+    Bulk-action lines from the oldest format are skipped. A top-level
+    event_id from the previous format is moved into psf, keeping its value,
+    and an event without one gets its psf.event_id.
+
+    Args:
+        path: The NDJSON file.
+
+    Returns:
+        The event documents, each with psf.event_id and no top-level event_id.
+
+    Raises:
+        Error: The file cannot be read, or a line is not a JSON object.
+    """
     events = []
     try:
         with open(path, encoding="utf-8") as event_file:
@@ -837,8 +1002,10 @@ def read_event_ndjson(path):
                 if not isinstance(event, dict):
                     raise Error("%s line %d is not a JSON object" %
                                 (path, line_number))
-                event.setdefault("event_id", stable_event_id(event))
-                events.append(event)
+                try:
+                    events.append(stamp_event_id(event))
+                except Error as e:
+                    raise Error("%s line %d: %s" % (path, line_number, e))
     except OSError as e:
         raise Error("cannot read %s: %s" % (path, e))
     return events
@@ -878,8 +1045,8 @@ def forward_ndjson(path, fluent_bit_url, retries=FLUENT_BIT_RETRIES,
     batches = batch_events(events, max_request_bytes)
     # A failure on any batch raises, so the caller keeps the .sr and .ndjson and
     # a later run sends the whole file again. Batches Fluent Bit already
-    # accepted are then sent twice, which is harmless: Elasticsearch indexes
-    # each event under its event_id, so the resend overwrites the same document.
+    # accepted are then sent twice, which is harmless: each event carries the
+    # same psf.event_id, so Core can index the resend over the same document.
     for number, batch in enumerate(batches, 1):
         for attempt in range(1, retries + 1):
             try:
@@ -1053,6 +1220,8 @@ def ship_directory(directory, opts):
         sys.stderr.write("sr2es: %s\n" % e)
         return 1
 
+    # Every burst in the folder belongs to the folder's session.
+    opts.session_id = session_id_for(directory)
     failures = 0
     for work in pending_bursts(directory):
         sr_path = work["sr"]
@@ -1196,6 +1365,15 @@ def _load_node_config():
         current = parent
 
 
+def _dut_id_arg(value):
+    """argparse type for --dut-id: a valid DUT ID, or "" for none."""
+    if value == "" or valid_dut_id(value):
+        return value
+    raise argparse.ArgumentTypeError(
+        "%r is not a valid DUT ID: use 1-%d of A-Z a-z 0-9 . _ : -, or \"\" for "
+        "none" % (value, DUT_ID_MAX))
+
+
 def main():
     """Command-line entry point: decode one capture or forward monitor events.
 
@@ -1232,15 +1410,32 @@ def main():
     p.add_argument("--sigrok",
                    default=(config.get("SIGROK_CLI") or "sigrok-cli") if config else "sigrok-cli",
                    help="sigrok-cli command (default %(default)s)")
+    p.add_argument("--node-id", dest="node_id",
+                   help="node_id of every event (default: NODE_NAME in node.conf, "
+                        "then %s); empty leaves it out" % DEFAULT_NODE_ID)
+    p.add_argument("--dut-id", dest="dut_id", type=_dut_id_arg,
+                   help="dut_id of every event (default: DUT_ID in node.conf); "
+                        "\"\" for none. A burst's sidecar overrides this")
     p.add_argument("--print", action="store_true", dest="print_docs",
                    help="also print the documents")
     opts = p.parse_args()
+
+    if opts.node_id is None:
+        opts.node_id = (config.get("NODE_NAME") if config else
+                        os.environ.get("NODE_NAME") or DEFAULT_NODE_ID)
+    if opts.dut_id is None:
+        opts.dut_id = (config.get("DUT_ID") if config else
+                       os.environ.get("DUT_ID", ""))
+        if opts.dut_id and not valid_dut_id(opts.dut_id):
+            p.error("DUT_ID %r in the environment or node.conf is not a valid DUT "
+                    "ID: use 1-%d of A-Z a-z 0-9 . _ : -" % (opts.dut_id, DUT_ID_MAX))
 
     if not opts.capture and not opts.ship:
         p.error("give a capture, or --ship DIR")
     if opts.capture and opts.ship:
         p.error("give a capture or --ship DIR, not both")
     opts.current_file = opts.capture or opts.ship
+    opts.session_id = session_id_for(opts.capture or opts.ship)
 
     if not 0 <= opts.channel <= 7:
         p.error("--channel must be 0-7")

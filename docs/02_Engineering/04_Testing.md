@@ -76,7 +76,7 @@ C tests, in `node/capture/tests/unit/`:
 | `test_util` | `src/util.c`: SI number parsing, clock dividers, clock helpers |
 | `test_idle` | `src/idle.c`: activity scan on packed words |
 | `test_burst` | `src/burst.c`: the monitor-mode burst state machine |
-| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, that any well-formed http or https Fluent Bit URL turns forwarding on whatever its path, that a URL with a query, fragment, other scheme, empty host, credentials, whitespace, a bad port or a length past the 1024-byte buffer is refused, and how `node.conf` duplicate and overlong lines are read |
+| `test_record` | `src/record.c` and `src/shipper.c`: continuous and monitor recording, index and sidecar files, that any well-formed http or https Fluent Bit URL turns forwarding on whatever its path, that a URL with a query, fragment, other scheme, empty host, credentials, whitespace, a bad port or a length past the 1024-byte buffer is refused, how `node.conf` duplicate and overlong lines are read, and the DUT ID: 1 to 64 valid characters accepted and 65 or one needing JSON escaping refused, `dut_id` written to every sidecar, `index.json` and the `--out` `.meta.json`, and `""` written when none was given |
 
 `test_record` compiles `record.c` and `shipper.c` directly and replaces
 `capture_stream()` with a stub that feeds synthetic periods. The header
@@ -90,6 +90,23 @@ Python tests:
 | `test_web_args` | `node/capture/tools/web_ui/tests/test_args.py` |
 | `test_sr2es` | `node/exporter/tests/test_sr2es.py` |
 | `test_node_config` | `node/lib/tests/test_node_config.py` |
+
+What the Python tests check about event identity:
+
+- `test_web_args`: a valid DUT ID becomes `--dut-id`, an empty field passes
+  nothing, and an invalid one is refused.
+- `test_sr2es`: `node_id`, `session_id` and `dut_id` are top level and in
+  order, and empty ones are left out; `session_id` comes from the path (a
+  session folder, a `burst-NNNN.sr` in it, a standalone `.sr`); the sidecar's
+  `dut_id` wins over `--dut-id`, a recorded `""` is not filled in from a later
+  `DUT_ID`, an invalid sidecar value is an error, and `index.json` is used
+  when there are no sidecars; `--node-id` and `--dut-id` override `node.conf`
+  and the environment, and a bad `DUT_ID` is a usage error; `psf.event_id`
+  covers the identity fields, is stable and is the last key in `psf`; a legacy
+  top-level `event_id` moves into `psf` keeping its value, and an event without
+  one gets one in `psf`.
+- `test_node_config`: `DUT_ID` defaults to empty and is read from `node.conf`,
+  then the environment.
 
 ### Run
 
@@ -158,6 +175,12 @@ The tests:
 | `test_pipeline` | every case in `expected/*.bursts`: burst start, first edge and end, sample for sample |
 | `test_decode_raw` | `two_bursts.sr` gives one RAW document, timestamped at its first edge, equal to `expected/two_bursts.docs.json` |
 | `test_decode_uart` | `uart_hello.sr` decodes to one document with payload `hello`, equal to `expected/uart_hello.docs.json`; `all_idle.sr` decodes to nothing and `sr2es` exits 1 |
+
+Both decode tests run `sr2es` with `--node-id test-node` and `--dut-id=`, so a
+developer's own `node.conf` or environment cannot change the documents. Each
+expected document has `node_id` `test-node`, `session_id` set to the sample's
+file name (`uart_hello.sr`, `two_bursts.sr`), no `dut_id`, no top-level
+`event_id`, and a `psf.event_id` that the expected file pins.
 
 `test_pipeline` feeds the samples to the idle scan and the burst state machine
 period by period, as `src/record.c` does. The two `two_bursts` cases put a quiet

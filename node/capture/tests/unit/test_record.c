@@ -192,6 +192,7 @@ int main(void)
         CHECK(strstr(index, "\"clock_synchronised\":") != NULL);
         CHECK(strstr(index, "\"edges\": 0,") == NULL);               /* it did move */
         CHECK(strstr(index, "\"shipped\"") == NULL);                 /* nothing ships it */
+        CHECK(strstr(index, "\"dut_id\": \"\",") != NULL);              /* none given */
         free(index);
     }
 
@@ -300,8 +301,61 @@ int main(void)
         CHECK(strstr(index, "\"protocol\": \"uart\"") != NULL);
         CHECK(strstr(index, "\"decode_channel\": 0") != NULL);
         CHECK(strstr(index, "\"baud\": 115200") != NULL);
+        CHECK(strstr(index, "\"dut_id\": \"\",") != NULL);
         free(index);
     }
+    rm_dir(dir);
+
+    /* --- a DUT ID is recorded in every sidecar and in index.json ---------- */
+    CHECK(record_dut_id_is_valid("bench-dut_01:A.b"));
+    CHECK(record_dut_id_is_valid("x"));
+    CHECK(!record_dut_id_is_valid(""));
+    CHECK(!record_dut_id_is_valid(NULL));
+    CHECK(!record_dut_id_is_valid("has space"));
+    CHECK(!record_dut_id_is_valid("quote\""));
+    CHECK(!record_dut_id_is_valid("slash/no"));
+    {
+        char id[RECORD_DUT_ID_MAX + 2];
+
+        memset(id, 'a', sizeof(id) - 1);
+        id[RECORD_DUT_ID_MAX] = '\0';
+        CHECK(record_dut_id_is_valid(id));              /* 64 characters */
+        id[RECORD_DUT_ID_MAX] = 'a';
+        id[RECORD_DUT_ID_MAX + 1] = '\0';
+        CHECK(!record_dut_id_is_valid(id));             /* 65 */
+    }
+
+    memcpy(dir, dir_template, sizeof(dir));
+    CHECK(mkdtemp(dir) != NULL);
+    opts.monitor_dir = dir;
+    opts.dut_id = "bench-dut_01:A.b";
+    g_pattern = "..x..x..";
+    CHECK(record_run((PIO)0, &cfg, &opts, &st, &sres) == 0);
+    CHECK(st.bursts == 2);
+    snprintf(path, sizeof(path), "%s/burst-0002.sr.meta.json", dir);
+    index = slurp(path, NULL);
+    CHECK(index != NULL);
+    if (index) {
+        CHECK(strstr(index, "\"dut_id\": \"bench-dut_01:A.b\",") != NULL);
+        free(index);
+    }
+    snprintf(path, sizeof(path), "%s/index.json", dir);
+    index = slurp(path, NULL);
+    CHECK(index != NULL);
+    if (index) {
+        CHECK(strstr(index, "\"dut_id\": \"bench-dut_01:A.b\",") != NULL);
+        free(index);
+    }
+    rm_dir(dir);
+
+    /* An ID that would need escaping in JSON is refused before anything runs. */
+    memcpy(dir, dir_template, sizeof(dir));
+    CHECK(mkdtemp(dir) != NULL);
+    opts.monitor_dir = dir;
+    opts.dut_id = "bad\"id";
+    CHECK(record_run((PIO)0, &cfg, &opts, &st, &sres) == -1);
+    CHECK(count_files(dir, "burst") == 0);
+    opts.dut_id = NULL;
     opts.protocol = NULL;
     opts.baud = 0;
 
@@ -400,8 +454,39 @@ int main(void)
         fputs("# nothing here\nSIGROK_CLI=sigrok-cli\n", f);
         fclose(f);
         CHECK(shipper_config_url(conf, url, sizeof(url)) == 0);
+
+        /* The same reader serves any key: DUT_ID here, last line wins, and
+           another key's lines are left alone. */
+        f = fopen(conf, "w");
+        CHECK(f != NULL);
+        fputs("DUT_ID=first-dut\n", f);
+        fputs("FLUENT_BIT_URL=http://only.example:9880/\n", f);
+        fputs("  DUT_ID = 'last-dut'  \n", f);
+        fputs("# DUT_ID=commented-out\n", f);
+        fclose(f);
+        CHECK(node_conf_value(conf, "DUT_ID", url, sizeof(url)) == 1);
+        CHECK(strcmp(url, "last-dut") == 0);
+        CHECK(shipper_config_url(conf, url, sizeof(url)) == 1);
+        CHECK(strcmp(url, "http://only.example:9880/") == 0);
+        CHECK(node_conf_value(conf, "NODE_NAME", url, sizeof(url)) == 0 && !url[0]);
+        {
+            char small[8];
+
+            /* "last-dut" needs 9 bytes: too long is reported, never cut. */
+            CHECK(node_conf_value(conf, "DUT_ID", small, sizeof(small)) == -1);
+            CHECK(small[0] == '\0');
+        }
+
+        /* An empty last line wins over an older value. */
+        f = fopen(conf, "a");
+        CHECK(f != NULL);
+        fputs("DUT_ID=\n", f);
+        fclose(f);
+        CHECK(node_conf_value(conf, "DUT_ID", url, sizeof(url)) == 1 && !url[0]);
+
         unlink(conf);
         CHECK(shipper_config_url(conf, url, sizeof(url)) == 0);
+        CHECK(node_conf_value(conf, "DUT_ID", url, sizeof(url)) == 0);
     }
     rm_dir(dir);
 
@@ -421,6 +506,30 @@ int main(void)
     CHECK(st.samples < 8 * PERIOD_SAMPLES);     /* stopped early */
     CHECK(st.written > 0 && st.written < st.samples);   /* the wait was not written */
     CHECK(stat(out, &fst) == 0 && fst.st_size > 0);
+    unlink(out);
+
+    /* --- continuous: the <out>.meta.json sidecar carries the DUT ID too --- */
+    memset(&opts, 0, sizeof(opts));
+    opts.out_path = out;
+    opts.dut_id = "dut-7";
+    g_pattern = "..x..";
+    CHECK(record_run((PIO)0, &cfg, &opts, &st, &sres) == 0);
+    snprintf(path, sizeof(path), "%s.meta.json", out);
+    index = slurp(path, NULL);
+    CHECK(index != NULL);
+    if (index) {
+        CHECK(strstr(index, "\"dut_id\": \"dut-7\",") != NULL);
+        free(index);
+    }
+    opts.dut_id = NULL;
+    CHECK(record_run((PIO)0, &cfg, &opts, &st, &sres) == 0);
+    index = slurp(path, NULL);
+    CHECK(index != NULL);
+    if (index) {
+        CHECK(strstr(index, "\"dut_id\": \"\",") != NULL);
+        free(index);
+    }
+    unlink(path);
     unlink(out);
 
     /* --- caps ------------------------------------------------------------ */

@@ -75,7 +75,7 @@ files. If one logical message is being cut in half, raise `--gap`.
 pi5la --rate RATE --monitor DIR [--gap T] [--pre T] [--post T] [--dma-buf BYTES]
       [--channels N] [--base-gpio G] [--silence-timeout T]
       [--fluent-bit-url URL] [--protocol P] [--decode-channel N]
-      [--baud N] [--uart-type S] [--port S] [--sr2es PATH]
+      [--baud N] [--uart-type S] [--port S] [--dut-id ID] [--sr2es PATH]
 ```
 
 | Flag | Default | Meaning |
@@ -89,6 +89,7 @@ pi5la --rate RATE --monitor DIR [--gap T] [--pre T] [--post T] [--dma-buf BYTES]
 | `--base-gpio G` | `2` | First capture GPIO; pins are consecutive (`base+k` = channel `k`). |
 | `--silence-timeout T` | off | Wait for the first change, then **stop the whole session** once quiet this long. Rarely what monitoring wants: leave it off to keep recording. Must be ≥ `--gap` (checked at startup). |
 | `--rate RATE` | — (required) | Sample rate, `k` or `M` suffix. |
+| `--dut-id ID` | `DUT_ID` (environment, then `node.conf`) | Device under test ID, recorded in `index.json` and every sidecar and sent as `dut_id`. 1 to 64 letters, digits or `. _ : -`; `--dut-id=` means none for this run. |
 
 Durations accept `ms`, `s` and `m` suffixes (`500ms`, `2s`, `1.5m`); no suffix
 means seconds; the value must be > 0.
@@ -96,7 +97,7 @@ means seconds; the value must be > 0.
 **Silence, gap and size are checked once per DMA period**, so any stop can lag
 by up to one period.
 
-The `--es-*` flags are described in §9.
+The forwarding flags are described in §9.
 
 ---
 
@@ -128,6 +129,7 @@ gigabytes of unchanging bytes.
   "started": 1789986303.512345,
   "started_ns": 1789986303512345678,
   "protocol": "uart",
+  "dut_id": "router-01",
   "gap_s": 0.1, "pre_s": 0.01, "post_s": 0.05,
   "bursts": [
     { "file": "burst-0001.sr", "start_sample": 20018, "samples": 121552,
@@ -154,6 +156,7 @@ is complete and safe to decode**. A shipper keys off this file, never off
   "first_edge_time_ns": 1789986306522345678,
   "duration_s": 0.060776, "gap_before_s": 2.99,
   "protocol": "uart", "decode_channel": 0, "baud": 115200,
+  "dut_id": "router-01",
   "edges": 214, "active_channels": [0],
   "clock_synchronised": true, "clock_max_error_us": 1234,
   "clock_drift_ns": -41200, "clock_source": "CLOCK_REALTIME",
@@ -179,6 +182,7 @@ Full field list (from `write_burst_meta`, `src/record.c`):
 | `protocol` | Declared protocol (`uart`, `raw`, …) |
 | `decode_channel` | Present only when applicable (≥ 0) |
 | `baud` | Present only when the protocol has a baud rate |
+| `dut_id` | Device under test ID for the run, `""` when none was given. Always written, so a resend keeps the DUT ID the burst was captured with (D-29) |
 | `edges` | Total edges counted in the burst (protocol-blind) |
 | `active_channels` | List of channels that actually changed (protocol-blind) |
 | `clock_synchronised` | From `adjtimex(2)`: was anything (NTP) steering the clock? |
@@ -318,10 +322,13 @@ time after the line falls quiet, plus the DMA period fill time from §6.
   exponential backoff on connection errors and HTTP 408, 425, 429 and 5xx. If
   any request still fails, or Fluent Bit rejects one, the `.sr`, `.ndjson` and
   sidecar remain, and a later sweep sends the whole burst again.
-- **Stable event IDs make resends idempotent.** Each event has an `event_id`.
-  The Core Fluent Bit config uses it as Elasticsearch `_id` with the `index`
-  operation, so sending a batch again after Fluent Bit accepted it overwrites
-  the same documents instead of adding duplicates.
+- **Resends are not idempotent.** Each event has a stable `psf.event_id`, the
+  same every time the burst is decoded, because `session_id` comes from the
+  folder name and `dut_id` from the sidecar. Core's Fluent Bit does not use it
+  as `_id`: Elasticsearch generates one, so sending a burst again after Fluent
+  Bit accepted part of it stores those events twice. The copies share their
+  `psf.event_id`, which is how Core finds them
+  ([D-29](decisions.md#d-29-event-identity-fields-and-event_id-inside-psf)).
 - **A successful HTTP response is the acknowledgement.** Once every request
   for a burst gets a 2xx answer from Fluent Bit, its `.sr` and
   `.ndjson` go, and the sidecar is kept as the tombstone (`"shipped": true`).
