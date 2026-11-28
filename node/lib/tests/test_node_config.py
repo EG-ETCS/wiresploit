@@ -103,16 +103,23 @@ class TestPaths(unittest.TestCase):
         self.assertEqual(config.get_pi5la_bin(), os.path.join(root, "bin", "pi5la"))
 
 
-class TestCredentials(unittest.TestCase):
-    def test_exported_only_where_unset(self):
+class TestFluentBitConfig(unittest.TestCase):
+    def test_environment_overrides_config_file(self):
         tmp = tempfile.mkdtemp()
         try:
-            root = make_node(tmp, "ES_API_KEY=from-file\nES_USER=file-user\n")
-            environ = {"ES_USER": "env-user"}
-            node_config.load_config(root, environ=environ).export_es_credentials(environ)
-            self.assertEqual(environ["ES_API_KEY"], "from-file")
-            self.assertEqual(environ["ES_USER"], "env-user")
-            self.assertNotIn("ES_PASSWORD", environ)
+            root = make_node(tmp, "FLUENT_BIT_URL=http://file-host:8888/wiresploit\n")
+            config = node_config.load_config(
+                root, environ={"FLUENT_BIT_URL": "http://env-host:8888/wiresploit"})
+            self.assertEqual(config.get("FLUENT_BIT_URL"),
+                             "http://env-host:8888/wiresploit")
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_missing_fluent_bit_url_is_disabled_by_default(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            config = node_config.load_config(make_node(tmp), environ={})
+            self.assertEqual(config.get("FLUENT_BIT_URL"), "")
         finally:
             shutil.rmtree(tmp)
 

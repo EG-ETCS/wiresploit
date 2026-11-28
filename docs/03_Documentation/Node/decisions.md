@@ -129,6 +129,8 @@ say something new: add a new one that replaces it, and mark the old one
 
 ### D-13. Elasticsearch export with `sr2es.py`, standard library only
 
+- **Status:** Replaced by D-26.
+
 - **Decision:** `sr2es.py` decodes a capture with sigrok-cli, groups bytes into
   messages by idle gap, and writes bulk NDJSON for the `wiresploit-poc1` index,
   uploading when `--es-url` is given. Wall-clock time comes from the per-burst
@@ -141,6 +143,8 @@ say something new: add a new one that replaces it, and mark the old one
 - **Date:** 2026-09-21.
 
 ### D-14. Live shipping: one shipper, disk is the queue
+
+- **Status:** Replaced by D-26.
 
 - **Decision:** `--es-url` makes `record.c` spawn `sr2es --ship DIR` as each burst
   closes (`src/shipper.c`, `posix_spawn`, its own session), never waited for
@@ -266,4 +270,26 @@ say something new: add a new one that replaces it, and mark the old one
 - **Why:** they are private-range or VPN addresses, of no use outside the
   team's network; rewriting shared history would break everyone's clones. They
   are removed from the current tree.
+- **Date:** 2026-11-28.
+
+### D-26. Nodes forward events through Core-side Fluent Bit
+
+- **Decision:** Fluent Bit runs on the Core PC. Raspberry Pi Nodes send each
+  decoded event to its HTTP input using `FLUENT_BIT_URL`, set in `node.conf`
+  and overridable by the environment or `--fluent-bit-url`. Fluent Bit uses a
+  persistent filesystem queue with full synchronization, unlimited retries,
+  and a rejected-chunk directory. Its Elasticsearch output uses `event_id` as
+  `_id` with the `index` operation. The Core output remains disabled until the
+  ingestion endpoint and acknowledgement contract are defined. `sr2es.py`
+  emits UTC ISO 8601 timestamps with zero-padded date/time fields and nine
+  fractional digits, and rejects invalid timestamps before forwarding.
+- **Why:** Pi Nodes should not hold Elasticsearch configuration or credentials;
+  durable buffering and retry belong on the Core PC, and stable IDs make a
+  replay after partial acceptance idempotent.
+- **Delivery acknowledgement:** a successful HTTP response from Fluent Bit
+  acknowledges input acceptance. The exporter keeps the local `.sr` and
+  `.ndjson` until every event in the burst has a successful response. Fluent
+  Bit then owns downstream retries. Chunks it classifies as unrecoverable are
+  retained for investigation; other failures remain in its queue and retry
+  indefinitely.
 - **Date:** 2026-11-28.

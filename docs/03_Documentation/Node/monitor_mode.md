@@ -74,8 +74,8 @@ files. If one logical message is being cut in half, raise `--gap`.
 ```
 pi5la --rate RATE --monitor DIR [--gap T] [--pre T] [--post T] [--dma-buf BYTES]
       [--channels N] [--base-gpio G] [--silence-timeout T]
-      [--es-url URL [--es-index IDX] [--protocol P] [--decode-channel N]
-                    [--baud N] [--uart-type S] [--port S] [--insecure] [--sr2es PATH]]
+      [--fluent-bit-url URL] [--protocol P] [--decode-channel N]
+      [--baud N] [--uart-type S] [--port S] [--sr2es PATH]
 ```
 
 | Flag | Default | Meaning |
@@ -187,7 +187,7 @@ Full field list (from `write_burst_meta`, `src/record.c`):
 | `clock_source` | Always `CLOCK_REALTIME` |
 | `written_by` | `"pi5la"` |
 
-When live shipping confirms an upload, `sr2es` adds `"shipped": true` to the
+When Fluent Bit accepts forwarding, `sr2es` adds `"shipped": true` to the
 sidecar (§9); pi5la itself never writes that field.
 
 Continuous mode (`--out`) writes the matching single sidecar `<out>.meta.json`.
@@ -272,56 +272,60 @@ inputs to GND.
 
 ---
 
-## 9. Live shipping to Elasticsearch
+## 9. Live forwarding to Fluent Bit
 
-Optional. Waiting for a monitor session to end before anything reaches the
-database is no good for a bus you are watching for hours. With `--es-url`, pi5la
-hands each burst to `sr2es` the moment it closes:
+Optional. Each Raspberry Pi Node forwards events to Fluent Bit running on the
+Core PC. The URL is set in `<install_dir>/node.conf` or overridden through the
+environment; a CLI flag overrides both:
+
+```ini
+FLUENT_BIT_URL=http://<core-host>:8888/wiresploit.events
+```
 
 ```bash
-export ES_USER ES_PASSWORD          # or ES_API_KEY, or set them in node.conf; never on argv
+# Equivalent command-line override for one run.
 pi5la --rate 2M --monitor <install_dir>/captures/mon1 \
-      --es-url https://es.example:9200 --es-index bus-traffic \
+      --fluent-bit-url "http://<core-host>:8888/wiresploit.events" \
       --protocol uart --decode-channel 0 --baud 115200
 ```
 
-A message is in the index about `--gap` + `--post` + decode time after the line
-falls quiet (roughly a second at the defaults, plus the DMA period fill time
-from §6), rather than whenever the run is stopped.
+A message reaches Fluent Bit after `--gap` + `--post` + decode and forwarding
+time after the line falls quiet, plus the DMA period fill time from §6.
 
-- **Nothing slow runs in the capture path.** Decoding and uploading always
-  happen in a separate process (`sr2es --ship DIR`, started by `src/shipper.c`
-  with `posix_spawn`), never inside the capture loop: a `sigrok-cli` run or a
-  stalled POST there would overrun the four-period DMA ring and drop samples.
+- **Nothing slow runs in the capture path.** Decoding and HTTP forwarding run
+  in a separate `sr2es --ship DIR` process, started by `src/shipper.c` with
+  `posix_spawn`. A slow decoder or connection never blocks the capture loop.
 - **One shipper at a time.** A burst that closes while one is still working is
   left on disk, counted as `ship_deferred`; the next sweep finds it. There is no
   queue to lose: what is on disk *is* the work list.
-- **A failed upload is retried.** The NDJSON is written before the upload, so a
-  cluster that was down comes back to find its backlog waiting, and the next
-  burst's shipper sends it. Nothing already decoded is decoded again.
-- **Confirmed data is deleted.** Once the cluster accepts a burst, its `.sr` and
+- **Retries preserve local files.** The exporter retries transient connection
+  failures with backoff. If forwarding still fails or Fluent Bit rejects an
+  event, the `.sr`, `.ndjson` and sidecar remain for another sweep.
+- **Stable event IDs make retries idempotent.** Each event has an `event_id`.
+  The Core Fluent Bit config uses it as Elasticsearch `_id` with the `index`
+  operation, so retrying an accepted event does not add a duplicate document.
+- **A successful HTTP response is the acknowledgement.** Once every event in
+  a burst receives a 2xx response from Fluent Bit, its `.sr` and
   `.ndjson` go, and the sidecar is kept as the tombstone (`"shipped": true`).
-  `--protocol raw` is the exception: its document carries no payload, so the
+  `--protocol raw` is the exception: its event carries no payload, so the
   `.sr` is the only copy of the waveform and stays.
-- **Credentials are never on the command line or in a form.** `ES_API_KEY`, or
-  `ES_USER` and `ES_PASSWORD`, come from the environment or from `node.conf`;
-  the environment wins. `sr2es` inherits pi5la's environment and also loads
-  `node.conf` from its own location, filling in only what the environment
-  lacks.
+- **Fluent Bit buffers downstream delivery.** Its queue uses a persistent
+  filesystem volume and full synchronization, retries outputs without a limit,
+  and retains chunks it classifies as unrecoverable for investigation. Other
+  errors can remain in the queue until they are corrected.
 
 Flags:
 
-- `--protocol uart`: one document per decoded UART message.
-  `--protocol raw`: one document per burst, no decoder.
-- `--es-index` picks the index; `--decode-channel` and `--baud` configure the
+- `--protocol uart`: one event per decoded UART message.
+  `--protocol raw`: one event per burst, no decoder.
+- `--decode-channel` and `--baud` configure the
   decoder.
 - `--uart-type` (default `TTL-3V3`) and `--port` (default `chN`) label the line.
-- `--insecure` skips TLS verification; `--sr2es PATH` overrides the script.
+- `--fluent-bit-url` overrides `FLUENT_BIT_URL`; `--sr2es PATH` overrides the script.
 
-You can also ship a folder after the fact: `sr2es --ship DIR`. Its `--es-url`
-and `--sigrok` default to `ES_URL` and `SIGROK_CLI` in `node.conf`. The document
-shape is described in the
-[capture guide](capture_guide.md#sending-captures-to-elasticsearch).
+You can retry a folder after the fact with `sr2es --ship DIR`. The Core output
+is disabled until its ingestion endpoint and acknowledgement contract are
+defined. See the [Core Fluent Bit guide](../Core/fluent_bit.md).
 
 ---
 

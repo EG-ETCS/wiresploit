@@ -23,6 +23,7 @@ CLAUDE.local.md
 node/node.conf
 node/.deploy.conf
 node/captures/
+core/fluent-bit/.env
 
 # Claude Code subagent worktrees
 .claude/worktrees/

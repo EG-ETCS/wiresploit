@@ -2,6 +2,7 @@
 #include "shipper.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,103 @@
 #include <unistd.h>
 
 #define SHIP_MAX_ARGS 32
+
+static char *trim(char *text)
+{
+    char *end;
+
+    while (*text == ' ' || *text == '\t' || *text == '\r' || *text == '\n')
+        text++;
+    end = text + strlen(text);
+    while (end > text && (end[-1] == ' ' || end[-1] == '\t' ||
+                          end[-1] == '\r' || end[-1] == '\n'))
+        *--end = '\0';
+    return text;
+}
+
+/* Read FLUENT_BIT_URL from the Node root next to the running binary. */
+static int config_fluent_bit_url(char *url, size_t size)
+{
+    char exe[PATH_MAX], root[PATH_MAX], marker[PATH_MAX], config[PATH_MAX];
+    ssize_t length;
+    char *slash;
+    FILE *file;
+    char line[2048];
+
+    length = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (length <= 0 || (size_t)length >= sizeof(exe) - 1)
+        return 0;
+    exe[length] = '\0';
+    slash = strrchr(exe, '/');
+    if (!slash)
+        return 0;
+    *slash = '\0';
+    snprintf(root, sizeof(root), "%s", exe);
+
+    while (true) {
+        snprintf(marker, sizeof(marker), "%s/node.conf.example", root);
+        if (access(marker, R_OK) == 0)
+            break;
+        slash = strrchr(root, '/');
+        if (!slash || slash == root)
+            return 0;
+        *slash = '\0';
+    }
+
+    snprintf(config, sizeof(config), "%s/node.conf", root);
+    file = fopen(config, "r");
+    if (!file)
+        return 0;
+    while (fgets(line, sizeof(line), file)) {
+        char *key = trim(line);
+        char *equals;
+        char *value;
+        size_t value_len;
+
+        if (!*key || *key == '#')
+            continue;
+        equals = strchr(key, '=');
+        if (!equals)
+            continue;
+        *equals = '\0';
+        if (strcmp(trim(key), "FLUENT_BIT_URL"))
+            continue;
+        value = trim(equals + 1);
+        value_len = strlen(value);
+        if (value_len >= 2 &&
+            ((value[0] == '\'' && value[value_len - 1] == '\'') ||
+             (value[0] == '"' && value[value_len - 1] == '"'))) {
+            value[value_len - 1] = '\0';
+            value++;
+        }
+        snprintf(url, size, "%s", trim(value));
+        fclose(file);
+        return 1;
+    }
+    fclose(file);
+    return 0;
+}
+
+/* Resolve the URL once, outside the capture hot path. */
+static bool resolve_fluent_bit_url(shipper_t *s)
+{
+    const char *configured = s->opts->fluent_bit_url;
+
+    if (configured) {
+        if (!configured[0])
+            return false;
+    } else {
+        configured = getenv("FLUENT_BIT_URL");
+        if (!configured || !configured[0]) {
+            if (!config_fluent_bit_url(s->fluent_bit_url,
+                                       sizeof(s->fluent_bit_url)))
+                return false;
+            return s->fluent_bit_url[0] != '\0';
+        }
+    }
+    snprintf(s->fluent_bit_url, sizeof(s->fluent_bit_url), "%s", configured);
+    return true;
+}
 
 extern char **environ;
 
@@ -71,18 +169,19 @@ int shipper_init(shipper_t *s, const record_opts_t *opts, record_stats_t *stats,
         s->deferred = &stats->ship_deferred;
     }
 
-    if (!opts->es_url || !opts->es_url[0])
+    if (!opts->monitor_dir)
         return 0;
-    if (!opts->monitor_dir) {
-        fprintf(stderr, "shipper: live shipping needs --monitor\n");
-        return -1;
+    if (!resolve_fluent_bit_url(s)) {
+        fprintf(stderr, "shipper: FLUENT_BIT_URL is not configured; bursts will stay on disk\n");
+        return 0;
     }
     if (resolve_script(s))
         return -1;
 
     snprintf(s->dir, sizeof(s->dir), "%s", opts->monitor_dir);
     s->enabled = true;
-    fprintf(stderr, "shipping each burst with %s -> %s\n", s->script, opts->es_url);
+    fprintf(stderr, "forwarding each burst with %s -> Fluent Bit %s\n",
+            s->script, s->fluent_bit_url);
     return 0;
 }
 
@@ -134,8 +233,7 @@ static void spawn(shipper_t *s)
     add_arg(argv, &n, "--ship");
     add_arg(argv, &n, s->dir);
     add_pair(argv, &n, "--protocol", o->protocol);
-    add_pair(argv, &n, "--es-url", o->es_url);
-    add_pair(argv, &n, "--index", o->es_index);
+    add_pair(argv, &n, "--fluent-bit-url", s->fluent_bit_url);
     add_pair(argv, &n, "--uart-type", o->uart_type);
     add_pair(argv, &n, "--port", o->port);
     snprintf(gpio, sizeof(gpio), "%u", s->base_gpio);
@@ -148,18 +246,11 @@ static void spawn(shipper_t *s)
         snprintf(baud, sizeof(baud), "%u", o->baud);
         add_pair(argv, &n, "--baud", baud);
     }
-    if (o->insecure)
-        add_arg(argv, &n, "--insecure");
     argv[n] = NULL;
-
-    /*
-     * Credentials are never passed on the command line: ES_API_KEY, or ES_USER
-     * and ES_PASSWORD, are inherited from the environment.
-     */
     posix_spawn_file_actions_init(&fa);
     posix_spawnattr_init(&attr);
 #ifdef POSIX_SPAWN_SETSID
-    /* Its own session, so Ctrl-C on pi5la cannot kill an upload in flight. */
+    /* Its own session, so Ctrl-C on pi5la cannot kill a request in flight. */
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
 #endif
 #if defined(__GLIBC__) && defined(__GLIBC_PREREQ)
