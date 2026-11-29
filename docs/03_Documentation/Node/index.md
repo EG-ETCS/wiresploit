@@ -22,6 +22,10 @@ two functions:
 
 ## Pages
 
+New to the Node? Start with the
+[onboarding guide](../../onboarding/index.html): the codebase map, how the
+capture path works and why, and how to write, test and merge a change.
+
 | Page | What it covers |
 |---|---|
 | [Capture guide](capture_guide.md) | Build, install on a Pi, usage, Fluent Bit forwarding, the capture test page, design notes |

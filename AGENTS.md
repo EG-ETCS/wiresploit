@@ -5,6 +5,7 @@ the Wiresploit repo. Any tool that reads `AGENTS.md` picks this file up. It is
 kept short on purpose: the details live in the pages it links to.
 
 Read this file first, then the `AGENTS.md` of the component you are changing.
+New to the Node? Start with the onboarding guide, `docs/onboarding/index.html`.
 
 ## What Wiresploit is
 
@@ -33,6 +34,7 @@ It has two kinds of part:
 | `docs/01_Requirements/` | BRD, system requirements, System Architecture. BR IDs come from here |
 | `docs/02_Engineering/` | Coding rules, design system, agent context, testing |
 | `docs/03_Documentation/Node/` | Node docs: capture guide, monitor mode, findings, decisions |
+| `docs/onboarding/` | Node onboarding guide for new team members: one HTML page with diagrams |
 | `node/` | Node code. Read `node/AGENTS.md` before changing it |
 | `node/capture/` | Capture function: the pi5la C core, its tools and the local test page |
 | `node/exporter/` | `sr2es.py`: decodes captures and forwards events to Fluent Bit |
