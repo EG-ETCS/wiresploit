@@ -212,6 +212,32 @@ int main(void)
     CHECK(stat(path, &fst) != 0);
     rm_dir(dir);
 
+    /* Both maps must follow each burst and the shared session index. */
+    memcpy(dir, dir_template, sizeof(dir));
+    CHECK(mkdtemp(dir) != NULL);
+    opts.protocol = RECORD_PROTOCOL_UART_SPI;
+    opts.decode_channel = 0;
+    opts.baud = 115200;
+    opts.spi = (record_spi_t){.clk = 1, .mosi = 2, .miso = -1, .cs = 3,
+                              .mode = 3, .lsb_first = true};
+    CHECK(record_run((PIO)0, &cfg, &opts, &st, &sres) == 0);
+    const char *spi_metadata = "\"spi\": {\"clk\": 1, \"mode\": 3, "
+                               "\"bitorder\": \"lsb-first\", \"cs_polarity\": "
+                               "\"active-low\", \"mosi\": 2, \"cs\": 3}";
+    const char *spi_paths[] = {"index.json", "burst-0001.sr.meta.json"};
+    for (size_t i = 0; i < sizeof(spi_paths) / sizeof(spi_paths[0]); i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, spi_paths[i]);
+        index = slurp(path, NULL);
+        CHECK(index && strstr(index, spi_metadata));
+        CHECK(index && strstr(index, "\"protocol\": \"uart-spi\""));
+        CHECK(index && strstr(index, "\"decode_channel\": 0"));
+        CHECK(index && strstr(index, "\"baud\": 115200"));
+        free(index);
+    }
+    rm_dir(dir);
+    opts.protocol = NULL;
+    opts.baud = 0;
+
     /*
      * One DMA period is much larger than the gap, so activity has to be
      * scanned in chunks: two bursts inside a single period must still come out

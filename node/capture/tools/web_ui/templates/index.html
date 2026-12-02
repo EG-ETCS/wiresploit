@@ -51,20 +51,11 @@
     <legend class="sr-only">Monitor settings</legend>
 
     <div class="group">
-      <div class="eyebrow">Presets</div>
-      <div class="presets">
-        <button type="button" class="preset" data-preset="uart">UART 115200</button>
-        <button type="button" class="preset" data-preset="i2c">I²C 400k</button>
-        <button type="button" class="preset" data-preset="spi">SPI 5 MHz</button>
-      </div>
-    </div>
-
-    <div class="group">
       <div class="eyebrow">Signal</div>
-      <label class="field">Sample rate <input name="rate" value="2M" required spellcheck="false"></label>
+      <label class="field">Sample rate <input name="rate" value="4M" required spellcheck="false"></label>
       <div class="pair">
         <label class="field">Channels
-          <select name="channels"><option>8</option><option>4</option><option>2</option><option>1</option></select>
+          <select name="channels"><option>8</option><option>4</option></select>
         </label>
         <label class="field">Base GPIO <input name="base_gpio" value="2" inputmode="numeric"></label>
       </div>
@@ -105,34 +96,42 @@
     </div>
 
     <div class="group">
-      <div class="eyebrow">Forwarding</div>
-      <label class="switch">
-        <input type="checkbox" name="ship" id="ship-toggle">
-        <span class="track" aria-hidden="true"></span>
-        Send each burst to Fluent Bit
-      </label>
-      <div id="ship-fields" class="ship-fields">
-        <label class="field">Bus protocol
-          <select name="ship_protocol" id="ship-protocol">
-            <option value="uart">UART, decoded to messages</option>
-            <option value="raw">Raw, no decoding</option>
-          </select>
-        </label>
-        <div class="pair s-uart">
-          <label class="field">Decode channel <input name="decode_channel" value="0" inputmode="numeric"></label>
-          <label class="field">Baud rate <input name="baud" value="115200" inputmode="numeric"></label>
-        </div>
-        <label class="field s-uart">Line type <input name="uart_type" placeholder="TTL-3V3" spellcheck="false"></label>
-        <p id="ship-note" class="hint"></p>
-        <p id="forwarding-error" class="field-error" hidden></p>
+      <div class="eyebrow">UART</div>
+      <div class="pair">
+        <label class="field">RX channel <input name="decode_channel" value="0" inputmode="numeric"></label>
+        <label class="field">Baud rate <input name="baud" value="115200" inputmode="numeric"></label>
       </div>
+      <label class="field">Line type <input name="uart_type" placeholder="TTL-3V3" spellcheck="false"></label>
+    </div>
+
+    <div class="group">
+      <div class="eyebrow">SPI</div>
+      <div class="pair">
+        <label class="field">Clock channel <input name="spi_clk" value="1" inputmode="numeric"></label>
+        <label class="field">MOSI channel <input name="spi_mosi" value="2" inputmode="numeric"></label>
+      </div>
+      <div class="pair">
+        <label class="field">MISO channel <input name="spi_miso" placeholder="Optional" inputmode="numeric"></label>
+        <label class="field">Chip select channel <input name="spi_cs" value="3" placeholder="Optional" inputmode="numeric"></label>
+      </div>
+      <div class="pair">
+        <label class="field">SPI mode <select name="spi_mode">
+          <option>0</option><option>1</option><option>2</option><option>3</option>
+        </select></label>
+        <label class="field">Bit order <select name="spi_bitorder">
+          <option value="msb-first">MSB first</option><option value="lsb-first">LSB first</option>
+        </select></label>
+      </div>
+      <label class="field">Chip select polarity <select name="spi_cs_polarity">
+        <option value="active-low">Active low</option><option value="active-high">Active high</option>
+      </select></label>
     </div>
 
     <details class="group advanced">
       <summary class="eyebrow">Advanced</summary>
-      <label class="field">DMA buffer, bytes <input name="dma_buf" placeholder="4194304" inputmode="numeric"></label>
-      <p class="hint">A burst is seen once its DMA period fills: 4 MiB is about 2.1 s at 2 MSa/s,
-        262144 is about 130 ms. Raise it again if the output shows a DMA ring overflow.</p>
+      <label class="field">DMA buffer, bytes <input name="dma_buf" value="262144" inputmode="numeric"></label>
+      <p class="hint">At 4 MSa/s with 8 channels, a 262144-byte DMA period fills in about 66 ms.
+        Increase the buffer if the output shows a DMA ring overflow.</p>
     </details>
   </fieldset>
   </form>
@@ -140,6 +139,8 @@
 
 <!-- ------------------------------------------------------------- live view -->
 <main class="content">
+
+  <p id="forwarding-error" class="field-error" role="status" hidden></p>
 
   <div class="session-bar">
     <label class="field inline">Session

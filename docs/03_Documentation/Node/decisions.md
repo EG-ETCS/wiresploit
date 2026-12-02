@@ -303,9 +303,9 @@ say something new: add a new one that replaces it, and mark the old one
 
 ### D-27. One batched request per burst, and a required tag path
 
-- **Status:** Extends D-26. Tag path rule replaced by D-28. The statements
-  that a resend overwrites the same documents by `event_id` are replaced by
-  D-29.
+- **Status:** Extends D-26. D-28 replaces the tag path rule, D-29 replaces
+  the document ID behavior, D-33 replaces the JSON array transport, and D-34
+  replaces the test page's forwarding switch.
 
 - **Decision:**
     - `FLUENT_BIT_URL` has no default. Until a Node sets it, nothing is
@@ -468,7 +468,7 @@ say something new: add a new one that replaces it, and mark the old one
 - **Decision:** `core/fluent-bit/` and the Core Fluent Bit guide are removed.
   Fluent Bit and Elasticsearch on the Core PC are set up and run by the Core
   team. What a Node relies on (any URL path routed, the `wiresploit-event`
-  strict mapping, requests up to 512 KiB) is kept in the capture guide,
+  strict mapping, request sizing) is kept in the capture guide,
   "What Core expects". Mentions of `core/fluent-bit/` in D-26 to D-29 are
   history.
 - **Why:** the Node team does not operate the Core PC, and the repo config had
@@ -523,3 +523,23 @@ say something new: add a new one that replaces it, and mark the old one
   end. The guide explains and links; `AGENTS.md`, `decisions.md` and the Node
   docs stay the source of truth.
 - **Date:** 2026-11-28.
+
+### D-33. Send one event object per HTTP request
+
+- **Decision:** `sr2es.py` sends each event as the JSON object in its own
+  HTTP POST to Fluent Bit. It sends a burst's events in capture order and
+  keeps the burst for retry until every request is accepted.
+- **Why:** The requested HTTP body is the event object shown in the Capture
+  guide.
+- **Date:** 2026-12-02.
+
+### D-34. The capture test page monitors and forwards both buses
+
+- **Decision:** Every session started from the capture test page uses
+  `--protocol uart-spi` and forwards via the configured Fluent Bit input.
+  The page shows both bus settings and both timeline lanes. If the URL is
+  missing or invalid, the page warns and Capture keeps bursts on disk.
+- **Why:** A single session can observe overlapping UART messages and SPI
+  transfers and send them as separate events with a shared clock. This
+  replaces the page's forwarding switch described in D-27.
+- **Date:** 2026-12-02.

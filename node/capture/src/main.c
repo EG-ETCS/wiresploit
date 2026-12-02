@@ -82,11 +82,17 @@ static void usage(FILE *f)
         "\n"
         "  --fluent-bit-url URL Fluent Bit HTTP input URL (default: FLUENT_BIT_URL, then\n"
         "                     node.conf); each accepted burst is marked shipped\n"
-        "  --protocol P       what is on the bus, declared up front: uart (default) or\n"
-        "                     raw (no decode: time, duration, edges, active channels)\n"
-        "  --decode-channel N which channel to decode (default 0; not used by raw)\n"
+        "  --protocol P       bus protocol: uart (default), spi, uart-spi or raw\n"
+        "  --decode-channel N UART receive channel (default 0)\n"
         "  --baud N           UART baud rate (default %d)\n"
         "  --uart-type S      psf.uart_type, e.g. TTL-3V3, RS-232 (default TTL-3V3)\n"
+        "  --spi-clk N        SPI clock channel; requires --spi-mosi or --spi-miso\n"
+        "  --spi-mosi N       SPI MOSI channel (optional)\n"
+        "  --spi-miso N       SPI MISO channel (optional)\n"
+        "  --spi-cs N         SPI chip select channel (optional)\n"
+        "  --spi-mode N       SPI mode, 0-3 (default 0)\n"
+        "  --spi-bitorder S   msb-first (default) or lsb-first; 8 bits per word\n"
+        "  --spi-cs-polarity S active-low (default) or active-high\n"
         "  --port S           psf.port label for the probed line (default chN)\n"
         "  --sr2es PATH       sr2es.py to run (default: next to pi5la, then PATH)\n"
         "\n"
@@ -312,12 +318,41 @@ static int check_dev_pio(void)
     return 0;
 }
 
+static bool spi_channels_valid(const record_spi_t *spi, unsigned channels, int uart_channel)
+{
+    const int pins[] = {spi->clk, spi->mosi, spi->miso, spi->cs};
+    unsigned used = 0;
+
+    if (spi->clk < 0 || (spi->mosi < 0 && spi->miso < 0)) {
+        fprintf(stderr, "SPI requires --spi-clk and at least one of --spi-mosi or --spi-miso\n");
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+        int pin = pins[i];
+
+        if (pin < 0)
+            continue;
+        if (pin == uart_channel) {
+            fprintf(stderr, "SPI channels must be separate from the UART receive channel\n");
+            return false;
+        }
+        if ((unsigned)pin >= channels || (used & (1u << pin))) {
+            fprintf(stderr, "SPI channels must be distinct and below --channels %u\n", channels);
+            return false;
+        }
+        used |= 1u << pin;
+    }
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     enum { OPT_GEN_ONLY = 256, OPT_DMA_BUF, OPT_RAW, OPT_STREAM, OPT_DURATION, OPT_IDLE_STOP,
            OPT_SILENCE, OPT_MONITOR, OPT_GAP, OPT_PRE, OPT_POST, OPT_MAX_SIZE,
            OPT_FLUENT_BIT_URL, OPT_PROTOCOL, OPT_DECODE_CH, OPT_BAUD, OPT_UART_TYPE,
-           OPT_PORT, OPT_SR2ES, OPT_DUT_ID };
+           OPT_PORT, OPT_SR2ES, OPT_DUT_ID,
+           OPT_SPI_CLK, OPT_SPI_MOSI, OPT_SPI_MISO, OPT_SPI_CS, OPT_SPI_MODE,
+           OPT_SPI_BITORDER, OPT_SPI_CS_POLARITY };
     static const struct option opts[] = {
         { "rate", required_argument, NULL, 'r' },
         { "samples", required_argument, NULL, 'n' },
@@ -344,6 +379,13 @@ int main(int argc, char **argv)
         { "decode-channel", required_argument, NULL, OPT_DECODE_CH },
         { "baud", required_argument, NULL, OPT_BAUD },
         { "uart-type", required_argument, NULL, OPT_UART_TYPE },
+        { "spi-clk", required_argument, NULL, OPT_SPI_CLK },
+        { "spi-mosi", required_argument, NULL, OPT_SPI_MOSI },
+        { "spi-miso", required_argument, NULL, OPT_SPI_MISO },
+        { "spi-cs", required_argument, NULL, OPT_SPI_CS },
+        { "spi-mode", required_argument, NULL, OPT_SPI_MODE },
+        { "spi-bitorder", required_argument, NULL, OPT_SPI_BITORDER },
+        { "spi-cs-polarity", required_argument, NULL, OPT_SPI_CS_POLARITY },
         { "port", required_argument, NULL, OPT_PORT },
         { "sr2es", required_argument, NULL, OPT_SR2ES },
         { "dut-id", required_argument, NULL, OPT_DUT_ID },
@@ -358,7 +400,10 @@ int main(int argc, char **argv)
         .dma_buf_bytes = CAPTURE_DMA_BUF_DEFAULT,
         .stop = &g_stop,
     };
-    record_opts_t rec = { .protocol = DEFAULT_PROTOCOL, .decode_channel = -1 };
+    record_opts_t rec = {
+        .protocol = DEFAULT_PROTOCOL, .decode_channel = -1,
+        .spi = { .clk = -1, .mosi = -1, .miso = -1, .cs = -1 },
+    };
     const char *out_path = NULL, *raw_path = NULL, *dut_id_flag = NULL;
     /* One more than the longest ID, so node.conf reports a longer one. */
     static char dut_id[RECORD_DUT_ID_MAX + 1];
@@ -456,6 +501,40 @@ int main(int argc, char **argv)
             break;
         case OPT_UART_TYPE:
             rec.uart_type = optarg;
+            break;
+        case OPT_SPI_CLK:
+        case OPT_SPI_MOSI:
+        case OPT_SPI_MISO:
+        case OPT_SPI_CS: {
+            int *pins[] = {&rec.spi.clk, &rec.spi.mosi, &rec.spi.miso, &rec.spi.cs};
+
+            if (strlen(optarg) != 1 || optarg[0] < '0' || optarg[0] > '7') {
+                fprintf(stderr, "invalid SPI channel '%s' (0-7)\n", optarg);
+                return 1;
+            }
+            *pins[opt - OPT_SPI_CLK] = optarg[0] - '0';
+            break;
+        }
+        case OPT_SPI_MODE:
+            if (strlen(optarg) != 1 || optarg[0] < '0' || optarg[0] > '3') {
+                fprintf(stderr, "invalid --spi-mode '%s' (0-3)\n", optarg);
+                return 1;
+            }
+            rec.spi.mode = (unsigned)(optarg[0] - '0');
+            break;
+        case OPT_SPI_BITORDER:
+            if (strcmp(optarg, "msb-first") && strcmp(optarg, "lsb-first")) {
+                fprintf(stderr, "--spi-bitorder must be msb-first or lsb-first\n");
+                return 1;
+            }
+            rec.spi.lsb_first = !strcmp(optarg, "lsb-first");
+            break;
+        case OPT_SPI_CS_POLARITY:
+            if (strcmp(optarg, "active-low") && strcmp(optarg, "active-high")) {
+                fprintf(stderr, "--spi-cs-polarity must be active-low or active-high\n");
+                return 1;
+            }
+            rec.spi.cs_active_high = !strcmp(optarg, "active-high");
             break;
         case OPT_PORT:
             rec.port = optarg;
@@ -633,22 +712,31 @@ int main(int argc, char **argv)
                  * shipper needs to know how to decode a burst, and every burst
                  * records what was declared.
                  */
-                if (strcmp(rec.protocol, "raw") != 0) {
+                bool mixed = !strcmp(rec.protocol, RECORD_PROTOCOL_UART_SPI);
+                bool uart = mixed || !strcmp(rec.protocol, "uart");
+                bool spi = mixed || !strcmp(rec.protocol, "spi");
+
+                if (uart) {
                     if (!rec.baud)
                         rec.baud = DEFAULT_BAUD;
                     if (!have_decode_ch)
                         rec.decode_channel = 0;
-                } else {
+                } else if (spi || !strcmp(rec.protocol, "raw")) {
                     if (rec.baud)
-                        fprintf(stderr, "note: --baud is ignored with --protocol raw\n");
+                        fprintf(stderr, "note: --baud is ignored with --protocol %s\n", rec.protocol);
                     rec.baud = 0;
                     rec.decode_channel = -1;
+                } else {
+                    fprintf(stderr, "--protocol must be uart, spi, uart-spi or raw\n");
+                    return 1;
                 }
                 if (rec.decode_channel >= 0 && (unsigned)rec.decode_channel >= cfg.channels) {
                     fprintf(stderr, "--decode-channel %d is not below --channels %u\n",
                             rec.decode_channel, cfg.channels);
                     return 1;
                 }
+                if (spi && !spi_channels_valid(&rec.spi, cfg.channels, rec.decode_channel))
+                    return 1;
             }
         }
         /*

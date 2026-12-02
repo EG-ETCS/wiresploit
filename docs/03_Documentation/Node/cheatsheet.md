@@ -131,10 +131,11 @@ sigrok-cli -i /tmp/u.sr -P uart:rx=GPIO2:baudrate=115200 -B uart=rx
 To keep the UART across reboots, let `setup_pi.sh` enable it, or add
 `dtparam=uart0=on` to `/boot/firmware/config.txt` and reboot.
 
-**In the test page:** turn on forwarding with protocol UART, decode channel 0
-(= GPIO 2) and baud 115200, then Start monitoring. Each burst shows its decoded
-bytes in the burst details. For a gapless live stream use `uart-listen`
-instead. In a live stream sigrok names channels `0..7`, so the decoder uses
+**In the test page**, select **Start monitoring** with UART RX on CH0
+(GPIO 2) at 115200 baud. The page also listens for SPI and forwards events
+automatically when `FLUENT_BIT_URL` is configured. Each burst shows its decoded
+bytes in the burst details. For a gapless live stream use `uart-listen`.
+In a live stream sigrok names channels `0..7`, so the decoder uses
 `rx=0`; in a saved `.sr` it is `rx=GPIO2`.
 
 `uart-listen` runs sigrok's Python decoder: keep the rate modest, about 16–20× the
@@ -249,7 +250,7 @@ export FLUENT_BIT_URL="http://<core-host>:9880/"
 <install_dir>/bin/pi5la --rate 2M --monitor <install_dir>/captures/mon1 --fluent-bit-url=   # no forwarding this run
 ```
 
-Each burst goes as one JSON-array request, split only above 512 KiB. A failed
+Each event goes as one JSON object in its own HTTP POST. A failed
 request keeps the burst's `.sr` and `.ndjson` for the next `--ship`.
 
 What Core's Fluent Bit and index expect: the capture guide's

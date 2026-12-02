@@ -236,9 +236,17 @@ def create_app(runner, config=None):
     @app.post("/api/capture")
     def start_capture():
         form = dict(request.get_json(silent=True) or {})
-        form["monitor"] = True          # the only capture mode on this page
+        form.update(monitor=True, ship=True, ship_protocol="uart-spi")
+        form.setdefault("spi_clk", 1)
+        form.setdefault("spi_mosi", 2)
+        form.setdefault("spi_cs", 3)
         name = argbuild.new_monitor_dir()
         out_path = os.path.join(runner.captures_dir, name)
+        if forwarding["forwarding_url_usable"]:
+            dut_id = str(form.get("dut_id") or "").strip() or node["dut_id"]
+            if not dut_id:
+                return jsonify(error="DUT ID is required for Core forwarding"), 400
+            form["dut_id"] = dut_id
         try:
             argv, warnings = argbuild.capture_command(form, runner.pi5la, out_path)
         except argbuild.InvalidInput as e:
@@ -324,11 +332,14 @@ def create_app(runner, config=None):
                 continue
             sr_name = os.path.basename(meta_path)[:-len(".meta.json")]
             sr_path = os.path.join(session_dir, sr_name)
-            here = os.path.isfile(sr_path)
+            try:
+                size = os.path.getsize(sr_path)
+            except FileNotFoundError:  # the exporter may have just removed it
+                size = None
             seen.add(sr_name)
             bursts.append({
                 "name": "%s/%s" % (name, sr_name),
-                "size": os.stat(sr_path).st_size if here else 0,
+                "size": size or 0,
                 "start_time": meta.get("start_time"),
                 "first_edge_time_ns": meta.get("first_edge_time_ns"),
                 "duration_s": meta.get("duration_s"),
@@ -336,13 +347,15 @@ def create_app(runner, config=None):
                 "protocol": meta.get("protocol"),
                 "decode_channel": meta.get("decode_channel"),
                 "baud": meta.get("baud"),
+                "spi": meta.get("spi"),
+                "active_channels": meta.get("active_channels"),
                 "edges": meta.get("edges"),
                 "dut_id": meta.get("dut_id"),
                 "clock_synchronised": meta.get("clock_synchronised"),
                 "clock_max_error_us": meta.get("clock_max_error_us"),
                 "shipped": bool(meta.get("shipped")),
                 "shipped_docs": meta.get("shipped_docs"),
-                "on_disk": here,
+                "on_disk": size is not None,
                 "has_preview": os.path.isfile(sr_path + ".preview.json"),
             })
 
@@ -370,16 +383,20 @@ def create_app(runner, config=None):
         index = read_index(path) or {}
         bursts = list_bursts(path, name, index)
         job = runner.current()
+        active = bool(job and job.is_running() and job.out_name == name)
         summary = {"kind": "monitor", "name": name,
                    "mtime": os.stat(path).st_mtime,
                    "size": sum(b["size"] for b in bursts),
                    "samplerate_hz": index.get("samplerate_hz"),
                    "channels": index.get("channels"),
                    "base_gpio": index.get("base_gpio"),
+                   "protocol": index.get("protocol") or ("uart-spi" if active else None),
                    "started": index.get("started"),
                    "burst_count": len(bursts),
-                   "running": bool(job and job.is_running() and job.out_name == name)}
+                   "running": active}
         if with_bursts:
+            summary["decode_channel"] = index.get("decode_channel")
+            summary["spi"] = index.get("spi")
             summary["bursts"] = bursts
         return summary
 
@@ -462,28 +479,40 @@ def create_app(runner, config=None):
     @app.post("/api/decode")
     def decode():
         form = request.get_json(silent=True) or {}
+        protocol = form.get("protocol", "uart")
+        protocols = ("uart", "spi") if protocol == "uart-spi" else (protocol,)
         try:
             safe = argbuild.safe_capture_ref(form.get("name", ""))
             channels = int(form.get("channels", 8))
             base = int(form.get("base_gpio", 2))
-            argv = argbuild.decode_command(os.path.join(runner.captures_dir, safe), form,
-                                           channels=channels, base_gpio=base,
-                                           sigrok=runner.sigrok)
+            capture = os.path.join(runner.captures_dir, safe)
+            commands = argbuild.decode_commands(capture, form, channels, base, runner.sigrok)
         except (argbuild.InvalidInput, ValueError) as e:
             return jsonify(error=str(e)), 400
-        if not os.path.exists(os.path.join(runner.captures_dir, safe)):
+        if not os.path.exists(capture):
             return jsonify(error="no such capture"), 404
+        output = []
+        exit_code = 0
         try:
-            done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                  timeout=DECODE_TIMEOUT_S)
+            for bus, argv in zip(protocols, commands):
+                done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      timeout=DECODE_TIMEOUT_S)
+                exit_code = exit_code or done.returncode
+                if len(commands) > 1:
+                    output.append(("%s\n" % bus.upper()).encode("ascii"))
+                output.append(done.stdout)
+                if len(commands) > 1:
+                    output.append(b"\n")
         except subprocess.TimeoutExpired:
             return jsonify(error="decoding timed out after %ds" % DECODE_TIMEOUT_S), 504
         except OSError as e:
             return jsonify(error="cannot run %s: %s" % (runner.sigrok, e)), 500
-        text = done.stdout[:MAX_DECODE_BYTES].decode("utf-8", "replace")
-        if len(done.stdout) > MAX_DECODE_BYTES:
+        combined = b"".join(output)
+        text = combined[:MAX_DECODE_BYTES].decode("utf-8", "replace")
+        if len(combined) > MAX_DECODE_BYTES:
             text += "\n... truncated ..."
-        return jsonify(argv=argv, exit_code=done.returncode, text=text)
+        return jsonify(argv=commands[0] if len(commands) == 1 else commands,
+                       exit_code=exit_code, text=text)
 
     return app
 

@@ -129,7 +129,9 @@ machine-specific path in code, scripts or docs.
   `FLUENT_BIT_URL` line wins, in C as in Python and shell. Environment
   overrides `node.conf`, and the `--fluent-bit-url` flag overrides both. An empty flag
   (`--fluent-bit-url=`) turns forwarding off for that run even when a URL is
-  configured; the test page passes it when its forwarding switch is off.
+  configured. The test page always launches `--protocol uart-spi` in monitor
+  mode and uses the configured URL. With a missing or invalid URL, it shows a
+  warning and the burst files stay on disk.
 - `NODE_NAME` (default `wiresploit-node`) becomes every event's `node_id`;
   `sr2es --node-id` overrides it for one run.
 - `DUT_ID` is the device under test, sent as `dut_id`. It has no default: empty
@@ -138,7 +140,10 @@ machine-specific path in code, scripts or docs.
   for that run. A DUT ID is 1 to 64 characters of `[A-Za-z0-9._:-]`; `pi5la`
   (`record_dut_id_is_valid`), `sr2es.py` (`valid_dut_id`), `web_ui/args.py`
   (`DUT_ID_RE`) and `setup_pi.sh` (`is_dut_id`) apply the same rule. Change
-  them together.
+  them together. The Core live feed requires a nonempty DUT ID. The test page
+  requires one when the configured Fluent Bit URL is usable. The exporter
+  checks the Core event's required fields before posting any event from the
+  file. Decoding to a local file still works without a DUT ID.
 - Relative paths in `node.conf` resolve against the Node root.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given
   with `--sr2es PATH`; `sr2es.py` next to its own binary (the build folder);
@@ -271,13 +276,10 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   `sr2es.py` uses the same precedence. Elasticsearch credentials and index
   settings stay on the Core PC. No direct Elasticsearch client or credentials
   remain in the Node exporter.
-- `sr2es.py` sends each burst's events as **one JSON array per HTTP request**,
-  split into several requests only when one would pass
-  `FLUENT_BIT_MAX_REQUEST_BYTES` (512 KiB, half the Fluent Bit input's 1 MiB
-  buffer). Never split an event across requests. A burst counts as accepted
-  only when every request got a 2xx answer; any failure keeps its `.sr` and
-  `.ndjson`, and the whole burst is sent again later. There is no
-  `Idempotency-Key` header: Fluent Bit ignores it. See D-27 in `decisions.md`.
+- `sr2es.py` sends **one JSON event object per HTTP POST**, in capture order.
+  A burst counts as accepted when every request gets a 2xx response. If a
+  request fails, its `.sr` and `.ndjson` stay for another sweep. See D-33 in
+  `decisions.md`.
 - **A resend can duplicate events.** Core's Fluent Bit has no `Id_Key`, so
   Elasticsearch generates each `_id`, and events of a burst sent again are
   stored again. Copies share their `psf.event_id`, which is how Core finds
@@ -290,14 +292,26 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   that burst for that sweep.
 - `web_ui/args.py` has two protocol lists with similar names and different
   jobs: `PROTOCOLS` (uart, i2c, spi) picks a **sigrok decoder** for the burst
-  decode view; `SHIP_PROTOCOLS` (uart, raw) matches `sr2es.py`'s table and
+  decode view; `SHIP_PROTOCOLS` (uart, spi, uart-spi, raw) matches `sr2es.py`'s
+  capture modes and
   decides what a **forwarded event** looks like.
+- SPI recordings carry the channel map and decoder settings in a `spi`
+  object in the sidecar and session index. `sr2es.py` exports 8-bit payloads
+  separately for MOSI and MISO with `psf.spi_direction`. It groups by completed
+  chip select window or, when CS is omitted, by burst. SPI waveforms stay on
+  the Node for inspection after forwarding.
+- In `uart-spi` mode a single Capture stream samples both buses. UART RX
+  must use a channel separate from all SPI wires. Store both mappings in
+  the sidecar and session index. The exporter emits separate `UART` and
+  `SPI` events ordered by capture sample within each burst.
+  The test page shows each protocol's preview and lets the user run its
+  decoder with separate settings whenever the waveform is available.
 - `sr2es.py` documents have a **flat `psf`**: a common core plus the declared
   protocol's fields, no sub-objects. A new protocol is a `PROTOCOLS` entry and
   must not shadow a core field name; an import-time assert enforces this.
 - **Event shape is Core's strict mapping.** Top-level fields, in order:
   `timestamp`, `node_id`, `session_id`, `dut_id`, `event_type`, `protocol`,
-  `duration`, `length_bytes`, `payload_hex` (UART only), `psf`. The index
+  `duration`, `length_bytes`, `payload_hex` (UART and SPI), `psf`. The index
   `wiresploit-event` is `dynamic: strict` and rejects any other top-level field
   with `strict_dynamic_mapping_exception`. Put a new field in `psf`, or agree a
   mapping change with Core first. Empty `node_id`, `session_id` or `dut_id`

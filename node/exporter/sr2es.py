@@ -8,16 +8,13 @@ Owner: node
 
     capture (.sr, or a monitor session directory)
         -> decode with sigrok-cli, or none at all for --protocol raw
-        -> events grouped into messages by idle gap
+        -> UART messages by idle gap, SPI by chip select when available
         -> one document per message, written as NDJSON
-        -> optional HTTP forwarding to Fluent Bit: each burst's events as one
-           JSON array per request, split only above FLUENT_BIT_MAX_REQUEST_BYTES
+        -> optional HTTP forwarding to Fluent Bit, one JSON object per POST
 
 The protocol is declared by whoever ran the capture, never guessed here: pi5la
 records it in each burst's sidecar, and --protocol says it for a capture made
-some other way. Adding I2C or SPI means adding a PROTOCOLS entry, not rewriting
-this. Only "uart" decodes today; "raw" ships a burst undecoded, so a bus nothing
-understands still gets timestamped and stored.
+some other way. UART and SPI decode to payloads; raw ships a burst undecoded.
 
 Document fields, in this order:
 
@@ -35,7 +32,7 @@ Document fields, in this order:
     protocol      "UART", "RAW", ...
     duration      nanoseconds from the first bit to the last
     length_bytes  bytes in the message
-    payload_hex   the message's bytes, lowercase hex (UART only)
+    payload_hex   the message's bytes, lowercase hex (UART and SPI)
     psf           flat: a common core (channel, gpio, file, burst, samples,
                   clock state, first_edge_time_ns) plus the declared protocol's
                   own fields (baud_rate and friends for UART, edges and
@@ -65,12 +62,10 @@ double can hold at today's epoch values.
     first PREVIEW_MAX_BYTES bytes, kept like the sidecar, so the test page can
     show a burst's bytes after its .sr and .ndjson are gone.
 
-A burst's events go to Fluent Bit as one JSON array per request, which its HTTP
-input turns into one record per element. A burst whose array would pass
-FLUENT_BIT_MAX_REQUEST_BYTES is split into several requests, in event order;
-an event is never split. A burst counts as accepted only when every request got
-a 2xx answer. If one fails, the whole burst is sent again later, which is safe:
-each event carries the same psf.event_id every time, for Core to index it under.
+Each event goes to Fluent Bit as a JSON object in its own HTTP request. A
+burst counts as accepted once every request gets a 2xx answer. If one fails,
+the whole burst is retried later. A resend can produce duplicates that share
+the same psf.event_id.
 
 FLUENT_BIT_URL, NODE_NAME and DUT_ID are read from the environment or node.conf,
 with the command-line flag taking precedence. Elasticsearch credentials and
@@ -110,9 +105,6 @@ SHIPPED_LOG = "shipped.ndjson"   # audit trail of events accepted by Fluent Bit
 PREVIEW_MAX_BYTES = 256          # bytes kept per burst in <burst>.sr.preview.json
 FLUENT_BIT_TIMEOUT_S = 15
 FLUENT_BIT_RETRIES = 3          # attempts per request, the first one included
-# Largest JSON array per request. Fluent Bit's HTTP input buffer is 1 MiB
-# (Buffer_Max_Size 1M) and one event can carry 64 KiB of payload hex.
-FLUENT_BIT_MAX_REQUEST_BYTES = 512 * 1024
 RETRY_BASE_SECONDS = 0.5
 DEFAULT_NODE_ID = "wiresploit-node"   # NODE_NAME's default, outside a Node folder
 DUT_ID_MAX = 64
@@ -186,7 +178,7 @@ def psf_from_meta(meta):
     """The sidecar fields that belong in a document, as psf keys."""
     extra = {k: meta[k] for k in PASSTHROUGH_FIELDS if meta.get(k) is not None}
     for key in ("protocol", "decode_channel", "baud", "edges", "active_channels",
-                "samples", "dut_id"):
+                "samples", "dut_id", "spi", "base_gpio", "channels"):
         if meta.get(key) is not None:
             extra["_" + key] = meta[key]       # consumed below, not emitted as-is
     return extra
@@ -232,14 +224,17 @@ def load_meta(path):
         except OSError as e:
             raise Error("cannot read %s: %s" % (index_path, e))
         rate = float(index["samplerate_hz"])
-        # The DUT ID is recorded once for the session, not per burst entry.
-        session = {"dut_id": index["dut_id"]} if "dut_id" in index else {}
+        session = {key: index[key] for key in ("dut_id", "spi", "base_gpio", "channels",
+                                               "decode_channel", "baud")
+                   if key in index}
+        if "spi" in session:
+            session["protocol"] = index.get("protocol", "spi")
         for burst in index.get("bursts", []):
             items.append((
                 os.path.join(path, burst["file"]),
                 meta_start_ns(burst),
                 rate,
-                psf_from_meta(dict(burst, burst=burst["file"], **session)),
+                psf_from_meta({**session, **burst, "burst": burst["file"]}),
             ))
         if not items:
             raise Error("%s has no bursts" % path)
@@ -318,6 +313,11 @@ def decode_uart(path, channel, baud, base_gpio=2, sigrok="sigrok-cli"):
         "-A", "uart=" + ":".join(uart_classes(sigrok)),
         "--protocol-decoder-samplenum",
     ]
+    return run_decoder(argv, sigrok)
+
+
+def run_decoder(argv, sigrok):
+    """Run sigrok-cli and return its annotation lines."""
     try:
         done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               timeout=600)
@@ -443,12 +443,16 @@ def printable(payload):
     return "".join(out)[:MAX_TEXT]
 
 
-def core_psf(opts, extra):
+def core_psf(opts, extra, channel=None, base_gpio=None):
     """The psf keys every document carries, whatever is on the bus."""
+    if channel is None:
+        channel = opts.channel
+    if base_gpio is None:
+        base_gpio = opts.base_gpio
     psf = {
-        "channel": opts.channel,
-        "gpio": opts.base_gpio + opts.channel,
-        "port": opts.port or ("ch%d" % opts.channel),
+        "channel": channel,
+        "gpio": base_gpio + channel,
+        "port": opts.port or ("ch%d" % channel),
         "file": os.path.basename(opts.current_file),
     }
     psf.update({k: v for k, v in extra.items()
@@ -483,26 +487,103 @@ class ProtocolSpec:
 
     Args:
         name: Uppercase protocol name, the document's ``protocol`` field.
-        decode: ``(path, opts) -> annotation lines``; None ships the burst raw.
-        group: ``(events, opts, rate_hz) -> [[event, ...]]``, one list per message.
+        decode: (path, opts, extra, rate_hz) -> message lists; None ships raw.
         fields: ``(opts, extra) -> dict`` of the protocol's own psf fields.
     """
 
-    def __init__(self, name, decode=None, group=None, fields=None):
+    def __init__(self, name, decode=None, fields=None):
         self.name = name                # uppercase, the document's "protocol"
-        self.decode = decode            # (path, opts) -> annotation lines; None = raw
-        self.group = group              # (events, opts, rate_hz) -> [[event, ...]]
+        self.decode = decode
         self.fields = fields or (lambda opts, extra: {})
 
 
-def _uart_decode(path, opts):
+def _uart_messages(path, opts, extra, rate_hz):
     # documents_for sets opts.channel and opts.baud from the burst's sidecar.
-    return decode_uart(path, opts.channel, opts.baud, opts.base_gpio, opts.sigrok)
-
-
-def _uart_group(events, opts, rate_hz):
+    events = parse_annotations(
+        decode_uart(path, opts.channel, opts.baud,
+                    extra.get("_base_gpio", opts.base_gpio), opts.sigrok))
     gap_samples = opts.gap_bytes * 10.0 / opts.baud * rate_hz   # 10 bits per byte
     return group_messages(events, gap_samples)
+
+
+def spi_settings(opts, extra):
+    """Resolve and validate the recorded SPI mapping or the standalone CLI options."""
+    settings = extra.get("_spi", getattr(opts, "spi", {}))
+    if not isinstance(settings, dict):
+        raise Error("SPI settings must be an object")
+    wires = {key: settings[key] for key in ("clk", "mosi", "miso", "cs")
+             if settings.get(key) is not None}
+    if "clk" not in wires or not ({"mosi", "miso"} & wires.keys()):
+        raise Error("SPI requires --spi-clk and at least one of --spi-mosi or --spi-miso")
+    channels = extra.get("_channels", 8)
+    if (type(channels) is not int or not 1 <= channels <= 8 or
+            any(type(pin) is not int or not 0 <= pin < channels for pin in wires.values()) or
+            len(set(wires.values())) != len(wires)):
+        raise Error("SPI channels must be distinct and within the captured channel count")
+    if extra.get("_uart_channel") in wires.values():
+        raise Error("SPI channels must be separate from the UART receive channel")
+    mode = settings.get("mode", 0)
+    bitorder = settings.get("bitorder", "msb-first")
+    cs_polarity = settings.get("cs_polarity", "active-low")
+    if (type(mode) is not int or not 0 <= mode <= 3 or
+            bitorder not in ("msb-first", "lsb-first") or
+            cs_polarity not in ("active-low", "active-high")):
+        raise Error("invalid SPI mode, bit order or chip select polarity")
+    base_gpio = extra.get("_base_gpio", opts.base_gpio)
+    if type(base_gpio) is not int or base_gpio < 0 or base_gpio + max(wires.values()) > 27:
+        raise Error("SPI GPIO mapping must be in GPIO 0-27")
+    return wires, mode, bitorder, cs_polarity, base_gpio
+
+
+def spi_messages(path, opts, extra, _rate_hz):
+    """Read CS-bounded transfers, or accumulate words by direction without CS."""
+    wires, mode, bitorder, cs_polarity, base_gpio = spi_settings(opts, extra)
+    decoder = ":".join(
+        ["spi"] + [f"{name}=GPIO{base_gpio + channel}" for name, channel in wires.items()] +
+        [f"cpol={mode // 2}", f"cpha={mode % 2}", f"bitorder={bitorder}",
+         f"cs_polarity={cs_polarity}", "wordsize=8"])
+    messages = []
+    kind = "transfer" if "cs" in wires else "data"
+    for direction in ("mosi", "miso"):
+        if direction not in wires:
+            continue
+        # Older sigrok-cli versions omit class names, so request one direction at a time.
+        annotation = f"{direction}-{kind}"
+        argv = [opts.sigrok, "-i", path, "-P", decoder, "-A", f"spi={annotation}",
+                "--protocol-decoder-samplenum"]
+        frames = []
+        for line in run_decoder(argv, opts.sigrok):
+            match = ANNOTATION_RE.match(line.strip())
+            if not match or match["cls"] not in (None, annotation):
+                continue
+            words = match["text"].strip().split()
+            if not words or any(not HEX_RE.fullmatch(word) for word in words):
+                continue
+            frames.append({
+                "start": int(match["start"]), "end": int(match["end"]),
+                "payload": bytes.fromhex(" ".join(words)), "error": False,
+                "direction": direction, "channel": wires[direction],
+                "base_gpio": base_gpio, "wires": wires, "mode": mode,
+                "bitorder": bitorder, "cs_polarity": cs_polarity,
+            })
+        frames.sort(key=lambda frame: frame["start"])
+        if frames and kind == "data":
+            frames = [dict(frames[0], end=frames[-1]["end"],
+                           payload=b"".join(frame["payload"] for frame in frames))]
+        messages.extend([frame] for frame in frames)
+    return sorted(messages, key=lambda message: message[0]["start"])
+
+
+def spi_fields(_opts, extra):
+    """SPI direction and decoder settings in the event's flat psf."""
+    frame = extra.get("_frame")
+    if frame is None:
+        return {}
+    return {
+        "spi_direction": frame["direction"], "spi_mode": frame["mode"],
+        "spi_bitorder": frame["bitorder"], "spi_cs_polarity": frame["cs_polarity"],
+        **{f"spi_{name}_channel": channel for name, channel in frame["wires"].items()},
+    }
 
 
 def _raw_fields(opts, extra):
@@ -515,10 +596,12 @@ def _raw_fields(opts, extra):
 
 
 PROTOCOLS = {
-    "uart": ProtocolSpec("UART", decode=_uart_decode, group=_uart_group,
-                         fields=uart_fields),
+    "uart": ProtocolSpec("UART", decode=_uart_messages, fields=uart_fields),
+    "spi": ProtocolSpec("SPI", decode=spi_messages, fields=spi_fields),
     "raw": ProtocolSpec("RAW", fields=_raw_fields),
 }
+CAPTURE_PROTOCOLS = {name: (name,) for name in PROTOCOLS}
+CAPTURE_PROTOCOLS["uart-spi"] = ("uart", "spi")
 
 # psf is flat, so a protocol field that shadowed a core one would silently
 # replace it. Fail at import instead of in production.
@@ -589,7 +672,9 @@ def build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None):
     """One decoded message -> one document, with psf.event_id set last."""
     spec = spec or PROTOCOLS[opts.protocol]
     first, last = message[0], message[-1]
-    payload = bytes(e["byte"] for e in message if e["byte"] is not None)
+    payload = first.get("payload")
+    if payload is None:
+        payload = bytes(e["byte"] for e in message if e["byte"] is not None)
     errors = [e["text"] for e in message if e["error"]]
 
     hex_payload = payload.hex()
@@ -599,7 +684,8 @@ def build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None):
 
     # psf is flat: the common core, then the declared protocol's own fields
     # beside it. PROTOCOLS guarantees the two never collide.
-    psf = core_psf(opts, extra_psf)
+    psf = core_psf(opts, extra_psf, channel=first.get("channel"),
+                   base_gpio=first.get("base_gpio", extra_psf.get("_base_gpio")))
     psf.update({
         "byte_count": len(payload),
         "text": printable(payload),
@@ -612,7 +698,7 @@ def build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None):
         psf["errors"] = errors[:20]
     if truncated:
         psf["payload_truncated"] = True
-    psf.update(spec.fields(opts, extra_psf))
+    psf.update(spec.fields(opts, dict(extra_psf, _frame=first)))
     if spec.name == "UART":
         psf["framing_error"] = bool(errors)
 
@@ -763,7 +849,7 @@ def _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id=None):
         # the command line: the flag may just be a sweep's default, while the
         # sidecar was written by whoever knew what was on the wire.
         declared = extra.get("_protocol") or opts.protocol
-        if declared not in PROTOCOLS:
+        if declared not in CAPTURE_PROTOCOLS:
             sys.stderr.write("%s: unknown protocol %r, shipping it raw\n"
                              % (sr_path, declared))
             declared = "raw"
@@ -771,7 +857,6 @@ def _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id=None):
             sys.stderr.write("%s: captured as %s, not %s; using %s\n"
                              % (os.path.basename(sr_path), declared, opts.protocol,
                                 declared))
-        spec = PROTOCOLS[declared]
         if extra.get("_decode_channel") is not None:
             opts.channel = int(extra["_decode_channel"])
         # The baud the burst was captured at, like its channel, beats the flag:
@@ -779,17 +864,21 @@ def _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id=None):
         if extra.get("_baud"):
             opts.baud = int(extra["_baud"])
 
-        if spec.decode is None:
+        if declared == "raw":
             samples = extra.get("_samples") or 0
             docs.append(build_raw_document(start_ns, rate_hz, opts, extra, samples))
             continue
 
-        events = parse_annotations(spec.decode(sr_path, opts))
-        if not events:
-            sys.stderr.write("%s: nothing decoded (check --channel and --baud)\n" % sr_path)
-            continue
-        for message in spec.group(events, opts, rate_hz):
-            docs.append(build_document(message, start_ns, rate_hz, opts, extra, spec))
+        if declared == "uart-spi":
+            extra["_uart_channel"] = opts.channel
+        burst_docs = []
+        for protocol in CAPTURE_PROTOCOLS[declared]:
+            spec = PROTOCOLS[protocol]
+            for message in spec.decode(sr_path, opts, extra, rate_hz):
+                burst_docs.append(build_document(message, start_ns, rate_hz, opts, extra, spec))
+        if not burst_docs:
+            sys.stderr.write("%s: nothing decoded (check %s settings)\n" % (sr_path, declared))
+        docs.extend(sorted(burst_docs, key=lambda doc: doc["psf"]["start_sample"]))
     return docs
 
 
@@ -836,13 +925,30 @@ def payload_bytes(value):
     return bytes.fromhex(digits[: len(digits) // 2 * 2])
 
 
+def preview_payload(docs):
+    """Build a bounded preview for events on a single data line."""
+    kept = bytearray()
+    truncated = False
+    for doc in docs:
+        kept += payload_bytes(doc["payload_hex"])
+        if len(kept) > PREVIEW_MAX_BYTES:
+            truncated = True
+            del kept[PREVIEW_MAX_BYTES:]
+            break
+    return {
+        "events": len(docs),
+        "bytes_hex": " ".join(f"{b:02X}" for b in kept),
+        "ascii": "".join(chr(b) if 0x20 <= b <= 0x7E else "." for b in kept),
+        "truncated": truncated,
+    }
+
+
 def write_preview(sr_path, docs):
     """Write the first bytes of a decoded burst to <sr_path>.preview.json.
 
-    The test page shows a burst's bytes from this file, because the .sr and
-    .ndjson are deleted once Fluent Bit accepts the burst. Like the sidecar it
-    is never deleted. It is written atomically, flushed before the rename and
-    the folder after, like write_ndjson.
+    The test page shows bytes from this file even after a UART .sr is removed.
+    Like the sidecar, it stays after forwarding. It is flushed before rename,
+    and the folder is flushed after, like write_ndjson.
 
     The file holds one JSON object:
 
@@ -852,6 +958,7 @@ def write_preview(sr_path, docs):
                    in order, as uppercase pairs: "48 69 0A"
         ascii      the same bytes, 0x20-0x7E as is and anything else as "."
         truncated  true when the burst holds more bytes than were kept
+        directions for SPI, a separate bounded preview for each data line
 
     Args:
         sr_path: The burst's .sr file.
@@ -867,21 +974,16 @@ def write_preview(sr_path, docs):
     with_payload = [doc for doc in docs if "payload_hex" in doc]
     if not with_payload:
         return None
-    kept = bytearray()
-    truncated = False
-    for doc in with_payload:
-        kept += payload_bytes(doc["payload_hex"])
-        if len(kept) > PREVIEW_MAX_BYTES:
-            truncated = True
-            del kept[PREVIEW_MAX_BYTES:]
-            break
-    preview = {
-        "protocol": str(docs[0].get("protocol", "")),
-        "events": len(docs),
-        "bytes_hex": " ".join(f"{b:02X}" for b in kept),
-        "ascii": "".join(chr(b) if 0x20 <= b <= 0x7E else "." for b in kept),
-        "truncated": truncated,
-    }
+    protocols = {doc.get("protocol", "") for doc in with_payload}
+    protocol = "UART + SPI" if protocols == {"UART", "SPI"} else str(docs[0].get("protocol", ""))
+    preview = {"protocol": protocol, **preview_payload(with_payload), "events": len(docs)}
+    if "SPI" in protocols:
+        by_direction = {}
+        for doc in with_payload:
+            direction = doc["psf"]["spi_direction"] if doc["protocol"] == "SPI" else "uart"
+            by_direction.setdefault(direction, []).append(doc)
+        preview["directions"] = {direction: preview_payload(events)
+                                 for direction, events in by_direction.items()}
     path = sr_path + ".preview.json"
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -941,91 +1043,51 @@ def validate_fluent_bit_url(url):
     return url
 
 
-def encode_event(event):
-    """Encode one event exactly as it appears inside a request's JSON array.
+def validate_core_event(event):
+    """Check the live feed's required fields before handing an event to Fluent Bit."""
+    validate_timestamp(event.get("timestamp"))
+    missing = [
+        field for field in (
+            "node_id", "session_id", "dut_id", "event_type", "protocol",
+            "duration", "length_bytes",
+        )
+        if event.get(field) in (None, "")
+    ]
+    if missing:
+        raise Error("Core event missing required fields: %s" % ", ".join(missing))
+    if not valid_dut_id(event["dut_id"]):
+        raise Error("Core event has an invalid DUT ID")
+    for field in ("duration", "length_bytes"):
+        if type(event[field]) is not int or event[field] < 0:
+            raise Error("Core event %s must be a nonnegative integer" % field)
+
+
+def forward_event(document, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
+                  urlopen=None):
+    """POST one event as a JSON object and require a 2xx answer.
 
     Args:
-        event: The event document.
-
-    Returns:
-        The compact JSON text of the event, as UTF-8 bytes.
-    """
-    return json.dumps(event, separators=(",", ":")).encode("utf-8")
-
-
-def batch_events(events, max_bytes=None):
-    """Split events into request-sized batches, in event order.
-
-    A batch is sent as one compact JSON array, so its size is the encoded
-    events plus one comma between each pair and the two brackets. An event is
-    never split: one larger than the cap goes alone in its own batch.
-
-    Args:
-        events: Event documents, in the order they must be sent.
-        max_bytes: Largest encoded array per batch. None uses
-            FLUENT_BIT_MAX_REQUEST_BYTES.
-
-    Returns:
-        A list of non-empty lists of events.
-    """
-    if max_bytes is None:
-        max_bytes = FLUENT_BIT_MAX_REQUEST_BYTES
-    batches = []
-    current = []
-    current_bytes = 2  # the "[" and "]" around the array
-    for event in events:
-        size = len(encode_event(event))
-        added = size + (1 if current else 0)  # a comma before every later event
-        if current and current_bytes + added > max_bytes:
-            batches.append(current)
-            current = []
-            current_bytes = 2
-            added = size
-        current.append(event)
-        current_bytes += added
-    if current:
-        batches.append(current)
-    return batches
-
-
-def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
-                   urlopen=None):
-    """POST events as one JSON array and require a 2xx answer from Fluent Bit.
-
-    Fluent Bit's HTTP input turns each element of the array into one record.
-    Every timestamp is validated and every event gets its psf.event_id before
-    anything is sent; no top-level event_id is ever sent. There is no
-    Idempotency-Key header: Fluent Bit ignores it, and each record's
-    psf.event_id, the same on every resend, is what lets Core index a resend
-    over the first copy. The caller keeps the array under the input's buffer
-    size; batch_events does that.
-
-    Args:
-        events: Event documents to send in this one request.
+        document: Event document to send.
         fluent_bit_url: The Fluent Bit HTTP input URL.
         timeout: Socket timeout, in seconds.
-        urlopen: Replacement for the opener's open(), for tests. None uses an
-            opener that treats redirects as rejection.
+        urlopen: Replacement for the opener's open(), for tests.
 
     Returns:
         The HTTP status Fluent Bit answered with.
 
     Raises:
-        Error: A bad URL or timestamp, an empty list, a non-2xx answer, or no
-            connection. ``retryable`` is set for connection errors and for
-            HTTP 408, 425, 429 and 5xx.
+        Error: A bad URL or event, a non-2xx answer, or a connection failure.
+            Connection errors and HTTP 408, 425, 429 and 5xx can be retried.
     """
     url = validate_fluent_bit_url(fluent_bit_url)
-    if not events:
-        raise Error("no events to forward")
-    batch = []
-    for document in events:
-        event = dict(document)          # the caller's dicts stay as they are
-        if isinstance(event.get("psf"), dict):
-            event["psf"] = dict(event["psf"])
-        validate_timestamp(event.get("timestamp"))
-        batch.append(stamp_event_id(event))
-    body = json.dumps(batch, separators=(",", ":")).encode("utf-8")
+    if not isinstance(document, dict) or not document:
+        raise Error("expected one event object to forward")
+    event = dict(document)
+    if isinstance(event.get("psf"), dict):
+        event["psf"] = dict(event["psf"])
+    validate_core_event(event)
+    stamp_event_id(event)
+    body = json.dumps(event, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(url, data=body, method="POST")
     request.add_header("Content-Type", "application/json")
     if urlopen is None:
@@ -1033,7 +1095,7 @@ def forward_events(events, fluent_bit_url, timeout=FLUENT_BIT_TIMEOUT_S,
         open_url = opener.open
     else:
         open_url = urlopen
-    what = "%d event(s) from psf.event_id %s" % (len(batch), event_id_of(batch[0]))
+    what = "%s event with psf.event_id %s" % (event["protocol"], event_id_of(event))
     try:
         with open_url(request, timeout=timeout) as response:
             status = response.getcode()
@@ -1093,21 +1155,18 @@ def read_event_ndjson(path):
 
 
 def forward_ndjson(path, fluent_bit_url, retries=FLUENT_BIT_RETRIES,
-                   sleep=time.sleep, urlopen=None, max_request_bytes=None):
-    """Forward every event in an NDJSON file as batched JSON-array requests.
+                   sleep=time.sleep, urlopen=None):
+    """Forward each event in an NDJSON file as a separate JSON object.
 
-    The whole file's timestamps are checked before the first request. The
-    events then go in order, as few requests as the size cap allows, and each
-    request is retried on retryable errors with exponential backoff.
+    The whole file's Core fields are checked before the first request. The
+    events go in order. Retryable errors use exponential backoff.
 
     Args:
         path: The NDJSON file, one event per line.
         fluent_bit_url: The Fluent Bit HTTP input URL.
         retries: Attempts per request, the first one included.
         sleep: Called with the delay in seconds between attempts.
-        urlopen: Passed to forward_events, for tests.
-        max_request_bytes: Largest encoded array per request. None uses
-            FLUENT_BIT_MAX_REQUEST_BYTES.
+        urlopen: Passed to forward_event, for tests.
 
     Returns:
         The number of events Fluent Bit accepted, which is every event in the
@@ -1119,28 +1178,27 @@ def forward_ndjson(path, fluent_bit_url, retries=FLUENT_BIT_RETRIES,
     """
     url = validate_fluent_bit_url(fluent_bit_url)
     events = read_event_ndjson(path)
-    # Validate the whole file before sending its first event. This avoids a
-    # partially forwarded file when a later stored event has a bad timestamp.
-    for event in events:
-        validate_timestamp(event.get("timestamp"))
-    batches = batch_events(events, max_request_bytes)
-    # A failure on any batch raises, so the caller keeps the .sr and .ndjson and
-    # a later run sends the whole file again. Batches Fluent Bit already
-    # accepted are then sent twice, which is harmless: each event carries the
-    # same psf.event_id, so Core can index the resend over the same document.
-    for number, batch in enumerate(batches, 1):
+    # Check the whole file before sending its first event so a later invalid
+    # event cannot leave part of the burst forwarded.
+    for number, event in enumerate(events, 1):
+        try:
+            validate_core_event(event)
+        except Error as e:
+            raise Error("%s event %d: %s" % (path, number, e)) from e
+    # Keep the original NDJSON on failure. Retrying it can resend accepted events,
+    # which retain their stable psf.event_id.
+    for number, event in enumerate(events, 1):
         for attempt in range(1, retries + 1):
             try:
-                forward_events(batch, url, urlopen=urlopen)
+                forward_event(event, url, urlopen=urlopen)
                 break
             except Error as e:
                 if not e.retryable or attempt == retries:
                     raise
                 delay = RETRY_BASE_SECONDS * (2 ** (attempt - 1))
                 sys.stderr.write(
-                    "sr2es: retrying batch %d/%d, %d event(s), after attempt "
-                    "%d/%d failed: %s\n" %
-                    (number, len(batches), len(batch), attempt, retries, e))
+                    "sr2es: retrying event %d/%d after attempt %d/%d failed: %s\n"
+                    % (number, len(events), attempt, retries, e))
                 sleep(delay)
     return len(events)
 
@@ -1250,9 +1308,6 @@ def mark_shipped(sr_path, docs, keep_sr):
 
     gone = [sr_path + ".ndjson"]
     if not keep_sr:
-        # The payload is in the documents now, so the samples need not be kept.
-        # A raw burst is the exception: its document carries no payload, and
-        # deleting the .sr would throw away the only copy of the waveform.
         gone.append(sr_path)
     for path in gone:
         try:
@@ -1411,7 +1466,10 @@ def ship_burst(directory, work, opts):
         return False
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
-    keep = PROTOCOLS[declared_protocol(sr_path, opts)].decode is None
+    protocol = declared_protocol(sr_path, opts)
+    # A monitor burst can end in the middle of an SPI transfer. Keep the
+    # waveform so complete transfers in that burst cannot hide partial ones.
+    keep = protocol != "uart"
     mark_shipped(sr_path, n, keep_sr=keep)
     log_shipped(directory, sr_path, n, elapsed_ms)
     print("forwarded %s: %d event(s) accepted by Fluent Bit" %
@@ -1423,7 +1481,7 @@ def declared_protocol(sr_path, opts):
     """What this burst was captured as; the sidecar knows, the flag guesses."""
     meta = load_sidecar(sr_path) or {}
     name = meta.get("protocol") or opts.protocol
-    return name if name in PROTOCOLS else "raw"
+    return name if name in CAPTURE_PROTOCOLS else "raw"
 
 
 def count_ndjson(path):
@@ -1480,11 +1538,18 @@ def main():
                    help="forward everything not yet accepted in a monitor directory, "
                         "deleting files only after Fluent Bit acknowledges; pi5la runs "
                         "as each burst closes")
-    p.add_argument("--protocol", default="uart", choices=sorted(PROTOCOLS),
+    p.add_argument("--protocol", default="uart", choices=sorted(CAPTURE_PROTOCOLS),
                    help="what is on the bus (default uart); a burst's own sidecar "
                         "overrides this")
     p.add_argument("--baud", type=int, default=115200, help="UART baud rate (default 115200)")
     p.add_argument("--channel", type=int, default=0, help="capture channel, 0-7 (default 0)")
+    for wire in ("clk", "mosi", "miso", "cs"):
+        p.add_argument("--spi-" + wire, type=int, choices=range(8),
+                       help=f"SPI {wire.upper()} capture channel")
+    p.add_argument("--spi-mode", type=int, choices=range(4), default=0)
+    p.add_argument("--spi-bitorder", choices=("msb-first", "lsb-first"), default="msb-first")
+    p.add_argument("--spi-cs-polarity", choices=("active-low", "active-high"),
+                   default="active-low")
     p.add_argument("--base-gpio", type=int, default=2, dest="base_gpio",
                    help="GPIO of channel 0 (default 2)")
     p.add_argument("--gap-bytes", type=float, default=DEFAULT_GAP_BYTES, dest="gap_bytes",
@@ -1510,6 +1575,8 @@ def main():
     p.add_argument("--print", action="store_true", dest="print_docs",
                    help="also print the documents")
     opts = p.parse_args()
+    opts.spi = {key: getattr(opts, "spi_" + key)
+                for key in ("clk", "mosi", "miso", "cs", "mode", "bitorder", "cs_polarity")}
 
     if opts.node_id is None:
         opts.node_id = (config.get("NODE_NAME") if config else

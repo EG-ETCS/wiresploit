@@ -15,13 +15,6 @@ const IDLE_POLL_MS = 5000;   // while nothing runs
 const FRAME_MS = 500;        // live timeline redraw
 const MAX_ROWS = 500;        // newest bursts shown in the table
 const LABEL_PX = 160;        // timeline label column
-const FORWARDING_OFF_ARG = "--fluent-bit-url=";
-
-const PRESETS = {
-    uart: { rate: "2M", channels: "8", dma_buf: "", ship_protocol: "uart", baud: "115200" },
-    i2c: { rate: "10M", channels: "8", dma_buf: "", ship_protocol: "raw" },
-    spi: { rate: "50M", channels: "8", dma_buf: "", ship_protocol: "raw" },
-};
 const LANES = [               // fixed order, coloured by protocol (design system section 2)
     { key: "uart", label: "UART" },
     { key: "spi", label: "SPI" },
@@ -33,14 +26,16 @@ const FIELD_FOR_ERROR = [     // first words of an args.InvalidInput message -> 
     ["base gpio", "base_gpio"], ["gpio", "base_gpio"], ["rate", "rate"],
     ["channels", "channels"], ["duration", "duration"], ["silence", "silence_timeout"],
     ["gap", "gap"], ["pre", "pre"], ["post", "post"], ["max size", "max_size"],
-    ["trigger", "trigger"], ["dma", "dma_buf"], ["invalid dut", "dut_id"],
-    ["baud", "baud"], ["uart type", "uart_type"], ["protocol", "ship_protocol"],
+    ["trigger", "trigger"], ["dma", "dma_buf"], ["dut id", "dut_id"],
+    ["baud", "baud"], ["uart type", "uart_type"], ["spi channels must", "spi_clk"],
+    ["spi_clk channel", "spi_clk"], ["spi_mosi channel", "spi_mosi"],
+    ["spi_miso channel", "spi_miso"], ["spi_cs channel", "spi_cs"],
+    ["spi mode", "spi_mode"], ["spi bit order", "spi_bitorder"],
+    ["spi chip select polarity", "spi_cs_polarity"],
 ];
 
 const $ = (id) => document.getElementById(id);
 const form = $("capture-form");
-const shipToggle = $("ship-toggle");
-const shipProtocol = $("ship-protocol");
 const picker = $("session-picker");
 const timeline = $("timeline");
 const tooltip = $("tooltip");
@@ -48,7 +43,7 @@ const log = $("log");
 
 const state = {
     job: null,
-    env: { forwarding_configured: true, forwarding_url_usable: true },
+    env: null,
     statusAt: 0,              // performance.now() when job.elapsed was read
     sessions: [],
     session: null,            // the selected session, with its bursts
@@ -142,7 +137,17 @@ function humanSize(bytes) {
 
 const burstFile = (name) => name.split("/")[1] || name;
 const burstNumber = (name) => (burstFile(name).match(/burst-(\d+)/) || [, burstFile(name)])[1];
-const laneKey = (b) => (["uart", "spi", "i2c"].includes(b.protocol) ? b.protocol : "raw");
+function laneKeys(protocol, burst) {
+    if (protocol !== "uart-spi") {
+        return [["uart", "spi", "i2c"].includes(protocol) ? protocol : "raw"];
+    }
+    const moved = burst?.active_channels;
+    if (!Array.isArray(moved)) return ["uart", "spi"];
+    const keys = [];
+    if (moved.includes(burst.decode_channel)) keys.push("uart");
+    if (moved.includes(burst.spi?.clk)) keys.push("spi");
+    return keys.length ? keys : ["raw"];
+}
 const laneLabel = (key) => LANES.find((l) => l.key === key).label;
 
 /* --- toasts and confirmation --------------------------------------------- */
@@ -179,15 +184,10 @@ function busy(on) { $("busy-bar").hidden = !on; }
 
 /* --- settings form -------------------------------------------------------- */
 
-/* Fields of a switched-off section are left out, so the server never sees a
-   baud rate for a raw session or forwarding options with forwarding off. */
 function formValues() {
-    const raw = shipProtocol.value === "raw";
     const out = {};
     for (const input of form.elements) {
         if (!input.name) continue;
-        if (!shipToggle.checked && input.closest("#ship-fields")) continue;
-        if (raw && input.closest(".s-uart")) continue;
         out[input.name] = input.type === "checkbox" ? input.checked : input.value;
     }
     return out;
@@ -234,43 +234,9 @@ function updateStopNote() {
             : "Runs until you press Stop.";
 }
 
-function updateShip() {
-    const on = shipToggle.checked;
-    const raw = shipProtocol.value === "raw";
-    $("ship-fields").classList.toggle("on", on);
-    form.querySelectorAll(".s-uart").forEach((n) => { n.hidden = raw; });
-    $("ship-note").textContent = raw
-        ? "One document per burst. The .sr files are kept, because a raw document carries no payload."
-        : "One document per decoded message. A burst's .sr is deleted once Fluent Bit accepts it; a 256-byte preview stays.";
-    const missing = on && !state.env.forwarding_configured;
-    const bad = on && !missing && !state.env.forwarding_url_usable;
-    const error = $("forwarding-error");
-    error.hidden = !missing && !bad;
-    error.textContent = missing
-        ? "FLUENT_BIT_URL is not set, so bursts stay on disk. Set it in node.conf or the environment, then restart this page."
-        : bad
-            ? "FLUENT_BIT_URL is not a usable URL, so bursts stay on disk. Give an http:// or https:// URL with a host and no credentials, query or fragment, then restart this page."
-            : "";
-    updateForwardingChip();
-}
-
-shipToggle.addEventListener("change", updateShip);
-shipProtocol.addEventListener("change", updateShip);
-
-document.querySelectorAll("[data-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-        for (const [key, value] of Object.entries(PRESETS[btn.dataset.preset])) {
-            if (form.elements[key]) form.elements[key].value = value;
-        }
-        updateShip();
-        toast(`${btn.textContent} preset applied`, { ms: 2000 });
-    });
-});
-
 /* --- job state ------------------------------------------------------------ */
 
 const running = () => !!(state.job && state.job.state === "running");
-const forwardingOn = () => !!(state.job && !state.job.argv.includes(FORWARDING_OFF_ARG));
 const liveSession = () => (running() ? state.job.out_name : null);
 
 /* The Pi's "now", in the session's own clock (seconds since the epoch). */
@@ -302,30 +268,30 @@ function updateJobChip() {
 
 function updateForwardingChip() {
     const chip = $("forwarding-chip");
-    chip.className = "chip";
+    const error = $("forwarding-error");
+    const env = state.env;
+    let warning = "";
     let text;
-    if (running()) {
-        const s = state.session;
-        const sent = s && s.running ? s.bursts.filter((b) => b.shipped).length : 0;
-        if (forwardingOn() && !state.env.forwarding_url_usable) {
-            chip.classList.add("problem");
-            text = state.env.forwarding_configured ? "Fluent Bit URL not usable" : "Fluent Bit URL not set";
-        } else {
-            text = forwardingOn() ? `Fluent Bit: ${plural(sent, "burst", "bursts")} sent` : "Forwarding off";
-        }
-    } else if (!shipToggle.checked) {
-        text = "Forwarding off";
-    } else if (!state.env.forwarding_configured) {
-        chip.classList.add("problem");
+    if (!env) {
+        text = "Checking Fluent Bit configuration";
+    } else if (!env.forwarding_configured) {
         text = "Fluent Bit URL not set";
-    } else if (!state.env.forwarding_url_usable) {
-        chip.classList.add("problem");
+        warning = "Bursts stay on disk. Set FLUENT_BIT_URL in node.conf or the environment and restart the web UI.";
+    } else if (!env.forwarding_url_usable) {
         text = "Fluent Bit URL not usable";
+        warning = "Bursts stay on disk. Set FLUENT_BIT_URL to an HTTP or HTTPS URL with a host and no credentials, query or fragment, then restart the web UI.";
+    } else if (running() && state.session?.name === liveSession()) {
+        const sent = state.session.bursts.reduce((count, b) =>
+            count + (b.shipped ? b.shipped_docs || 0 : 0), 0);
+        text = `Fluent Bit input accepted ${plural(sent, "event", "events")}`;
     } else {
-        text = "Forwarding on";
+        text = "Fluent Bit forwarding enabled";
     }
-    chip.textContent = text;
-    chip.title = chip.classList.contains("problem") ? $("forwarding-error").textContent : "";
+    chip.classList.toggle("problem", Boolean(warning));
+    if (chip.textContent !== text) chip.textContent = text;
+    chip.title = warning;
+    if (error.textContent !== warning) error.textContent = warning;
+    error.hidden = !warning;
 }
 
 function applyJob() {
@@ -348,7 +314,6 @@ async function refreshStatus() {
         $("node-name").textContent = data.node.node_name || "";
         $("dut-id").placeholder = data.node.dut_id ? `${data.node.dut_id}, from node.conf` : "none";
     }
-    updateShip();
     applyJob();
     if (running() && !state.sessions.some((s) => s.name === state.job.out_name)) {
         await loadSessions(state.job.out_name);
@@ -472,7 +437,7 @@ async function loadSession(name) {
     } catch (e) {
         if (e.status !== 404) throw e;
         if (name !== liveSession()) return loadSessions();
-        state.session = { name, running: true, bursts: [], burst_count: 0, started: null };
+        state.session = { name, running: true, protocol: "uart-spi", bursts: [], burst_count: 0, started: null };
     }
     render();
 }
@@ -567,7 +532,8 @@ function timeWindow(s) {
 
 function burstSummary(b, t0) {
     const clockErr = typeof b.clock_max_error_us === "number" ? ` ±${b.clock_max_error_us} µs` : "";
-    return `Burst ${burstNumber(b.name)} · ${laneLabel(laneKey(b))}\n` +
+    const buses = laneKeys(b.protocol, b).map(laneLabel).join(" + ");
+    return `Burst ${burstNumber(b.name)} · ${buses}\n` +
         `Start     ${offset(b.start_time - t0)}${clockErr}\n` +
         `Duration  ${duration(b.duration_s)}\n` +
         `Status    ${statusText(b)}`;
@@ -590,15 +556,21 @@ function renderTimeline(s) {
 
     const lanes = $("lanes");
     lanes.textContent = "";
-    const used = LANES.filter((lane) => s.bursts.some((bu) => laneKey(bu) === lane.key));
-    const shown = used.length ? used : [LANES.find((l) => l.key === (shipToggle.checked && shipProtocol.value === "uart" ? "uart" : "raw"))];
+    const mixed = s.protocol === "uart-spi" || s.bursts.some((burst) => burst.protocol === "uart-spi");
+    const declared = laneKeys(mixed ? "uart-spi" : s.protocol);
+    const used = new Set(s.bursts.flatMap((burst) => laneKeys(burst.protocol, burst)));
+    const shown = LANES.filter((lane) => used.has(lane.key) || ((mixed || !used.size) && declared.includes(lane.key)));
     for (const lane of shown) {
-        const inLane = s.bursts.filter((bu) => laneKey(bu) === lane.key);
+        const inLane = s.bursts.filter((b) => laneKeys(b.protocol, b).includes(lane.key));
         const latest = inLane[inLane.length - 1];
-        const sub = lane.key === "uart" && latest && latest.decode_channel !== null && latest.decode_channel !== undefined
-            ? `CH${latest.decode_channel}`
-            : s.base_gpio !== null && s.base_gpio !== undefined && s.channels
-                ? `GPIO ${s.base_gpio}–${s.base_gpio + s.channels - 1}` : "";
+        const rx = latest?.decode_channel ?? s.decode_channel;
+        const spi = latest?.spi ?? s.spi;
+        let sub = "";
+        if (lane.key === "uart" && Number.isInteger(rx)) sub = `RX CH${rx}`;
+        if (lane.key === "spi" && spi) {
+            const channels = [spi.clk, spi.mosi, spi.miso, spi.cs].filter(Number.isInteger);
+            if (channels.length) sub = `CH${channels.join("/")}`;
+        }
         const track = el("div", { class: "lane-track" });
         for (const bu of inLane) {
             const end = bu.start_time + (bu.duration_s || 0);
@@ -655,9 +627,10 @@ function hideTooltip() {
 }
 
 function statusText(b) {
-    if (b.shipped) return `Sent, ${plural(b.shipped_docs || 0, "event", "events")}`;
+    if (b.shipped) return b.shipped_docs
+        ? `Input accepted ${plural(b.shipped_docs, "event", "events")}` : "No events decoded";
     if (!b.on_disk) return "Removed";
-    if (state.session && state.session.running && forwardingOn()) return "Waiting";
+    if (state.session?.running && state.env?.forwarding_url_usable) return "Waiting";
     return "Not sent";
 }
 
@@ -736,10 +709,8 @@ function renderDetails(s) {
         return;
     }
     const t0 = origin(s);
-    const lane = laneKey(b);
+    const protocol = b.protocol || s.protocol;
     $("details-title").textContent = `Burst ${burstNumber(b.name)}`;
-    body.append(el("div", {}, [el("span", { class: `badge lane-${lane}` }, [
-        el("span", { class: "swatch", "aria-hidden": "true" }), el("span", { text: laneLabel(lane) })])]));
 
     const clockText = typeof b.clock_max_error_us === "number"
         ? `±${b.clock_max_error_us} µs, ${b.clock_synchronised ? "synchronised" : "not synchronised"}` : "not recorded";
@@ -751,7 +722,12 @@ function renderDetails(s) {
         ["Gap before", b.gap_before_s ? duration(b.gap_before_s) : "–"],
         ["Edges", b.edges !== null && b.edges !== undefined ? b.edges.toLocaleString() : "–"],
     ];
-    if (lane === "uart" && b.baud) rows.push(["Decoded as", `CH${b.decode_channel}, ${b.baud.toLocaleString()} baud`]);
+    if (b.baud) rows.push(["UART", `CH${b.decode_channel}, ${b.baud.toLocaleString()} baud`]);
+    if (b.spi) {
+        const wires = ["clk", "mosi", "miso", "cs"].filter((key) => Number.isInteger(b.spi[key]));
+        rows.push(["SPI", "Mode " + b.spi.mode + ", " +
+            wires.map((key) => key.toUpperCase() + " CH" + b.spi[key]).join(", ")]);
+    }
     if (b.dut_id) rows.push(["DUT ID", b.dut_id]);
     rows.push(["Status", statusText(b)]);
     if (b.on_disk) rows.push(["On disk", humanSize(b.size)]);
@@ -759,24 +735,51 @@ function renderDetails(s) {
     for (const [k, v] of rows) meta.append(el("dt", { text: k }), el("dd", { text: v }));
     body.append(meta);
 
-    const bytes = el("div", { class: "bytes" }, [el("div", { class: "eyebrow", text: "Bytes" })]);
-    body.append(bytes);
-    if (b.has_preview) loadPreview(b, bytes);
-    else if (b.on_disk) bytes.append(decodeForm(b, s));
-    else bytes.append(el("p", { class: "hint", text: "Samples were sent to Fluent Bit and deleted on this Node, and no preview was kept for this burst." }));
+    const primary = laneKeys(protocol).filter((key) => key !== "raw");
+    const panes = new Map();
+    for (const { key, label } of LANES) {
+        if (key === "raw" || (!b.on_disk && !primary.includes(key))) continue;
+        const heading = el("summary", { class: `badge lane-${key}` }, [
+            el("span", { class: "swatch", "aria-hidden": "true" }), label,
+        ]);
+        const preview = el("div");
+        panes.set(key, preview);
+        const pane = el("details", { class: "bytes protocol-pane", open: primary.includes(key) }, [heading, preview]);
+        if (b.on_disk) pane.append(decodeForm(b, s, key));
+        body.append(pane);
+    }
+    if (b.has_preview) loadPreview(b, panes);
+    if (!b.on_disk) {
+        body.append(el("p", { class: "hint", text: b.has_preview
+            ? "The waveform was removed. The saved preview is available above."
+            : "The waveform and decoded preview are unavailable." }));
+    }
     if (b.on_disk) {
         body.append(el("a", { class: "btn", style: "display:inline-flex;align-items:center;align-self:flex-start;text-decoration:none",
             href: "/api/captures/" + b.name.split("/").map(encodeURIComponent).join("/"), text: "Download .sr" }));
     }
 }
 
-async function loadPreview(b, container) {
+async function loadPreview(b, panes) {
     const [session, file] = b.name.split("/");
     try {
         const data = await api(`/api/sessions/${encodeURIComponent(session)}/bursts/${encodeURIComponent(file)}/preview`);
-        container.append(...hexView(data.preview));
+        const preview = data.preview;
+        if (preview.directions) {
+            for (const [name, payload] of Object.entries(preview.directions)) {
+                if (name === "uart") panes.get("uart")?.append(...hexView(payload));
+                if (name === "mosi" || name === "miso") {
+                    panes.get("spi")?.append(el("div", { class: "eyebrow", text: name.toUpperCase() }),
+                        ...hexView(payload));
+                }
+            }
+        } else {
+            panes.get(preview.protocol.toLowerCase())?.append(...hexView(preview));
+        }
     } catch (e) {
-        container.append(el("p", { class: "hint", text: sentence(e.message) }));
+        for (const pane of panes.values()) {
+            pane.append(el("p", { class: "hint", text: sentence(e.message) }));
+        }
     }
 }
 
@@ -799,46 +802,50 @@ function hexView(p) {
     out.push(pre);
     if (p.ascii) out.push(el("div", { class: "ascii-line", text: p.ascii, title: "As text" }));
     const note = `${plural(bytes.length, "byte", "bytes")} from ${plural(p.events || 0, "event", "events")}`;
-    out.push(el("p", { class: "hint", text: p.truncated ? `First ${note}. The rest went to Fluent Bit.` : `${sentence(note)}` }));
+    out.push(el("p", { class: "hint", text: p.truncated ? `Preview shows the first ${note}.` : sentence(note) }));
     return out;
 }
 
-function decodeForm(b, s) {
+function decodeForm(b, s, protocol) {
     const wrap = el("form", { class: "decode-form", novalidate: true });
     const field = (label, name, value, placeholder) => el("label", { class: "field" }, [label,
         el("input", { name, value: value === undefined || value === null ? "" : String(value), placeholder: placeholder || null, inputmode: "numeric" })]);
-    const protocol = el("select", { name: "protocol" }, [
-        el("option", { value: "uart", text: "UART" }), el("option", { value: "i2c", text: "I²C" }),
-        el("option", { value: "spi", text: "SPI" })]);
+    const spi = b.spi || s.spi || { clk: 0, mosi: 1, mode: 0, bitorder: "msb-first", cs_polarity: "active-low" };
+    const choice = (label, name, selected, options) => el("label", { class: "field" }, [
+        label, el("select", { name }, options.map((value) =>
+            el("option", { value, text: value, selected: String(selected) === value }))),
+    ]);
     const groups = {
-        uart: el("div", { class: "pair" }, [field("RX channel", "rx", b.decode_channel || 0), field("Baud rate", "baudrate", b.baud || 115200)]),
+        uart: el("div", { class: "pair" }, [field("RX channel", "rx", b.decode_channel ?? s.decode_channel ?? 0), field("Baud rate", "baudrate", b.baud || 115200)]),
         i2c: el("div", { class: "pair" }, [field("SCL channel", "scl", 0), field("SDA channel", "sda", 1)]),
-        spi: el("div", {}, [el("div", { class: "pair" }, [field("CLK channel", "clk", 0), field("MOSI channel", "mosi", 1)]),
-            el("div", { class: "pair" }, [field("MISO channel", "miso", "", "optional"), field("CS channel", "cs", "", "optional")])]),
+        spi: el("div", {}, [
+            el("div", { class: "pair" }, [field("Clock channel", "clk", spi.clk), field("MOSI channel", "mosi", spi.mosi, "optional")]),
+            el("div", { class: "pair" }, [field("MISO channel", "miso", spi.miso, "optional"), field("Chip select channel", "cs", spi.cs, "optional")]),
+            el("div", { class: "pair" }, [choice("SPI mode", "mode", spi.mode, ["0", "1", "2", "3"]),
+                choice("Bit order", "bitorder", spi.bitorder, ["msb-first", "lsb-first"])]),
+            choice("Chip select polarity", "cs_polarity", spi.cs_polarity, ["active-low", "active-high"]),
+        ]),
     };
-    const show = () => Object.entries(groups).forEach(([k, g]) => { g.hidden = k !== protocol.value; });
-    protocol.addEventListener("change", show);
-    const out = el("pre", { class: "hex decode-out", hidden: true });
-    const run = el("button", { type: "submit", class: "btn", text: "Decode this burst" });
-    wrap.append(el("p", { class: "hint", text: "No preview for this burst. Decode its .sr with sigrok instead." }),
-        el("label", { class: "field" }, ["Protocol", protocol]), groups.uart, groups.i2c, groups.spi, run, out);
-    show();
+    const out = el("pre", { class: "hex decode-out", hidden: true, "aria-live": "polite" });
+    const run = el("button", { type: "submit", class: "btn", text: `Decode ${laneLabel(protocol)}` });
+    wrap.append(groups[protocol], run, out);
     wrap.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const body = { name: b.name, channels: s.channels || 8, base_gpio: s.base_gpio || 2, protocol: protocol.value };
-        for (const input of groups[protocol.value].querySelectorAll("input")) body[input.name] = input.value;
+        const body = { name: b.name, channels: s.channels || 8, base_gpio: s.base_gpio ?? 2, protocol };
+        for (const input of groups[protocol].querySelectorAll("input, select")) body[input.name] = input.value;
         run.disabled = true;
-        busy(true);
         out.hidden = false;
         out.textContent = "Decoding…";
         try {
             const data = await post("/api/decode", body);
-            out.textContent = data.text.trim() || "No output. Check the channel numbers and the baud rate.";
+            const output = data.text.trim();
+            out.textContent = data.exit_code
+                ? `Decoder exited with code ${data.exit_code}.${output ? "\n" + output : ""}`
+                : output || "No output. Check the channels and decoder settings.";
         } catch (err) {
             out.textContent = sentence(err.message);
         } finally {
             run.disabled = false;
-            busy(false);
         }
     });
     return wrap;
@@ -902,7 +909,7 @@ setInterval(() => {
     syncThemeButton();
     if (localStorage.getItem("ws-sidebar") === "closed") setSidebar(false);
     updateStopNote();
-    updateShip();
+    updateForwardingChip();
     try {
         await refreshStatus();
         await loadSessions(liveSession());

@@ -196,10 +196,9 @@ no decoder, so it always runs.
 No test requires a Fluent Bit or Elasticsearch service. `test_decode.py` runs
 `sr2es` with an empty `--fluent-bit-url`, so it writes event NDJSON without
 forwarding. `test_sr2es` replaces the HTTP opener with a fake that records each
-request. It checks that a burst goes as one JSON-array request holding all its
-events, that a burst above the size cap is split into several requests in event
-order and never splits an event, that an array exactly at the cap is not split
-and an oversized event goes alone, that a URL with any path is accepted, `/`
+request. It checks that each request contains one JSON event object, that
+events are sent in order, that a burst stays on disk if a request fails after
+an earlier event was accepted, and that a URL with any path is accepted, `/`
 and no path included, while a malformed URL is rejected, that an empty
 `.ndjson` beside its `.sr` is decoded again, that a corrupt sidecar does not stop the sweep, that the sidecar
 baud wins over `--baud`,
@@ -355,7 +354,7 @@ Checked by hand on the same run, outside `test_pi.sh`:
     (`--es-url`, `_bulk`) that
     [D-26](../03_Documentation/Node/decisions.md#d-26-nodes-forward-events-through-core-side-fluent-bit)
     replaced. It is kept as history. It does not validate forwarding to Fluent
-    Bit (`--fluent-bit-url`, batched JSON-array requests), which
+    Bit (`--fluent-bit-url`), which
     has not yet run on a Pi against the Core PC.
 
 Add a row when a change to the capture path is checked on a Pi.

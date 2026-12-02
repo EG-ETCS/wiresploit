@@ -24,6 +24,20 @@
 
 /** Longest DUT ID accepted, in characters. */
 #define RECORD_DUT_ID_MAX 64
+#define RECORD_PROTOCOL_UART_SPI "uart-spi"
+
+/** Wiring and clock options for an 8-bit SPI bus. */
+typedef struct {
+    /** Capture channels; -1 means unconnected. */
+    int clk;
+    int mosi;
+    int miso;
+    int cs;
+    /** SPI mode (0–3, CPOL and CPHA). */
+    unsigned mode;
+    bool lsb_first;
+    bool cs_active_high;
+} record_spi_t;
 
 /** Options for record_run(). */
 typedef struct {
@@ -56,6 +70,8 @@ typedef struct {
     int decode_channel;
     /** Baud rate; 0 when the protocol has no baud rate. */
     unsigned baud;
+    /** SPI decoder settings, used when protocol is "spi". */
+    record_spi_t spi;
 
     /*
      * Live forwarding: with fluent_bit_url set, each burst is handed to

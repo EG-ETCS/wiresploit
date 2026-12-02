@@ -290,6 +290,32 @@ static void write_clock_fields(rec_t *r, FILE *f)
                "  \"clock_source\": \"CLOCK_REALTIME\",\n", drift);
 }
 
+static void write_decode_settings(const rec_t *r, FILE *f)
+{
+    const char *protocol = record_protocol(r->opts);
+
+    if (r->opts->decode_channel >= 0)
+        fprintf(f, "  \"decode_channel\": %d,\n", r->opts->decode_channel);
+    if (r->opts->baud > 0)
+        fprintf(f, "  \"baud\": %u,\n", r->opts->baud);
+    if (strcmp(protocol, "spi") && strcmp(protocol, RECORD_PROTOCOL_UART_SPI))
+        return;
+
+    const record_spi_t *spi = &r->opts->spi;
+    const char *keys[] = {"mosi", "miso", "cs"};
+    const int channels[] = {spi->mosi, spi->miso, spi->cs};
+
+    fprintf(f, "  \"spi\": {\"clk\": %d, \"mode\": %u, \"bitorder\": \"%s\", "
+               "\"cs_polarity\": \"%s\"",
+            spi->clk, spi->mode, spi->lsb_first ? "lsb-first" : "msb-first",
+            spi->cs_active_high ? "active-high" : "active-low");
+    for (size_t i = 0; i < sizeof(channels) / sizeof(channels[0]); i++) {
+        if (channels[i] >= 0)
+            fprintf(f, ", \"%s\": %d", keys[i], channels[i]);
+    }
+    fprintf(f, "},\n");
+}
+
 static int write_index(rec_t *r)
 {
     char path[PATH_LEN];
@@ -306,6 +332,7 @@ static int write_index(rec_t *r)
             r->rate_hz, r->cfg->channels, r->cfg->base_gpio);
     fprintf(f, "  \"started\": %.6f,\n  \"started_ns\": %" PRIu64 ",\n", r->t0, r->t0_ns);
     fprintf(f, "  \"protocol\": \"%s\",\n", record_protocol(r->opts));
+    write_decode_settings(r, f);
     write_dut_id(r, f);
     fprintf(f, "  \"gap_s\": %g,\n  \"pre_s\": %g,\n  \"post_s\": %g,\n",
             r->opts->gap_s, r->opts->pre_s, r->opts->post_s);
@@ -355,6 +382,7 @@ static int write_meta(rec_t *r, uint64_t start_sample, uint64_t samples)
             r->t0 + start_sample / r->rate_hz, sample_ns(r, start_sample));
     fprintf(f, "  \"samples\": %" PRIu64 ",\n", samples);
     fprintf(f, "  \"protocol\": \"%s\",\n", record_protocol(r->opts));
+    write_decode_settings(r, f);
     write_dut_id(r, f);
     write_clock_fields(r, f);
     fprintf(f, "  \"duration_s\": %.6f\n}\n", samples / r->rate_hz);
@@ -400,10 +428,7 @@ static int write_burst_meta(rec_t *r, const burst_info_t *b)
     fprintf(f, "  \"duration_s\": %.6f,\n  \"gap_before_s\": %.6f,\n",
             b->samples / r->rate_hz, b->gap_before_s);
     fprintf(f, "  \"protocol\": \"%s\",\n", record_protocol(r->opts));
-    if (r->opts->decode_channel >= 0)
-        fprintf(f, "  \"decode_channel\": %d,\n", r->opts->decode_channel);
-    if (r->opts->baud > 0)
-        fprintf(f, "  \"baud\": %u,\n", r->opts->baud);
+    write_decode_settings(r, f);
     write_dut_id(r, f);
     fprintf(f, "  \"edges\": %" PRIu64 ",\n  \"active_channels\": [", b->edges);
     for (k = 0; k < r->cfg->channels; k++) {

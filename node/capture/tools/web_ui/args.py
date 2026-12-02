@@ -35,7 +35,7 @@ DUT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 DEFAULTS = {"gap": "100ms", "pre": "10ms", "post": "50ms", "max_size": "4G"}
 TRIGGERS = ("rising", "falling", "high", "low")
 PROTOCOLS = ("uart", "i2c", "spi")          # sigrok decoders, for the burst decode view
-SHIP_PROTOCOLS = ("uart", "raw")            # what sr2es can forward; see node/exporter/sr2es.py
+SHIP_PROTOCOLS = ("uart", "spi", "uart-spi", "raw")  # what sr2es can forward
 # One argv element with an empty value: pi5la then leaves forwarding off even
 # when FLUENT_BIT_URL is set in the environment or node.conf.
 FORWARDING_OFF_ARG = "--fluent-bit-url="
@@ -264,36 +264,50 @@ def _ship_args(form, monitor, channels, warnings):
 
     The URL is configured in node.conf or FLUENT_BIT_URL, never in a form
     field, so the same project setting is used by pi5la and sr2es. In monitor
-    mode pi5la forwards whenever it finds a URL there, so with the switch off
-    an empty ``--fluent-bit-url=`` turns forwarding off. Continuous mode gets
+    mode pi5la forwards whenever it finds a URL there. A caller can disable
+    forwarding with an empty ``--fluent-bit-url=``. Continuous mode gets
     no flag at all: pi5la refuses ``--fluent-bit-url`` without ``--monitor``.
     """
-    if not _flag(form.get("ship")):
+    ship = _flag(form.get("ship"))
+    declared = str(form.get("ship_protocol", "")).strip()
+    if not ship and (not monitor or not declared):
         return [FORWARDING_OFF_ARG] if monitor else []
 
     if not monitor:
         raise InvalidInput(
             "forwarding sends one burst at a time, so it needs monitor mode")
 
-    protocol = str(form.get("ship_protocol", "uart")).strip() or "uart"
+    protocol = declared or "uart"
     if protocol not in SHIP_PROTOCOLS:
         _fail("protocol", protocol)
 
-    argv = ["--protocol", protocol]
+    argv = [] if ship else [FORWARDING_OFF_ARG]
+    argv += ["--protocol", protocol]
 
+    uart_channel = None
     if protocol == "raw":
         if str(form.get("baud", "")).strip():
             warnings.append("baud rate is ignored with the raw protocol: nothing is decoded.")
-        warnings.append(
-            "raw ships one document per burst and keeps the .sr files, because a raw "
-            "document carries no payload.")
-    else:
-        channel = _int(form.get("decode_channel", 0), "decode channel", 0, 7)
-        if channel >= channels:
+        if ship:
+            warnings.append(
+                "raw ships one document per burst and keeps the .sr files, because a raw "
+                "document carries no payload.")
+    elif protocol in ("uart", "uart-spi"):
+        uart_channel = _int(form.get("decode_channel", 0), "decode channel", 0, 7)
+        if uart_channel >= channels:
             raise InvalidInput("decode channel %d is not below channels %d"
-                               % (channel, channels))
+                               % (uart_channel, channels))
         baud = _int(form.get("baud", 115200), "baud rate", 50, 20000000)
-        argv += ["--decode-channel", str(channel), "--baud", str(baud)]
+        argv += ["--decode-channel", str(uart_channel), "--baud", str(baud)]
+
+    if protocol in ("spi", "uart-spi"):
+        channels_by_signal, options = _spi_settings(form, channels, prefix="spi_")
+        if uart_channel in channels_by_signal.values():
+            raise InvalidInput("SPI channels must be separate from the UART receive channel")
+        for key, channel in channels_by_signal.items():
+            argv += ["--spi-" + key, str(channel)]
+        for key, value in options.items():
+            argv += ["--spi-" + key.replace("_", "-"), str(value)]
 
     uart_type = str(form.get("uart_type", "")).strip()
     if uart_type:
@@ -332,8 +346,8 @@ def url_is_usable(url):
 def forwarding_env(url):
     """Describe the configured Fluent Bit URL without exposing it.
 
-    The page uses this to warn, before a capture starts, that forwarding is
-    switched on but cannot work. The URL itself never goes to the browser.
+    The page uses this to warn before capture if forwarding cannot start.
+    The URL itself never goes to the browser.
 
     Args:
         url: FLUENT_BIT_URL as loaded from the environment or node.conf.
@@ -353,6 +367,18 @@ def decode_command(path, form, channels=8, base_gpio=2, sigrok="sigrok-cli"):
     """argv to decode a saved .sr file. Channels there are named ``GPIO<n>``."""
     decoder = _decoder_spec(form, channels, name=lambda ch: "GPIO%d" % (base_gpio + ch))
     return [sigrok, "-i", path, "-P", decoder] + _annotation_args(form.get("protocol", "uart"))
+
+
+def decode_commands(path, form, channels, base_gpio, sigrok):
+    """Build one or two decoder commands for the same saved capture."""
+    protocol = form.get("protocol", "uart")
+    protocols = ("uart", "spi") if protocol == "uart-spi" else (protocol,)
+    if len(protocols) > 1:
+        wires, _ = _spi_settings(form, channels)
+        if _channel(form, "rx", channels) in wires.values():
+            raise InvalidInput("SPI channels must be separate from the UART receive channel")
+    return [decode_command(path, dict(form, protocol=bus), channels, base_gpio, sigrok)
+            for bus in protocols]
 
 
 def _channel(form, key, channels, required=True, default=None):
@@ -385,20 +411,36 @@ def _decoder_spec(form, channels, name):
             raise InvalidInput("SCL and SDA must be different channels")
         return "i2c:scl=%s:sda=%s" % (name(scl), name(sda))
 
-    clk = _channel(form, "clk", channels)
-    spec = "spi:clk=%s" % name(clk)
-    used = [clk]
+    wires, options = _spi_settings(form, channels)
+    mode = options["mode"]
+    spec = ["spi"] + ["%s=%s" % (key, name(ch)) for key, ch in wires.items()]
+    if mode:
+        spec += ["cpol=%d" % (mode // 2), "cpha=%d" % (mode % 2)]
+    if options["bitorder"] != "msb-first":
+        spec.append("bitorder=" + options["bitorder"])
+    if options["cs_polarity"] != "active-low":
+        spec.append("cs_polarity=" + options["cs_polarity"])
+    return ":".join(spec)
+
+
+def _spi_settings(form, channels, prefix=""):
+    wires = {"clk": _channel(form, prefix + "clk", channels)}
     for key in ("mosi", "miso", "cs"):
-        ch = _channel(form, key, channels, required=False)
-        if ch is None:
-            continue
-        if ch in used:
-            raise InvalidInput("SPI channels must all be different")
-        used.append(ch)
-        spec += ":%s=%s" % (key, name(ch))
-    if len(used) == 1:
+        channel = _channel(form, prefix + key, channels, required=False)
+        if channel is not None:
+            wires[key] = channel
+    if not ("mosi" in wires or "miso" in wires):
         raise InvalidInput("SPI needs MOSI or MISO as well as CLK")
-    return spec
+    if len(set(wires.values())) != len(wires):
+        raise InvalidInput("SPI channels must all be different")
+    mode = _int(form.get(prefix + "mode", 0), "SPI mode", 0, 3)
+    bitorder = form.get(prefix + "bitorder", "msb-first")
+    cs_polarity = form.get(prefix + "cs_polarity", "active-low")
+    if bitorder not in ("msb-first", "lsb-first"):
+        _fail("SPI bit order", bitorder)
+    if cs_polarity not in ("active-low", "active-high"):
+        _fail("SPI chip select polarity", cs_polarity)
+    return wires, {"mode": mode, "bitorder": bitorder, "cs_polarity": cs_polarity}
 
 
 def _annotation_args(protocol):

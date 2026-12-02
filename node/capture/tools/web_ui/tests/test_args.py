@@ -235,6 +235,32 @@ class TestShipping(unittest.TestCase):
         self.assertEqual(argv, ["--protocol", "raw"])
         self.assertTrue(any("keeps the .sr files" in w for w in warnings))
 
+    def test_spi_settings_are_recorded_with_forwarding_off(self):
+        argv, _ = self.ship_args(ship="false", ship_protocol="spi", spi_clk="0",
+                                 spi_miso="2", spi_cs="3", spi_mode="3",
+                                 spi_bitorder="lsb-first", spi_cs_polarity="active-high")
+        self.assertEqual(argv, ["--protocol", "spi", "--spi-clk", "0", "--spi-miso", "2",
+                                "--spi-cs", "3", "--spi-mode", "3", "--spi-bitorder",
+                                "lsb-first", "--spi-cs-polarity", "active-high"])
+        capture, _ = args.capture_command(self.form(ship="false", ship_protocol="spi",
+                                                      spi_clk="0", spi_miso="2"),
+                                            "/bin/pi5la", "/c/mon-1")
+        self.assertIn("--fluent-bit-url=", capture)
+
+    def test_spi_rejects_duplicates_and_requires_a_data_channel(self):
+        for wires in ({"spi_mosi": "0"}, {"spi_cs": "3"}, {"spi_miso": "8"}):
+            with self.subTest(wires=wires), self.assertRaises(args.InvalidInput):
+                self.ship_args(ship_protocol="spi", spi_clk="0", **wires)
+
+    def test_uart_spi_requires_separate_channels(self):
+        common = dict(ship_protocol="uart-spi", spi_clk="1", spi_mosi="2", spi_cs="3")
+        argv, _ = self.ship_args(**common)
+        self.assertEqual(argv[:6], ["--protocol", "uart-spi", "--decode-channel", "0",
+                                    "--baud", "115200"])
+        self.assertIn("--spi-clk", argv)
+        with self.assertRaisesRegex(args.InvalidInput, "separate"):
+            self.ship_args(decode_channel="2", **common)
+
     def test_raw_says_baud_is_ignored(self):
         _, warnings = self.ship_args(ship_protocol="raw", baud="115200")
         self.assertTrue(any("baud rate is ignored" in w for w in warnings))

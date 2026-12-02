@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -79,8 +80,8 @@ class TestSessionRoutes(unittest.TestCase):
         open(os.path.join(root, "cap-20261128-090000.sr"), "wb").close()
         os.mkdir(os.path.join(root, "notes"))
 
-        runner = app.Runner("/bin/false", "sigrok-cli", root)
-        self.client = app.create_app(runner, None).test_client()
+        self.runner = app.Runner("/bin/false", "sigrok-cli", root)
+        self.client = app.create_app(self.runner, None).test_client()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -139,6 +140,24 @@ class TestSessionRoutes(unittest.TestCase):
     def test_live_decode_is_gone(self):
         self.assertEqual(self.client.post("/api/live", json={}).status_code, 404)
 
+    def test_decodes_both_buses_from_one_file(self):
+        form = {"name": SESSION + "/burst-0002.sr", "protocol": "uart-spi",
+                "rx": "0", "clk": "1", "mosi": "2", "cs": "3"}
+        with mock.patch("app.subprocess.run") as run:
+            run.side_effect = [mock.Mock(returncode=0, stdout=b"Hello\n"),
+                               mock.Mock(returncode=0, stdout=b"A5 00\n")]
+            response = self.client.post("/api/decode", json=form)
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["exit_code"], 0)
+        self.assertIn("UART\nHello", data["text"])
+        self.assertIn("SPI\nA5 00", data["text"])
+        self.assertEqual(data["argv"][0][2], data["argv"][1][2])
+        self.assertIn("uart:rx=GPIO2:baudrate=115200", data["argv"][0])
+        self.assertIn("spi:clk=GPIO3:mosi=GPIO4:cs=GPIO5", data["argv"][1])
+        form["mosi"] = "0"
+        self.assertEqual(self.client.post("/api/decode", json=form).status_code, 400)
+
     def test_capture_rejects_bad_input_as_monitor(self):
         # A bad rate fails validation before anything runs; the session folder
         # is never created, because the name is only used once argv is built.
@@ -148,6 +167,57 @@ class TestSessionRoutes(unittest.TestCase):
             sorted(os.listdir(self.tmp.name)),
             sorted([SESSION, "cap-20261128-090000.sr", "notes"]),
         )
+
+    def test_capture_always_enables_dual_bus_forwarding(self):
+        form = {"rate": "4M", "ship": False, "ship_protocol": "uart"}
+        with mock.patch("app.Runner.start") as start:
+            response = self.client.post("/api/capture", json=form)
+        self.assertEqual(response.status_code, 200)
+        start.assert_called_once()
+        argv = response.get_json()["job"]["argv"]
+        for flag, value in (
+            ("--protocol", "uart-spi"),
+            ("--decode-channel", "0"),
+            ("--spi-clk", "1"),
+            ("--spi-mosi", "2"),
+            ("--spi-cs", "3"),
+        ):
+            self.assertEqual(argv[argv.index(flag) + 1], value)
+        self.assertIn("--monitor", argv)
+        self.assertNotIn("--fluent-bit-url=", argv)
+
+    def test_capture_checks_conflicts_and_accepts_custom_bus_channels(self):
+        form = {"rate": "4M", "decode_channel": 4, "spi_clk": 4}
+        response = self.client.post("/api/capture", json=form)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("separate from the UART receive channel", response.get_json()["error"])
+
+        form.update(spi_clk=5, spi_mosi=6, spi_cs="")
+        with mock.patch("app.Runner.start"):
+            response = self.client.post("/api/capture", json=form)
+        self.assertEqual(response.status_code, 200)
+        argv = response.get_json()["job"]["argv"]
+        self.assertEqual(argv[argv.index("--spi-clk") + 1], "5")
+        self.assertEqual(argv[argv.index("--spi-mosi") + 1], "6")
+        self.assertNotIn("--spi-cs", argv)
+
+    def test_forwarding_capture_requires_dut_id_and_uses_the_configured_default(self):
+        import app
+
+        config = {"FLUENT_BIT_URL": "http://core.example:9880/wiresploit.events"}
+        with mock.patch("app.Runner.start") as start:
+            client = app.create_app(self.runner, config).test_client()
+            response = client.post("/api/capture", json={"rate": "4M"})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("DUT ID is required", response.get_json()["error"])
+            start.assert_not_called()
+
+            client = app.create_app(self.runner, dict(config, DUT_ID="usb-test")).test_client()
+            for form, expected in (({}, "usb-test"), ({"dut_id": "usb-other"}, "usb-other")):
+                response = client.post("/api/capture", json={"rate": "4M", **form})
+                self.assertEqual(response.status_code, 200)
+                argv = response.get_json()["job"]["argv"]
+                self.assertEqual(argv[argv.index("--dut-id") + 1], expected)
 
     def test_status_names_the_node(self):
         node = self.client.get("/api/status").get_json()["node"]

@@ -1300,7 +1300,7 @@ return period_end_ns - back;                            <span class="c">// count
     <li><div><b>Build documents.</b> One per message, timestamped at the message's first bit, with a stable <code>psf.event_id</code>.</div></li>
     <li><div><b>Write <code>.ndjson</code>.</b> Written to a temporary file, <code>fsync</code>ed, renamed, then the folder is synced. A power cut can never leave a half file that looks complete.</div></li>
     <li><div><b>Write the preview.</b> <code>burst-NNNN.sr.preview.json</code>: the first 256 decoded bytes for the test page. A failure here never fails the burst <span class="tag">D-31</span>.</div></li>
-    <li><div><b>Forward.</b> One JSON array per HTTP request (next section).</div></li>
+    <li><div><b>Forward.</b> One JSON event object per HTTP POST (next section).</div></li>
     <li><div><b>Mark shipped.</b> Only when every request got a 2xx. The sidecar gets <code>shipped: true</code> and stays as a tombstone; the <code>.sr</code> and <code>.ndjson</code> are deleted. A <code>raw</code> burst keeps its <code>.sr</code>, because its document holds no payload and the file is the only copy of the waveform.</div></li>
   </ol>
 
@@ -1336,7 +1336,7 @@ return period_end_ns - back;                            <span class="c">// count
 
   <h3>Forwarding to Fluent Bit</h3>
   <ul>
-    <li><b>Batching</b> <span class="tag">D-27</span>: a burst's events go as one compact JSON array per request. Fluent Bit's HTTP input makes one record of each element. Only when an array would pass <code>FLUENT_BIT_MAX_REQUEST_BYTES</code> (512 KiB, half the input's 1 MiB buffer) is it split, in event order. An event is never split.</li>
+    <li><b>Forwarding</b> <span class="tag">D-33</span>: each HTTP POST carries one JSON event object. The exporter sends a burst's events in capture order.</li>
     <li><b>Retry</b>: 3 attempts per request with exponential backoff from 0.5 s, for connection errors and HTTP 408, 425, 429 and 5xx, with a 15 s timeout. Redirects are refused.</li>
     <li><b>All or nothing</b>: if any request of a burst fails for good, the burst keeps its <code>.sr</code> and <code>.ndjson</code> and the whole burst is sent again later.</li>
     <li><b>URL</b> <span class="tag">D-28</span>: <code>FLUENT_BIT_URL</code> has no default; with none set, bursts stay on disk. Any path is accepted, <code>/</code> included; the path only sets the Fluent Bit tag, and routing is Core's job.</li>
@@ -1411,7 +1411,7 @@ return period_end_ns - back;                            <span class="c">// count
       <tr><td><code>WEB_UI_HOST</code>, <code>WEB_UI_PORT</code></td><td><code>0.0.0.0</code>, <code>9090</code></td><td>Test page address</td></tr>
     </tbody>
   </table></div>
-  <p>An empty flag such as <code>--fluent-bit-url=</code> or <code>--dut-id=</code> means "none for this run", even when the setting is configured. The test page passes <code>--fluent-bit-url=</code> when its forwarding switch is off.</p>
+  <p>An empty flag such as <code>--fluent-bit-url=</code> or <code>--dut-id=</code> means "none for this run". The test page captures UART and SPI together and forwards decoded events using the configured Fluent Bit URL.</p>
   <div class="why">
     <div class="why-head"><strong>Why no home-folder paths</strong><span class="tag">D-20</span></div>
     <p>The old defaults pointed at a build folder and a captures folder in one person's home directory, so they worked for one person. Never write <code>~</code>, a home path, an IP address or a host name in code, scripts or docs. Write <code>&lt;install_dir&gt;</code>, <code>&lt;pi-host&gt;</code> and repo-relative paths.</p>
@@ -1526,7 +1526,7 @@ ctest --test-dir node/capture/build-host -R test_unpack --output-on-failure</pre
       <tr><td>Boolean</td><td>starts with <code>is_</code>, <code>has_</code>, <code>should_</code></td><td><code>is_node_ready</code></td></tr>
       <tr><td>I/O function</td><td>I/O verb: <code>read_</code>, <code>write_</code>, <code>send_</code></td><td><code>write_ndjson()</code></td></tr>
       <tr><td>Class</td><td><code>PascalCase</code>, role suffix</td><td><code>ProtocolSpec</code>, <code>SessionStore</code></td></tr>
-      <tr><td>Constant</td><td><code>UPPER_SNAKE_CASE</code>, no magic numbers</td><td><code>FLUENT_BIT_MAX_REQUEST_BYTES</code></td></tr>
+      <tr><td>Constant</td><td><code>UPPER_SNAKE_CASE</code>, no magic numbers</td><td><code>FLUENT_BIT_RETRIES</code></td></tr>
       <tr><td>Units</td><td>in the name</td><td><code>timeout_s</code>, <code>rate_hz</code>, <code>start_ns</code></td></tr>
       <tr><td>C module</td><td>small, one job, a <code>.h</code> and a unit test</td><td><code>burst.c</code> / <code>burst.h</code> / <code>test_burst.c</code></td></tr>
     </tbody>
@@ -1880,8 +1880,8 @@ void burst_feed(burst_t *b, uint64_t n_samples, bool changed, …);</pre>
     { name: "sr2es.py", ref: "exporter", sub: "decode + events", file: "node/exporter/sr2es.py", fn: "ship_burst",
       what: "Decodes with sigrok-cli, builds events with a stable psf.event_id, writes .ndjson and a preview.",
       why: "The protocol comes from the sidecar, never guessed (D-15). Event shape matches Core's strict mapping (D-29)." },
-    { name: "Fluent Bit on Core", ref: "exporter", sub: "HTTP", file: "sr2es.py", fn: "forward_events",
-      what: "One JSON array per burst per request, up to 512 KiB, retried; shipped only on all 2xx.",
+    { name: "Fluent Bit on Core", ref: "exporter", sub: "HTTP", file: "sr2es.py", fn: "forward_event",
+      what: "One JSON event object per HTTP POST. Every request must get a 2xx response.",
       why: "No database credentials on the Node; durable buffering lives on Core (D-26, D-27, D-28)." }
   ];
   var pipe = document.getElementById("pipeline");

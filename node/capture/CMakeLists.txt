@@ -213,14 +213,15 @@ add_test(NAME test_pipeline
 set_tests_properties(test_pipeline PROPERTIES LABELS integration)
 
 # sr2es on the samples, against expected/. The raw case needs no decoder. The
-# UART cases need sigrok-cli: without it the whole class skips, printing the
-# reason, and ctest reports test_decode_uart as skipped rather than passed.
-# The two are separate tests so that skip can never hide a raw failure.
+# UART and SPI cases need sigrok-cli. Report them separately so a decoder
+# skip can never hide a raw failure.
 if(PI5LA_PYTHON3)
     pi5la_python_test(test_decode_raw ${PI5LA_INTEGRATION_DIR}/test_decode.py integration
                       TestRawSamples)
     pi5la_python_test(test_decode_uart ${PI5LA_INTEGRATION_DIR}/test_decode.py integration
                       TestUartSamples)
-    set_tests_properties(test_decode_uart PROPERTIES
+    pi5la_python_test(test_decode_spi ${PI5LA_INTEGRATION_DIR}/test_decode.py integration
+                      TestSpiSamples)
+    set_tests_properties(test_decode_uart test_decode_spi PROPERTIES
         SKIP_REGULAR_EXPRESSION "sigrok-cli not found")
 endif()

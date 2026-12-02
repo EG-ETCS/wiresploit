@@ -180,7 +180,8 @@ Full field list (from `write_burst_meta`, `src/record.c`):
 | `first_edge_time_ns` | **Arrival time** of that first edge, integer ns: stamped when seen, not derived |
 | `duration_s` | `samples / samplerate_hz` |
 | `gap_before_s` | Idle time since the previous burst |
-| `protocol` | Declared protocol (`uart`, `raw`, …) |
+| `protocol` | Declared protocol (`uart`, `spi`, `uart-spi`, or `raw`) |
+| `spi` | SPI-only channel map, SPI mode, bit order, and chip select polarity |
 | `decode_channel` | Present only when applicable (≥ 0) |
 | `baud` | Present only when the protocol has a baud rate |
 | `dut_id` | Device under test ID for the run, `""` when none was given. Always written, so a resend keeps the DUT ID the burst was captured with (D-29) |
@@ -302,8 +303,8 @@ A path such as `/wiresploit.events` also works and only sets the tag. A URL
 without `http://` or `https://` or a host, or with whitespace, credentials, a
 query or a fragment, is refused: `pi5la` prints a warning at start and leaves
 forwarding off, and `sr2es` rejects the URL. An empty `--fluent-bit-url=` turns
-forwarding off for one run even when a URL is configured; the capture test page
-passes it when its forwarding switch is off.
+forwarding off for a command-line run. The capture test page uses the
+configured URL and starts every new session with `--protocol uart-spi`.
 
 A message reaches Fluent Bit after `--gap` + `--post` + decode and forwarding
 time after the line falls quiet, plus the DMA period fill time from §6.
@@ -314,11 +315,8 @@ time after the line falls quiet, plus the DMA period fill time from §6.
 - **One shipper at a time.** A burst that closes while one is still working is
   left on disk, counted as `ship_deferred`; the next sweep finds it. There is no
   queue to lose: what is on disk *is* the work list.
-- **One request per burst.** `sr2es` sends a burst's events as one compact
-  JSON array in one HTTP request; Fluent Bit makes one record of each element.
-  Only a burst whose array would pass 512 KiB (`FLUENT_BIT_MAX_REQUEST_BYTES`,
-  half the Fluent Bit input's 1 MiB buffer) is split into several requests, in
-  event order. An event is never split.
+- **One request per event.** `sr2es` sends a burst's events in capture
+  order. Each HTTP POST contains one JSON event object.
 - **Retries preserve local files.** Each request gets 3 attempts with
   exponential backoff on connection errors and HTTP 408, 425, 429 and 5xx. If
   any request still fails, or Fluent Bit rejects one, the `.sr`, `.ndjson` and
@@ -335,8 +333,9 @@ time after the line falls quiet, plus the DMA period fill time from §6.
   `.ndjson` go, and the sidecar is kept as the tombstone (`"shipped": true`).
   The burst's `.sr.preview.json`, written when it was decoded, is kept too,
   so the test page can still show its first bytes.
-  `--protocol raw` is the exception: its event carries no payload, so the
-  `.sr` is the only copy of the waveform and stays.
+  SPI, UART + SPI and raw keep their `.sr` files. SPI waveforms preserve
+  samples from transfers that cross a monitor burst boundary. Raw preserves
+  the undecoded waveform.
 - **Fluent Bit buffers downstream delivery.** Its queue uses a persistent
   filesystem volume and full synchronization, retries outputs without a limit,
   and retains chunks it classifies as unrecoverable for investigation. Other
@@ -345,7 +344,12 @@ time after the line falls quiet, plus the DMA period fill time from §6.
 Flags:
 
 - `--protocol uart`: one event per decoded UART message.
-  `--protocol raw`: one event per burst, no decoder.
+- `--protocol spi`: one event per data direction per completed CS window, or
+  per burst when CS is unset. See [SPI Capture and decoding](capture_guide.md#spi-capture-and-decoding).
+- `--protocol uart-spi`: both decoders use the same burst and emit separate
+  UART and SPI events on a shared capture clock. See
+  [Concurrent UART and SPI Capture](capture_guide.md#concurrent-uart-and-spi-capture).
+- `--protocol raw`: one event per burst, no decoder.
 - `--decode-channel` and `--baud` configure the
   decoder.
 - `--uart-type` (default `TTL-3V3`) and `--port` (default `chN`) label the line.

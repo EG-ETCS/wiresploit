@@ -304,9 +304,11 @@ Above that, or for long sessions, use `--monitor`.
 | `--gap`, `--pre`, `--post` | Burst end, lead-in and tail. See [monitor mode, flags](monitor_mode.md#3-flags). `--pre` also sets the lead-in for `--silence-timeout`. |
 | `--fluent-bit-url URL` | Override the configured Fluent Bit HTTP input URL for this run. An empty value (`--fluent-bit-url=`) turns forwarding off. `--monitor` only. See [monitor mode, live forwarding](monitor_mode.md#9-live-forwarding-to-fluent-bit). |
 | `--dut-id ID` | Device under test ID for this run, recorded with every burst and the `--out` sidecar and sent as `dut_id` (default: `DUT_ID` from the environment, then `node.conf`). 1 to 64 letters, digits or `. _ : -`. An empty value (`--dut-id=`) means no DUT ID for this run. |
-| `--protocol P` | What is on the bus, declared up front: `uart` (default) or `raw`. Recorded with every burst. |
-| `--decode-channel N` | Which captured channel to decode (default 0; unused by `raw`). |
+| `--protocol P` | Declared bus protocol: `uart` (default), `spi`, `uart-spi` or `raw`. Recorded with every burst. |
+| `--decode-channel N` | UART receive channel (default 0). |
 | `--baud N` | UART baud rate (default 115200). |
+| `--spi-clk N`, `--spi-mosi N`, `--spi-miso N`, `--spi-cs N` | SPI channel mapping. CLK and at least one data line are required. CS is optional. |
+| `--spi-mode N`, `--spi-bitorder S`, `--spi-cs-polarity S` | SPI mode (0–3), bit order and chip select polarity. Defaults are mode 0, `msb-first` and `active-low`. Decoder words are 8 bits. |
 | `--duration` | Optional cap: stop after this much time (`500ms`, `10s`, `2m`). |
 | `--samples` | Optional cap: stop after this many samples. Required with `--raw` or `--mode naive`, which capture into RAM. |
 | `--max-size` | Stop once this much sample data is written (default 4G; suffix k, M or G). |
@@ -420,8 +422,8 @@ pulseview capture.sr
 ## Forwarding captures through Fluent Bit
 
 The Node exporter (`node/exporter/sr2es.py`) decodes captures into event
-documents and sends them over HTTP to Fluent Bit running on the Core PC, one
-JSON array of events per request.
+documents and sends them to Fluent Bit on the Core PC as one JSON event
+object per HTTP POST.
 Fluent Bit buffers accepted events on disk, retries Elasticsearch delivery,
 and has a disabled placeholder for a future Core output. The Pi does not
 connect directly to Elasticsearch.
@@ -457,17 +459,14 @@ With a configured URL, `pi5la --monitor DIR` forwards each finished burst from
 a separate `sr2es --ship DIR` process. Without a URL, bursts remain on disk.
 `sr2es` saves an NDJSON copy before forwarding.
 
-- **One request per burst.** A burst's events go as one compact JSON array in
-  one HTTP request, and Fluent Bit makes one record of each element. Only a
-  burst whose array would pass 512 KiB (`FLUENT_BIT_MAX_REQUEST_BYTES`, half
-  the input's 1 MiB buffer) is split into several requests, in event order. An
-  event is never split.
+- **One request per event.** Each decoded event is the JSON object in its
+  own HTTP POST. The exporter sends the events of a burst in capture order.
 - **Retries.** Each request gets 3 attempts with backoff on connection errors
   and HTTP 408, 425, 429 and 5xx. Other rejections are not retried.
 - **Acknowledgement.** `sr2es` removes the monitor `.sr` and `.ndjson` only
-  after every request for the burst gets a 2xx answer from Fluent Bit; raw
-  bursts keep their `.sr` file. After any failure both files stay, and a later
-  sweep sends the whole burst again.
+  after every request for the burst gets a 2xx answer from Fluent Bit. Raw,
+  SPI and UART + SPI bursts keep their `.sr` file. After any failure both files
+  stay, and a later sweep sends the whole burst again.
 - **A resend can store an event twice.** Every event carries a stable
   `psf.event_id`, the same each time the burst is decoded, but Core's
   Elasticsearch output generates its own `_id`. A burst sent again after a
@@ -487,8 +486,8 @@ Core PC.
   Core must route every tag a Node may use. Fluent Bit answers 201 for a record
   whose tag matches no output and drops it, and the Node then deletes the
   burst ([D-28](decisions.md#d-28-nodes-send-to-any-fluent-bit-url-core-does-the-routing)).
-- **Request size.** A request is at most 512 KiB, so the HTTP input's
-  `Buffer_Max_Size` should be at least 1 MiB.
+- **Request size.** The HTTP input's `Buffer_Max_Size` must fit one event.
+  Decoded events carry up to 64 KiB of `payload_hex` plus capture metadata.
 - **Index mapping.** Events go to the index `wiresploit-event`. Its mapping is
   `dynamic: strict`, and it is the contract Nodes write to:
 
@@ -499,10 +498,10 @@ Core PC.
 | `session_id` | `keyword` | The monitor folder's name, or the capture file's name |
 | `dut_id` | `keyword` | The device under test (`DUT_ID`); left out when none is set |
 | `event_type` | `keyword` | `onboard` |
-| `protocol` | `keyword` | `UART`, `RAW` |
+| `protocol` | `keyword` | `UART`, `SPI`, or `RAW` |
 | `duration` | `long` | Nanoseconds from the first bit to the last |
 | `length_bytes` | `long` | Bytes in the message |
-| `payload_hex` | `wildcard` | The message's bytes as lowercase hex, UART only |
+| `payload_hex` | `wildcard` | The message's bytes as lowercase hex for UART or SPI |
 | `psf` | `flattened` | Protocol-specific fields, with `psf.event_id` last |
 
 A strict mapping rejects a document with any other top-level field
@@ -523,17 +522,68 @@ nothing guesses it from the data. `--protocol` picks the decoder:
 | `--protocol` | What it does |
 |---|---|
 | `uart` (default) | Decodes with `sigrok-cli`, one event per message. |
+| `spi` | Decodes 8-bit words with `sigrok-cli`. Emits one event per data direction for each completed chip select transfer. Without chip select, emits one event per data direction for each burst. |
+| `uart-spi` | Decodes UART and SPI from a shared Capture. Events retain their own protocol and are ordered by sample within each burst. |
 | `raw` | No decoder at all: one event per burst, carrying when it arrived, how long it ran, how many edges it had and which channels moved. |
 
-`raw` is what makes this useful on a bus nothing here understands yet: the
-traffic is still timestamped and stored. Adding I²C or SPI means adding a
-`PROTOCOLS` entry in `sr2es.py` (a decoder command line, its annotation classes,
-how to group events, and that bus's own fields), not rewriting anything. Neither
-is implemented yet, because neither can be checked on the loopback rig.
+`raw` stores timestamps and waveforms for buses that lack an exporter decoder.
+The test page also supports manually decoding saved I²C captures.
 
 A burst's sidecar records the protocol it was captured under, and that wins over
 `--protocol`: the flag may just be a sweep's default, while whoever ran the
 capture knew what was on the wire.
+
+#### SPI Capture and decoding
+
+These examples use an existing SPI capture setup. Select a sample rate
+appropriate to the bus clock.
+
+```bash
+pi5la --rate 10M --channels 4 --monitor captures/spi-test --protocol spi \
+  --spi-clk 0 --spi-mosi 1 --spi-miso 2 --spi-cs 3 --spi-mode 0 \
+  --fluent-bit-url=
+sr2es captures/spi-test --fluent-bit-url=
+```
+
+Omit the empty URL on the monitor command to use configured forwarding. The
+same SPI options work with `--out spi.sr` for continuous recording. The
+exporter reads the channel map and decoder settings from the sidecar. For an
+archive without a protocol declaration, use `--protocol spi` and the
+`--spi-*` options on `sr2es`.
+
+To view SPI word annotations live, pipe the Capture stream to sigrok. Stream
+channels are named by index.
+
+```bash
+pi5la --rate 10M --channels 4 --stream |
+  sigrok-cli -I binary:numchannels=4:samplerate=10000000 -i - \
+    -P spi:clk=0:mosi=1:miso=2:cs=3 -A spi=mosi-data
+```
+
+Use `miso-data` to view the other direction. Forwarded events identify the
+direction in `psf.spi_direction`, and previews show MOSI and MISO separately.
+Monitor mode keeps SPI `.sr` files for inspection when a transfer crosses a
+burst boundary. Use a longer `--gap` or continuous recording when the bus
+pauses with CS asserted.
+
+#### Concurrent UART and SPI Capture
+
+For a bench source at 115200 baud UART and 250 kHz SPI, this setup uses one
+Capture stream at 4 MSa/s. UART RX is CH0. SPI CLK, MOSI and CS are on CH1,
+CH2 and CH3. CH4 can be used for SPI MISO when the DUT has a peripheral
+driving it. See [hardware safety](#hardware-safety) before wiring a DUT.
+
+```bash
+pi5la --rate 4M --channels 8 --dma-buf 262144 --monitor captures/dual-bus \
+  --protocol uart-spi --decode-channel 0 --baud 115200 \
+  --spi-clk 1 --spi-mosi 2 --spi-cs 3 --spi-mode 0 --fluent-bit-url=
+sr2es captures/dual-bus --fluent-bit-url=
+```
+
+The test page starts in **UART + SPI** mode with the channel map above.
+`sr2es` decodes both buses as each burst closes and sends their events to the
+configured Fluent Bit input. Open a saved burst and select **UART + SPI** to
+decode both buses again from the file.
 
 ### The document
 
@@ -566,7 +616,7 @@ capture knew what was on the wire.
 
 The top-level fields are, in this order: `timestamp`, `node_id`, `session_id`,
 `dut_id`, `event_type`, `protocol`, `duration`, `length_bytes`, `payload_hex`
-(UART only) and `psf`. They are the fields of Core's strict index mapping,
+(UART and SPI) and `psf`. They are the fields of Core's strict index mapping,
 listed in [What Core expects](#what-core-expects);
 Elasticsearch rejects an event with any other top-level field. Anything new
 goes in `psf`.
@@ -676,29 +726,27 @@ its fonts, tokens and logo copied into `web_ui/static/brand/`, so it makes no
 external request.
 
 - **Top bar:** the session state (`Running 00:04:12`), the Fluent Bit state
-  (`Fluent Bit: 41 bursts sent`, `Forwarding off`, or a red-dot warning when
+  (`Fluent Bit accepted 41 bursts`, or a red-dot warning when
   `FLUENT_BIT_URL` is not set or not usable), a light and dark theme switch,
   **Start monitoring** and **Stop**. Stop sends SIGINT, so pi5la closes the
   current burst first.
-- **Settings sidebar** (collapsible, locked while a session runs): presets for
-  UART, I²C and SPI; signal (rate, channels, base GPIO, DUT ID); burst
+- **Settings sidebar** (collapsible, locked while a session runs): signal
+  settings (rate, channels, base GPIO, DUT ID), burst
   detection (gap, lead-in, tail); stop conditions (max duration, silence
-  timeout, max size); trigger; forwarding; and the DMA buffer under Advanced.
+  timeout, max size), trigger, UART and SPI channel settings, and the DMA buffer
+  under Advanced.
   A field the server refuses shows its message under that field. The
   **DUT ID** passes `--dut-id`; left empty, pi5la uses `DUT_ID` from the
   environment or `node.conf`.
-- **Forwarding:** the switch "Send each burst to Fluent Bit" turns forwarding
-  on for the session, as described in
-  [Forwarding captures through Fluent Bit](#forwarding-captures-through-fluent-bit).
-  Pick `UART` for one event per decoded message, or `Raw` for one event per
-  burst with no decoder (the `.sr` files are then kept). With the switch off,
-  the page passes `--fluent-bit-url=` so nothing is forwarded even when a URL is
-  configured. The page reads `FLUENT_BIT_URL` once at start, so restart it
-  after changing the URL.
+- **Forwarding** is enabled for all new sessions. UART messages and SPI
+  transfers are sent as separate events as each burst closes. A missing or
+  invalid `FLUENT_BIT_URL` shows a warning and leaves bursts on disk. Restart
+  the page process after changing the URL.
 - **Live view:** pick a session (the running one by default). Counters show
   bursts, events sent, bursts sent, bursts waiting on disk and the time since
-  the last burst. The **timeline** draws each burst at its start, one lane per
-  declared protocol in its lane colour, with a 10 s, 1 min, 10 min or whole
+  the last burst. The **timeline** shows separate UART and SPI lanes for new
+  sessions and draws each burst on the lanes that had activity. It has a
+  10 s, 1 min, 10 min or whole
   session window; hover a burst for its time, duration and status, and use the
   left and right arrow keys to move between bursts. The **burst table** lists
   the newest 500 bursts.
