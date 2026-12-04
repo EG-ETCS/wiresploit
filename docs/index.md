@@ -34,7 +34,7 @@ A unified cross-layer analysis platform that correlates every communication—fr
 | Document Name                                                                 | Description                                                         | Owner                  | Date       | Status   |
 |------------------------------------------------------------------------------|---------------------------------------------------------------------|------------------------|------------|----------|
 | [Business Requirements Document (BRD)](01_Requirements/00_BRD.md)            | Details business case, objectives, and high-level requirements      | CERT-team    | 14-7-2026  | 🟢 Final |
-| [System Requirements Specification (SysRS)](01_Requirements/01_SysRS.md)      | Top-level system requirements for the solution                     |    |  |  |
+| [System Requirements Specification (SysRS)](01_Requirements/01_SysRS/01_Functional_Requirements.md) | Top-level system requirements for the solution                     |    |  |  |
 | [Software Requirements Specification (SwRS)](01_Requirements/02_SwRS.md)      | Software-specific detailed requirements                            |    |  |  |
 | [Hardware Requirements Specification (HwRS)](01_Requirements/03_HwRS.md)      | Hardware-specific detailed requirements                            |    |  |  |
 | [Firmware Requirements Specification (FwRS)](01_Requirements/04_FwRS.md)      | Firmware-specific detailed requirements                            |    |  |  |
@@ -124,7 +124,7 @@ flowchart TD
 
 ### 3.1 Branches
 
-This section defines the standard naming convention for Git branches in the **Wiresploit** repository. makes it clear at a glance which part of the project (brain, firmware, hardware, or docs) a branch touches, and links code changes directly back to Business Requirements (BR-IDs) for traceability in reports and audits.
+This section defines the standard naming convention for Git branches in the **Wiresploit** repository. It makes clear at a glance which part of the project (core, firmware, hardware, or docs) a branch touches, and links code changes directly back to Business Requirements (BR-IDs) for traceability in reports and audits.
 
 
 ```mermaid
@@ -138,37 +138,37 @@ gitGraph
     commit id: "add SRS skeleton"
     commit id: "clarify BR-ACT scope"
     checkout develop
-    branch feature/firmware/BR-MON-01-i2c-capture
-    checkout feature/firmware/BR-MON-01-i2c-capture
+    branch "feature/firmware/BR-MON-01-i2c-capture"
+    checkout "feature/firmware/BR-MON-01-i2c-capture"
     commit id: "i2c capture skeleton"
     commit id: "i2c capture tested"
     checkout develop
-    branch feature/core/BR-MON-04-ntp-sync
-    checkout feature/core/BR-MON-04-ntp-sync
+    branch "feature/core/BR-MON-04-ntp-sync"
+    checkout "feature/core/BR-MON-04-ntp-sync"
     commit id: "ptp sync client"
     commit id: "clock drift logging"
     checkout develop
     merge docs tag: "PR #10 reviewed"
-    merge feature/firmware/BR-MON-01-i2c-capture tag: "PR #12 reviewed"
-    checkout feature/core/BR-MON-04-ntp-sync
+    merge "feature/firmware/BR-MON-01-i2c-capture" tag: "PR #12 reviewed"
+    checkout "feature/core/BR-MON-04-ntp-sync"
     commit id: "fix drift edge case"
     checkout develop
-    merge feature/core/BR-MON-04-ntp-sync tag: "PR #15 reviewed"
-    branch fix/core/BR-ANA-08-memory-overlap
-    checkout fix/core/BR-ANA-08-memory-overlap
+    merge "feature/core/BR-MON-04-ntp-sync" tag: "PR #15 reviewed"
+    branch "fix/core/BR-ANA-08-memory-overlap"
+    checkout "fix/core/BR-ANA-08-memory-overlap"
     commit id: "fix overlap detection"
     checkout develop
-    merge fix/core/BR-ANA-08-memory-overlap tag: "PR #18 reviewed"
-    branch feature/hardware/pcb-rev2
-    checkout feature/hardware/pcb-rev2
+    merge "fix/core/BR-ANA-08-memory-overlap" tag: "PR #18 reviewed"
+    branch "feature/hardware/pcb-rev2"
+    checkout "feature/hardware/pcb-rev2"
     commit id: "pcb rev2 schematic"
     checkout develop
-    merge feature/hardware/pcb-rev2 tag: "PR #21 reviewed"
+    merge "feature/hardware/pcb-rev2" tag: "PR #21 reviewed"
     checkout main
     merge develop tag: "v0.1.0-alpha"
 ```
 
-### 3.1 Branching Strategy
+### 3.2 Branching Strategy
 
 - **main branch:**{._red} Always stable, production-ready code. Only CERT-approved and reviewed changes are merged here.
 - **develop branch:**{._red} Integration branch containing the latest delivered features, bugfixes, and changes. Most feature branches are merged here after review.
@@ -176,7 +176,7 @@ gitGraph
 - **Feature branches:**{._red} Short-lived branches created from `develop` for each new feature, enhancement, or fix. Convention: `feature/<component>/<short-description-or-BR-ID>`.
 - **fix branches:**{._red} For urgent fixes applied to production (`main`). Convention: `fix/<component>/<BR-ID>-<short-description>`.
 
-!!! note "Branch Namming Convention"
+!!! note "Branch Naming Convention"
     
     Used with `feature/` and `fix/` branches:
 
@@ -203,17 +203,39 @@ gitGraph
     ```
 
 
-### 3.2 GitHub Workflow
+### 3.3 GitHub Workflow
 
-2. **Create a Branch:**{._red} For each task, create a branch from `develop` using the feature/fix naming conventions.
-3. **Commit Changes:**{._red} Make descriptive, atomic commits (referencing ClickUp or task IDs where possible).
-4. **Push & PR:**{._red} Push the branch and open a Pull Request (PR) targeting `develop` (or `main` for fixes). Ensure PR description references the related task or issue.
-5. **Code Review:**{._red} At least one reviewer (peer review) must review the PR.
-6. **CERT Review:**{._red} CERT team reviews and approves PRs, especially for critical or production changes.
-7. **Merge:**{._red} Only after all required approvals pass, PRs are merged to the main.
-8. **Delete branch:**{._red} After merging, delete the feature/fix branch.
+1. **Create a Branch:**{._red} For each task, create a branch from `develop` using the feature/fix naming conventions.
+2. **Commit Changes:**{._red} Make descriptive, atomic commits (referencing ClickUp or task IDs where possible).
+3. **Push & PR:**{._red} Push the branch and open a Pull Request (PR) targeting `develop` (or `main` for fixes). Ensure PR description references the related task or issue.
+4. **Code Review:**{._red} At least one reviewer (peer review) must review the PR.
+5. **CERT Review:**{._red} CERT team reviews and approves PRs, especially for critical or production changes.
+6. **Merge:**{._red} Only after all required approvals pass, PRs are merged to the main.
+7. **Delete branch:**{._red} After merging, delete the feature/fix branch.
 
-### 3.3 Rules
+```mermaid
+gitGraph
+    commit id: "docs/develop"
+
+    branch "feature/task-123"
+    checkout "feature/task-123"
+
+    commit id: "Commit 1"
+    commit id: "Commit 2"
+    commit id: "Commit 3"
+
+    commit id: "PR Opened"
+    commit id: "Review Feedback"
+    commit id: "Commit 4 (Fixes)"
+    commit id: "Commit 5 (Fixes)"
+    commit id: "Review Approved"
+
+    checkout main
+    merge "feature/task-123" id: "Merge (Owner Only)"
+```
+
+
+### 3.4 Rules
 
 - **No direct pushes to `main` or `develop`.** All changes enter via PRs.
 - **PR descriptions must include:**
@@ -225,6 +247,25 @@ gitGraph
 - **Protected branches:** `main` (and often `develop`) should be protected in repository settings to require PRs, passing checks, and approvals.
 
 
+```mermaid
+flowchart TD
+    A[Create Task Branch] --> B[Work on the Task]
+    B --> C[Commit]
+    C --> D{More Work?}
+
+    D -->|Yes| B
+    D -->|No| E[Open Pull Request]
+
+    E --> F[Owner Reviews PR]
+    F --> G{Changes Requested?}
+
+    G -->|Yes| H[Fix Issues]
+    H --> I[Push New Commits]
+    I --> F
+
+    G -->|No| J[Review Approved]
+    J --> K[Owner Merges PR]
+```
 
 !!! bug "important note" 
     All work should be done through Pull Requests (PRs), never by directly committing to `main` or `develop` or `docs`.
@@ -234,7 +275,7 @@ gitGraph
 
 ## 4. Coding Standards & Commenting Guidelines
 
-This section defines the coding rules, style conventions, and commenting standards to be followed across all components of Wiresploit. The goal is to keep the codebase consistent, readable, secure, and maintainable across the core (backend + UI) and Capture Node firmware, regardless of which engineer is writing the code per BO-06.
+This section defines the coding rules, style conventions, and commenting standards to be followed across all components of Wiresploit. The goal is to keep the codebase consistent, readable, secure, and maintainable across the Core (backend + UI) and Node firmware, regardless of which engineer is writing the code per BO-06.
 
 
 !!! info
@@ -246,7 +287,7 @@ This section defines the coding rules, style conventions, and commenting standar
 
 1. **Clarity over cleverness.**{._red} Code is read far more often than it is written. Prefer the obvious solution over a "smart" one-liner code.
 2. **Single Responsibility.**{._red} Each function/class/module should do single task. If you need to perform multiple tasks, split it into two functions.
-3. **No magic numbers/strings.**{._red} Use named constants or enums (e.g., `MAX_CAPTURE_NODES`, not `16`).
+3. **No magic numbers/strings.**{._red} Use named constants or enums (e.g., `MAX_NODES`, not `16`).
 4. **Fail loudly, fail safely.**{._red} Never silently swallow errors. a hidden failure means lost evidence — log it, surface it, and handle it explicitly.
 5. **Consistent formatting.**{._red} Use an auto-formatter per language (see §5) and run it before every commit. Formatting is not a matter of personal taste in this project.
 6. **No commented-out code in commits.**{._red} Delete commented-out code sections before committing code to github,  version control (Git) already remembers it.
@@ -257,7 +298,7 @@ This section defines the coding rules, style conventions, and commenting standar
 
 | Element | Python | C/C++ (Firmware) | Web-based (JS/TS) |
 |---|---|---|---|
-| Variables / functions | `snake_case` — `capture_node_id`, `def get_session_timeline():` | `snake_case` — `capture_node_id`, `read_i2c_frame()` | `camelCase` — `captureNodeId`, `getSessionTimeline()` |
+| Variables / functions | `snake_case` — `node_id`, `def get_session_timeline():` | `snake_case` — `node_id`, `read_i2c_frame()` | `camelCase` — `nodeId`, `getSessionTimeline()` |
 | Classes / Types | `PascalCase` — `CommunicationBlock`, `SnapshotBlock` | `PascalCase` — `typedef struct GpioEvent`, `typedef struct SnapshotBlock` | `PascalCase` — `CommunicationBlock`, `SnapshotBlock` |
 | Constants | `UPPER_SNAKE_CASE` — `DEFAULT_SYNC_INTERVAL_MS` | `UPPER_SNAKE_CASE` (macros) — `#define MAX_FRAME_LEN` | `UPPER_SNAKE_CASE` — `DEFAULT_SYNC_INTERVAL_MS` |
 | Files/modules | `snake_case.py` — `bus_correlator.py` | `snake_case.c` / `.h` — `i2c_capture.c`, `gpio_driver.h` | `kebab-case.tsx` — `timeline-view.tsx` |
@@ -267,7 +308,7 @@ This section defines the coding rules, style conventions, and commenting standar
 Domain terms from the BRD/Charter must be used consistently and match the documents exactly:
 
 - **Core** (not "server" or "backend" alone)
-- **Capture Node** (not "sniffer" or "probe")
+- **Node** (not "Capture Node", "Injection Node", "Snapshot Node", "sniffer", or "probe"). A Node has two functions, **capture** and **actions**, each of which can be enabled or disabled. Each Node has general settings (Node ID, name, description, unique color), capture settings (protocol and protocol settings), and actions settings (a trigger and an action). Each Node is in one state: **Online**, **Ready**, **Running**, or **Unreachable**.
 - **Communication Block (CB)** / **Snapshot Block (SB)**
 - **Device Under Test (DUT)**
 
@@ -284,8 +325,8 @@ Domain terms from the BRD/Charter must be used consistently and match the docume
 # increment the retry counter by 1
 retry_count += 1
 
-# loop through all capture nodes
-for node in capture_nodes:
+# loop through all nodes
+for node in nodes:
     # check if node is synced
     if node.is_synced:
         node.send_heartbeat()
@@ -294,11 +335,11 @@ for node in capture_nodes:
 ```python
 # good comment
 
-# Retry up to MAX_RETRIES because Capture Nodes on wireless links
+# Retry up to MAX_RETRIES because Nodes on wireless links
 # occasionally miss the first heartbeat after a Wi-Fi channel hop.
 retry_count += 1
 
-for node in capture_nodes:
+for node in nodes:
     # Skip unsynced nodes — sending a heartbeat before PTP sync completes
     # can be misread by the node as a reset trigger (see BR-MON-04).
     if node.is_synced:
@@ -351,8 +392,8 @@ def correlate_events(network_events: list[Event], bus_events: list[Event]) -> li
     unmatched (see BR-ANA-08 style completeness reporting).
 
     Args:
-        network_events: Timestamped events captured from the Brain's network tap.
-        bus_events: Timestamped events reported by Capture Nodes (I2C/SPI/UART/GPIO).
+        network_events: Timestamped events captured from the core's network tap.
+        bus_events: Timestamped events reported by Nodes with capture enabled (I2C/SPI/UART/GPIO).
 
     Returns:
         A time-ordered list of CommunicationBlock objects.
