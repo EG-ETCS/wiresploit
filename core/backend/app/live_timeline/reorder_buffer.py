@@ -15,6 +15,10 @@ class ReorderBuffer:
       an event is released once it is older than (newest timestamp seen - delay).
     Uses the events' own timestamps, so a clock offset between the PC and the Pis
     does not matter. If no new events arrive for `delay`, everything is flushed.
+
+    So `delay` must be longer than the gap between ingest batches (Fluent Bit's
+    Flush interval). Otherwise the buffer empties between batches and most of
+    the next batch is released late (out of order).
     """
 
     def __init__(

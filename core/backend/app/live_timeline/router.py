@@ -1,4 +1,4 @@
-"""Live Feed Router — POST /ingest (Fluent Bit) and GET /stream (frontend, SSE)."""
+"""Live Timeline Router — POST /ingest (Fluent Bit) and GET /stream (frontend, SSE)."""
 from __future__ import annotations
 
 import json
@@ -6,24 +6,24 @@ import json
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
-from app.live_feed.service import LiveFeedService
+from app.live_timeline.service import LiveTimelineService
 
-router = APIRouter(tags=["live-feed"])
+router = APIRouter(tags=["live-timeline"])
 
 
-def get_live_feed(request: Request) -> LiveFeedService:
-    return request.app.state.live_feed
+def get_live_timeline(request: Request) -> LiveTimelineService:
+    return request.app.state.live_timeline
 
 
 @router.post("/ingest")
-async def ingest(request: Request, service: LiveFeedService = Depends(get_live_feed)):
+async def ingest(request: Request, service: LiveTimelineService = Depends(get_live_timeline)):
     # Always 200: a non-2xx makes Fluent Bit retry the whole batch -> duplicates.
     # Bad lines are counted and logged instead.
     return service.ingest(await request.body())
 
 
 @router.get("/stream")
-async def stream(request: Request, service: LiveFeedService = Depends(get_live_feed)):
+async def stream(request: Request, service: LiveTimelineService = Depends(get_live_timeline)):
     async def sse():
         async for batch in service.stream():
             if await request.is_disconnected():
@@ -41,5 +41,5 @@ async def stream(request: Request, service: LiveFeedService = Depends(get_live_f
 
 
 @router.get("/live/stats")
-async def stats(service: LiveFeedService = Depends(get_live_feed)):
+async def stats(service: LiveTimelineService = Depends(get_live_timeline)):
     return service.stats()
