@@ -1,0 +1,242 @@
+/**
+ * Module: useCapture
+ * Purpose: Live capture state for the whole app: the packet feed, capture
+ *          on/off, stream connection, selection and the session clock.
+ * Owner: Full Stack team
+ *
+ * This is a LIVE TIMELINE, not a dashboard: it does not load what is already in
+ * the database. The feed starts empty. Start capture tells the Backend to
+ * push NEW documents over SSE. "Show now, fix later": each packet is shown
+ * as soon as it arrives, and one that belongs before packets already shown
+ * is inserted at its place (see lib/packetOrder.js), so the list is always
+ * sorted by timestamp. Stop capture ends that. Clear only empties the local display buffer;
+ * Elasticsearch keeps the full session.
+ *
+ * The Backend decides what is recording. This follows the current session it
+ * reports (useSession), so after a page reload the recording session is shown
+ * again (clock, Stop button, and its packets stored so far, loaded from
+ * Elasticsearch), and a Stop pressed in another tab ends capture here too. Each new session starts with an empty table and its own
+ * clock; the last session's packets stay visible after Stop until the next
+ * Start (or Clear).
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { readSessionPackets, startPacketStream } from '../api.js'
+import { startSession, stopSession } from '../../session/api.js'
+import { mergePackets, restorePackets } from '../lib/packetOrder.js'
+
+const CLOCK_TICK_MS = 1000
+// After a page reload the stored packets are loaded twice: at once, and again
+// after this, for the last ones that were still on their way to
+// Elasticsearch (Fluent Bit flushes every second) during the reload.
+const RELOAD_AGAIN_MS = 5000
+
+/**
+ * @param {object | null} currentSession The Backend's current session
+ *   (useSession().current): a session set up or recording, or null.
+ * @returns {{
+ *   packets: object[], isCapturing: boolean, isConnected: boolean,
+ *   captureError: string | null, selectedPacketId: string | null,
+ *   selectPacket: (packetId: string | null) => void, elapsedMs: number,
+ *   startCapture: (sessionId: string) => Promise<string | null>,
+ *   stopCapture: () => Promise<void>, clearCaptureError: () => void,
+ *   clearPackets: () => void
+ * }}
+ */
+export function useCapture(currentSession) {
+  const [packets, setPackets] = useState([])
+  const [isCapturing, setIsCapturing] = useState(false)
+  const [isConnected, setIsConnected] = useState(false)
+  const [captureError, setCaptureError] = useState(null)
+  const [selectedPacketId, setSelectedPacketId] = useState(null)
+  const [elapsedMs, setElapsedMs] = useState(0)
+
+  // When the session shown started (ms since epoch); the clock counts from it.
+  const sessionStartMs = useRef(null)
+  const isCapturingRef = useRef(false)
+  // Ids already appended, so a repeated frame never creates a duplicate row.
+  const seenPacketIds = useRef(new Set())
+  // The session being recorded, so Stop knows which one to stop.
+  const activeSessionId = useRef(null)
+  // The session whose packets the table shows: only packets stamped with this
+  // session_id (the one the Core generated) are kept. It stays set after Stop,
+  // so packets still on their way through Fluent Bit are added too; the
+  // Backend stops sending them a few seconds after Stop.
+  const shownSessionId = useRef(null)
+  // Sessions stopped here: an older read of the Backend that still says
+  // "running" must not bring them back.
+  const stoppedSessionIds = useRef(new Set())
+  // Bumped by Clear and by each new session: a load of stored packets started
+  // before that is ignored (Clear must not be undone by it).
+  const loadGeneration = useRef(0)
+
+  const appendPackets = useCallback((incomingPackets) => {
+    // Dedup OUTSIDE the state updater: the updater must be pure, or React
+    // StrictMode's double-invoke would mark the id seen on the first call and
+    // drop the packet on the second (nothing would render).
+    const freshPackets = incomingPackets.filter(
+      (packet) => !seenPacketIds.current.has(String(packet.id)),
+    )
+    if (freshPackets.length === 0) return
+    freshPackets.forEach((packet) => seenPacketIds.current.add(String(packet.id)))
+    // isLive makes the table flash newly arrived rows. mergePackets keeps the
+    // list sorted and marks late=true on any packet it had to insert above.
+    const taggedPackets = freshPackets.map((packet) => ({ ...packet, isLive: true }))
+    setPackets((previous) => mergePackets(previous, taggedPackets))
+  }, [])
+
+  // Open the stream once. The Backend only pushes while capturing, so nothing
+  // arrives until the user presses Start capture.
+  useEffect(() => {
+    const eventSource = startPacketStream({
+      onOpen: () => setIsConnected(true),
+      onError: () => setIsConnected(false),
+      // One state update per stream frame (a batch), not one per packet.
+      onPackets: (batch) => {
+        const sessionId = shownSessionId.current
+        if (!sessionId) return
+        const ofThisSession = batch.filter((packet) => packet.session_id === sessionId)
+        if (ofThisSession.length > 0) appendPackets(ofThisSession)
+      },
+    })
+    return () => eventSource.close()
+  }, [appendPackets])
+
+  const elapsedSinceStart = () => Math.max(0, Date.now() - sessionStartMs.current)
+
+  // Session clock: ticks while capturing.
+  useEffect(() => {
+    if (!isCapturing) return undefined
+    const tick = () => setElapsedMs(elapsedSinceStart())
+    tick()
+    const timer = setInterval(tick, CLOCK_TICK_MS)
+    return () => clearInterval(timer)
+  }, [isCapturing])
+
+  // Capture a session: a session not shown yet starts with an empty table.
+  const beginSession = useCallback((sessionId, startedAtMs) => {
+    if (shownSessionId.current !== sessionId) {
+      setPackets([])
+      setSelectedPacketId(null)
+      seenPacketIds.current.clear()
+      loadGeneration.current += 1
+    }
+    activeSessionId.current = sessionId
+    shownSessionId.current = sessionId
+    sessionStartMs.current = startedAtMs
+    isCapturingRef.current = true
+    setIsCapturing(true)
+  }, [])
+
+  // Capture ended: the clock keeps the session's length, the table its packets
+  // (and the ones still on their way, which the Backend sends a few seconds more).
+  const endSession = useCallback(() => {
+    if (activeSessionId.current) stoppedSessionIds.current.add(activeSessionId.current)
+    activeSessionId.current = null
+    isCapturingRef.current = false
+    if (sessionStartMs.current !== null) setElapsedMs(elapsedSinceStart())
+    setIsCapturing(false)
+  }, [])
+
+  // A session recording since before this page opened: load the packets it
+  // has stored so far, so the table and the count cover the whole session.
+  const loadStoredPackets = useCallback(async (sessionId) => {
+    const generation = loadGeneration.current
+    try {
+      const { packets: stored, truncated } = await readSessionPackets(sessionId)
+      // Cleared, or another session shown, meanwhile: these are not wanted now.
+      if (generation !== loadGeneration.current || shownSessionId.current !== sessionId) return
+      const missing = stored.filter((packet) => !seenPacketIds.current.has(String(packet.id)))
+      missing.forEach((packet) => seenPacketIds.current.add(String(packet.id)))
+      if (missing.length > 0) setPackets((previous) => restorePackets(previous, missing))
+      if (truncated) {
+        setCaptureError(`Only the first ${stored.length.toLocaleString()} stored packets of this session are shown.`)
+      }
+    } catch (error) {
+      if (generation !== loadGeneration.current) return
+      setCaptureError(`Could not load the packets recorded before this page opened: ${error.message || error}`)
+    }
+  }, [])
+
+  // Follow the Backend: a session recording that is not shown here (page
+  // reloaded, or started in another tab) is shown; the session shown here
+  // that is no longer current (stopped in another tab) ends here too.
+  const currentId = currentSession?.session_id ?? null
+  const currentStatus = currentSession?.status ?? null
+  const currentStartedAt = currentSession?.started_at ?? null
+  useEffect(() => {
+    const activeId = activeSessionId.current
+    if (currentStatus === 'running') {
+      if (currentId !== activeId && !stoppedSessionIds.current.has(currentId)) {
+        beginSession(currentId, Date.parse(currentStartedAt) || Date.now())
+        loadStoredPackets(currentId)
+        setTimeout(() => loadStoredPackets(currentId), RELOAD_AGAIN_MS)
+      }
+    } else if (activeId && currentId !== activeId) {
+      endSession()
+    }
+  }, [currentId, currentStatus, currentStartedAt, beginSession, endSession, loadStoredPackets])
+
+  // Start = the Backend sends the session + DUT info to every configured node
+  // and starts them. Returns an error message, or null once capturing.
+  const startCapture = useCallback(async (sessionId) => {
+    setCaptureError(null)
+    try {
+      await startSession(sessionId)
+      beginSession(sessionId, Date.now())
+      return null
+    } catch (error) {
+      const message = String(error.message || error)
+      setCaptureError(message)
+      return message
+    }
+  }, [beginSession])
+
+  const stopCapture = useCallback(async () => {
+    setCaptureError(null)
+    const sessionId = activeSessionId.current
+    try {
+      if (sessionId) {
+        const result = await stopSession(sessionId)
+        const notStopped = result.nodes.filter((node) => !node.ok).map((node) => node.node_id)
+        if (notStopped.length > 0) {
+          setCaptureError(`Stopped, but ${notStopped.join(', ')} did not confirm and may still be recording`)
+        }
+      }
+    } catch (error) {
+      // 409: the Backend says it is not recording any more, so stop here too.
+      if (error.status !== 409) {
+        setCaptureError(String(error.message || error))
+        return
+      }
+    }
+    endSession()
+  }, [endSession])
+
+  const clearCaptureError = useCallback(() => setCaptureError(null), [])
+
+  // Clear empties the table. While capturing, the clock keeps running.
+  const clearPackets = useCallback(() => {
+    loadGeneration.current += 1
+    setPackets([])
+    setSelectedPacketId(null)
+    seenPacketIds.current.clear()
+    if (!isCapturingRef.current) {
+      sessionStartMs.current = null
+      setElapsedMs(0)
+    }
+  }, [])
+
+  return {
+    packets,
+    isCapturing,
+    isConnected,
+    captureError,
+    selectedPacketId,
+    selectPacket: setSelectedPacketId,
+    elapsedMs,
+    startCapture,
+    stopCapture,
+    clearCaptureError,
+    clearPackets,
+  }
+}

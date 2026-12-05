@@ -1,0 +1,88 @@
+/*
+ * Module: session
+ * Purpose: Styles for the session setup dialog and the navbar session button.
+ * Owner: Full Stack team
+ */
+
+/* Dialog */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 100; display: flex; align-items: flex-start; justify-content: center;
+  padding: 48px 16px 16px; background: rgba(0, 0, 0, 0.55); overflow-y: auto;
+}
+.modal {
+  width: 100%; max-width: 560px; box-shadow: var(--shadow); background: var(--bg1); border-color: var(--border);
+}
+.modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.modal-header h2 { margin: 0; font-family: var(--font-display); font-size: var(--text-xl); font-weight: 700; color: var(--text); }
+.modal-header .hint { margin: 4px 0 0; }
+.modal-section { border: none; margin: 14px 0 0; padding: 14px 0 0; border-top: 1px solid var(--border-soft); min-width: 0; }
+.modal-section legend { float: left; width: 100%; padding: 0; margin-bottom: 10px; }
+.modal-section legend + * { clear: left; }
+.modal-actions { justify-content: flex-end; }
+
+.required-mark { color: var(--signal); }
+.field-error { color: var(--signal); font-size: 11.5px; margin-top: 5px; }
+.field input[aria-invalid='true'], .field textarea[aria-invalid='true'] { border-color: var(--signal); }
+/* A saved DUT's details: shown, not editable. */
+.field input:read-only, .field textarea:read-only { background: var(--bg3); color: var(--text-dim); cursor: default; }
+.voltage-input { max-width: 140px; font-family: var(--mono); }
+
+@media (max-width: 520px) {
+  .modal-backdrop { padding-top: 16px; }
+  .modal .field-row { flex-direction: column; gap: 0; }
+}
+
+.modal-section > .section-title { margin: 0 0 10px; }
+.session-sent { margin: 14px 0 0; font-size: 12px; line-height: 1.5; }
+.session-sent.is-ok { color: var(--status-ok); }
+.session-sent.is-warn { color: var(--status-warn); }
+.node-states-empty { margin: 0; line-height: 1.5; }
+
+/* Node states */
+.status-badge.is-idle { background: var(--bg3); color: var(--text-faint); }
+.node-state-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.node-state-row {
+  display: grid; grid-template-columns: minmax(80px, auto) auto 1fr; align-items: center; gap: 4px 12px;
+  padding: 7px 10px; background: var(--bg2); border: 1px solid var(--border-soft); border-radius: var(--radius-md);
+}
+.node-state-id { font-size: 12px; color: var(--text); }
+.node-state-error { grid-column: 1 / -1; font-size: 11.5px; color: var(--signal); word-break: break-word; }
+.node-states .hint { margin-top: 8px; }
+
+/* Navbar session button */
+.session-chip { position: relative; max-width: 320px; gap: 8px; }
+.session-chip-icon { position: relative; display: inline-flex; flex: none; }
+.session-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-chip-volt { font-family: var(--mono); color: var(--text-faint); flex: none; }
+.session-chip-nodes {
+  flex: none; font-size: 11px; font-weight: 500; color: var(--text-faint);
+  padding-left: 8px; border-left: 1px solid var(--border);
+}
+.session-chip-nodes.has-error { color: var(--signal); }
+
+/* No session yet: a calm button inviting the analyst to confirm one. */
+.session-chip.is-unset { border-style: dashed; color: var(--text-dim); }
+.session-chip.is-unset:hover:not(:disabled) { color: var(--text); border-color: var(--text-faint); }
+
+/* Start was pressed with no session: red, with a steady mark on the icon. */
+.session-chip.needs-config { border-color: var(--signal-line); color: var(--signal); background: var(--signal-soft); }
+.session-chip.needs-config:hover:not(:disabled) { border-color: var(--signal); }
+.session-chip.needs-config .session-chip-text { color: var(--signal); }
+.session-chip-mark {
+  position: absolute; top: -4px; right: -5px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--signal); box-shadow: 0 0 0 2px var(--bg3);
+}
+
+/* One soft glow per Start press: fades in and out once, the button never moves. */
+.session-chip-glow {
+  position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  animation: session-chip-glow 1.1s ease-out 1;
+}
+@keyframes session-chip-glow {
+  0% { box-shadow: 0 0 0 0 var(--signal-line); }
+  30% { box-shadow: 0 0 0 4px var(--signal-line), 0 0 14px 2px var(--signal-soft); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-chip-glow { animation: none; }
+}

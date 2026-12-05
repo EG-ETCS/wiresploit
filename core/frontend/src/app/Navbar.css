@@ -1,0 +1,52 @@
+/*
+ * Module: Navbar
+ * Purpose: Styles for the top bar and the logo lockup.
+ * Owner: Full Stack team
+ */
+.navbar {
+  height: var(--navbar-height); flex: none; display: flex; align-items: center; gap: 12px;
+  padding: 0 16px 0 20px; background: var(--bg); border-bottom: 1px solid var(--border-soft); z-index: 40;
+}
+.navbar-brand { display: flex; align-items: center; gap: 12px; }
+.navbar-product {
+  font-family: var(--mono); font-size: 10px; color: var(--text-faint); letter-spacing: 0.12em;
+  text-transform: uppercase; padding-left: 12px; border-left: 1px solid var(--border);
+}
+.navbar-spacer { flex: 1; }
+.navbar-metric { font-size: var(--text-sm); color: var(--text-faint); }
+.navbar-metric b { font-family: var(--mono); color: var(--text); font-weight: 600; }
+/* Notice bar under the navbar: what happened, and what to do next. */
+.notice-bar {
+  flex: none; display: flex; align-items: center; gap: 12px; padding: 9px 16px 9px 20px;
+  border-bottom: 1px solid var(--border-soft); font-size: 12.5px; line-height: 1.45;
+}
+.notice-bar.is-error { background: var(--signal-soft); color: var(--text-dim); box-shadow: inset 3px 0 0 var(--signal); }
+.notice-icon { flex: none; color: var(--signal); }
+.notice-text { flex: 1; min-width: 0; }
+.notice-title { color: var(--text); font-weight: 600; margin-right: 6px; }
+.notice-message { word-break: break-word; }
+.notice-dismiss { flex: none; }
+@media (max-width: 640px) {
+  .notice-bar { flex-wrap: wrap; padding-left: 16px; }
+  .notice-text { flex-basis: calc(100% - 60px); }
+}
+
+.brand-mark { display: inline-flex; align-items: center; gap: 9px; }
+.brand-mark svg { display: block; flex: none; }
+.brand-wordmark { font-family: var(--font-display); font-weight: 800; font-size: 19px; letter-spacing: -0.03em; color: var(--text); line-height: 1; }
+
+.capture-status {
+  display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--text-dim);
+  padding: 6px 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--bg1);
+}
+.capture-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.capture-status.is-live { color: var(--text); }
+.capture-status.is-live .capture-dot { background: var(--signal); animation: capture-pulse 1.4s infinite; }
+.capture-clock { font-family: var(--mono); color: var(--text-faint); }
+.capture-status.is-live .capture-clock { color: var(--text); }
+
+@keyframes capture-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--signal) 55%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
