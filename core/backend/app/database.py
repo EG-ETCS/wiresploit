@@ -1,0 +1,173 @@
+"""Database: thin Elasticsearch client over its REST API (httpx, no extra library).
+
+Shared by every module that stores data; each module's repository uses it.
+
+Only what the repositories need: make sure an index exists, create / replace /
+get one document, and search. Every network or unexpected-status problem
+becomes StorageUnavailable, so the API answers 503 instead of crashing.
+
+Indexes are created lazily, on first use, not at startup: if Elasticsearch is
+down when the Core starts, the live timeline still runs and only the session
+and DUT endpoints answer 503 until it is back.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import httpx
+
+from app.errors import StorageUnavailable
+
+
+class ElasticsearchStore:
+    def __init__(
+        self,
+        base_url: str,
+        user: str | None = None,
+        password: str | None = None,
+        timeout_s: float = 5.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+        api_key: str | None = None,
+    ):
+        # An API key wins over user/password; with neither, no login is sent.
+        headers = {"Authorization": f"ApiKey {api_key}"} if api_key else {}
+        auth = (user, password) if user and password and not api_key else None
+        self._client = httpx.AsyncClient(
+            base_url=base_url, auth=auth, headers=headers, timeout=timeout_s, transport=transport
+        )
+        self._ready_indexes: set[str] = set()
+        self._index_lock = asyncio.Lock()
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    async def ensure_index(self, index: str, mappings: dict[str, Any]) -> None:
+        if index in self._ready_indexes:
+            return
+        async with self._index_lock:
+            if index in self._ready_indexes:
+                return
+            response = await self._request("PUT", f"/{index}", json={"mappings": mappings})
+            already_exists = (
+                response.status_code == 400
+                and "resource_already_exists_exception" in response.text
+            )
+            if response.status_code != 200 and not already_exists:
+                raise _unexpected(response, f"create index {index}")
+            self._ready_indexes.add(index)
+
+    async def create(self, index: str, doc_id: str, document: dict[str, Any]) -> bool:
+        """Store a new document. False if that id already exists (nothing written)."""
+        response = await self._request(
+            "PUT", f"/{index}/_create/{doc_id}", params={"refresh": "wait_for"}, json=document
+        )
+        if response.status_code == 409:
+            return False
+        if response.status_code != 201:
+            raise _unexpected(response, f"create {index}/{doc_id}")
+        return True
+
+    async def put(self, index: str, doc_id: str, document: dict[str, Any]) -> None:
+        """Create or fully replace a document."""
+        response = await self._request(
+            "PUT", f"/{index}/_doc/{doc_id}", params={"refresh": "wait_for"}, json=document
+        )
+        if response.status_code not in (200, 201):
+            raise _unexpected(response, f"save {index}/{doc_id}")
+
+    async def get(self, index: str, doc_id: str) -> dict[str, Any] | None:
+        response = await self._request("GET", f"/{index}/_doc/{doc_id}")
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise _unexpected(response, f"read {index}/{doc_id}")
+        return response.json()["_source"]
+
+    async def search(
+        self,
+        index: str,
+        query: dict[str, Any],
+        sort: list[dict[str, Any]] | None,
+        size: int,
+    ) -> list[dict[str, Any]]:
+        body: dict[str, Any] = {"query": query, "size": size}
+        if sort:
+            body["sort"] = sort
+        response = await self._request("POST", f"/{index}/_search", json=body)
+        if response.status_code != 200:
+            raise _unexpected(response, f"search {index}")
+        return [hit["_source"] for hit in response.json()["hits"]["hits"]]
+
+    async def scan(
+        self,
+        index: str,
+        query: dict[str, Any],
+        sort: list[dict[str, Any]],
+        limit: int,
+        page_size: int = 5_000,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Every matching document in sort order, up to limit, read page by page
+        (a point in time + search_after, so no page is skipped or repeated).
+        Returns (sources, truncated); ([], False) if the index does not exist."""
+        response = await self._request("POST", f"/{index}/_pit", params={"keep_alive": "1m"})
+        if response.status_code == 404:
+            return [], False
+        if response.status_code != 200:
+            raise _unexpected(response, f"read {index}")
+        pit_id = response.json()["id"]
+        sources: list[dict[str, Any]] = []
+        search_after: list[Any] | None = None
+        try:
+            while len(sources) <= limit:          # one past the limit tells if there is more
+                size = min(page_size, limit + 1 - len(sources))
+                body: dict[str, Any] = {
+                    "query": query, "sort": sort, "size": size, "track_total_hits": False,
+                    "pit": {"id": pit_id, "keep_alive": "1m"},
+                }
+                if search_after is not None:
+                    body["search_after"] = search_after
+                response = await self._request("POST", "/_search", json=body)
+                if response.status_code != 200:
+                    raise _unexpected(response, f"read {index}")
+                data = response.json()
+                pit_id = data.get("pit_id", pit_id)
+                hits = data["hits"]["hits"]
+                sources.extend(hit["_source"] for hit in hits)
+                if len(hits) < size:
+                    break
+                search_after = hits[-1]["sort"]
+        finally:
+            try:
+                await self._request("DELETE", "/_pit", json={"id": pit_id})
+            except StorageUnavailable:
+                pass    # it expires by itself after keep_alive
+        return sources[:limit], len(sources) > limit
+
+    async def count(self, index: str, query: dict[str, Any]) -> int:
+        """How many documents match. 0 if the index does not exist yet."""
+        response = await self._request("POST", f"/{index}/_count", json={"query": query})
+        if response.status_code == 404:
+            return 0
+        if response.status_code != 200:
+            raise _unexpected(response, f"count {index}")
+        return int(response.json()["count"])
+
+    async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return await self._client.request(method, url, **kwargs)
+        except httpx.HTTPError as exc:
+            raise StorageUnavailable(
+                f"Elasticsearch is unreachable ({type(exc).__name__})"
+            ) from exc
+
+
+def _unexpected(response: httpx.Response, action: str) -> StorageUnavailable:
+    if response.status_code in (401, 403):
+        return StorageUnavailable(
+            f"Elasticsearch refused the login (HTTP {response.status_code}) to {action}: "
+            "check ES_API_KEY (or ES_USER / ES_PASS) and its index privileges"
+        )
+    return StorageUnavailable(
+        f"Elasticsearch could not {action}: HTTP {response.status_code} {response.text[:200]}"
+    )
