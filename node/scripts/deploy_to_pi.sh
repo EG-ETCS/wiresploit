@@ -21,6 +21,7 @@ Assembles the Node install folder and copies it to the Pi:
   <install_dir>/bin/      pi5la ratesweep bitprobe fdebugtest (from build-arm64/),
                           sr2es, uart-listen, test_pi.sh (when present)
   <install_dir>/web_ui/   capture test page (without its tests)
+  <install_dir>/agent/    Node agent (without its tests and fake_core.py)
   <install_dir>/lib/      node_config.py
   <install_dir>/scripts/  setup_pi.sh and lib/
   <install_dir>/node.conf.example
@@ -189,6 +190,11 @@ fi
 rsync -a --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r \
     --exclude='tests/' --exclude='__pycache__/' --exclude='*.pyc' --exclude='.DS_Store' \
     "$CAPTURE_DIR/tools/web_ui/" "$stage_dir/web_ui/"
+rsync -a --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r \
+    --exclude='tests/' --exclude='__pycache__/' --exclude='*.pyc' --exclude='.DS_Store' \
+    --exclude='fake_core.py' \
+    "$NODE_ROOT/agent/" "$stage_dir/agent/"
+chmod 755 "$stage_dir/agent/node_agent.py"
 install -m 644 "$NODE_ROOT/lib/node_config.py" "$stage_dir/lib/node_config.py"
 install -m 755 "$SCRIPT_DIR/setup_pi.sh" "$stage_dir/scripts/setup_pi.sh"
 install -m 644 "$SCRIPT_DIR/lib/config.sh" "$stage_dir/scripts/lib/config.sh"

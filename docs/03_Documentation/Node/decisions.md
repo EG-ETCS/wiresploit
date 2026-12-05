@@ -523,3 +523,49 @@ say something new: add a new one that replaces it, and mark the old one
   end. The guide explains and links; `AGENTS.md`, `decisions.md` and the Node
   docs stay the source of truth.
 - **Date:** 2026-11-28.
+
+### D-33. Core controls the Node over HTTP, through the Node agent
+
+- **Decision:** a new program, the Node agent (`node/agent/`), is the only
+  program that starts pi5la, and Core controls it over plain HTTP in both
+  directions. Agreed by the team from the proposal in
+  `docs/proposals/core-node-control/` (version 2, which replaced a WebSocket
+  draft).
+    - The agent listens on port 8701 (`AGENT_PORT`) with FastAPI and uvicorn,
+      under `/api/v1`. Every route except `GET /node` needs
+      `Authorization: Bearer <NODE_TOKEN>`.
+    - Configuration is split in two JSON objects: the common session config,
+      the same for every Node, sent with `POST /sessions`; and a config per
+      function, sent with `…/capture/start` (and later `…/actions/start`).
+    - Routes in this first step: `GET /node`, `POST /sessions`,
+      `GET /sessions/{id}`, `POST /sessions/{id}/capture/start`,
+      `POST /sessions/{id}/capture/stop`, `POST /sessions/{id}/close`.
+      Pairing (`/pairing`) and Actions come in later steps.
+    - States: Online (no session), Ready (session open), Running (Capture
+      running). Unpaired comes with pairing. Unreachable is Core's view only.
+    - Every order can be repeated with the same answer. A capture start
+      answers once pi5la has stayed up for 0.5 s; a stop answers once it has
+      exited (SIGINT, then SIGKILL after 10 s).
+    - One error body for everything: `{"error", "detail", "state", ...}`.
+    - The agent sends `PUT <CORE_URL>/api/v1/nodes/<NODE_NAME>/status` at
+      start, on every change and every 5 s, with the whole status, its own
+      `address` and a `reason`. A failed send is retried after 1, 2, 4 … 30 s;
+      a 401 stops sending. Core marks a Node Unreachable after 15 s.
+    - Each session folder is `<CAPTURES_DIR>/<session_id>/` and holds
+      `session.json`, `capture.json` (one entry per Capture run with the
+      config and the pi5la arguments), `pi5la.log` and the bursts. The folder
+      name is the session ID, so sr2es puts it on every event unchanged.
+    - Capture arguments are built by `web_ui/args.py capture_command()`, so
+      the agent and the test page check a capture with the same rules. The
+      session's `dut_id` becomes `--dut-id`.
+    - Events are unchanged: pi5la → sr2es → Fluent Bit (D-27).
+    - `CORE_URL` and `NODE_TOKEN` are typed into `node.conf` for now; pairing
+      will fill them in.
+- **Why:** HTTP needs no connection to keep open, no reconnect logic and no
+  message framing, every call can be tried with `curl`, and FastAPI produces
+  `openapi.json` for the Core team (`node_agent.py --print-openapi`). The
+  status push covers what a WebSocket would have given: Core learns the
+  Node's address, sees changes at once and notices a lost Node within 15 s.
+  One owner of pi5la means Capture and, later, Actions cannot fight over
+  `/dev/pio0` and the pins.
+- **Date:** 2026-12-05.

@@ -38,6 +38,7 @@ It has two kinds of part:
 | `node/` | Node code. Read `node/AGENTS.md` before changing it |
 | `node/capture/` | Capture function: the pi5la C core, its tools and the local test page |
 | `node/exporter/` | `sr2es.py`: decodes captures and forwards events to Fluent Bit |
+| `node/agent/` | Node agent: the HTTP API Core uses to run sessions and Capture (D-33) |
 | `node/actions/` | Actions function (placeholder, not started) |
 | `node/scripts/` | Setup, test, build, deploy and docs scripts |
 | `.devcontainer/node/` | Dev container for Node work |

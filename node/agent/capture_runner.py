@@ -1,0 +1,231 @@
+"""Start and stop pi5la for the Node agent.
+
+Module: capture_runner
+Purpose: Turn a capture config into pi5la arguments, run pi5la in its own
+    process group, and stop it the way the test page does.
+Owner: node
+
+The arguments are built by ``capture_command()`` in the test page's
+``args.py``, so the agent and the page check a capture with the same rules
+and never pass anything through a shell. Stopping sends SIGINT to the whole
+process group, so pi5la closes its last burst, then SIGKILL after
+``STOP_GRACE_S`` (the same 10 s as ``web_ui/app.py``).
+
+pi5la's output goes to ``pi5la.log`` in the session folder. sr2es ignores
+it: its queue is keyed off the burst sidecars.
+"""
+
+import glob
+import importlib.util
+import os
+import signal
+import subprocess
+import threading
+import time
+
+STOP_GRACE_S = 10
+START_CHECK_S = 0.5
+LOG_FILE_NAME = "pi5la.log"
+# Where args.py lives: the repo first, then an install folder.
+ARGS_CANDIDATES = ("capture/tools/web_ui/args.py", "web_ui/args.py")
+
+
+class StartFailedError(RuntimeError):
+    """pi5la exited before it was running; the message is its last error line."""
+
+
+def load_args_module(node_root):
+    """Load the test page's ``args.py`` from the Node root.
+
+    It is loaded under its own module name, so it never clashes with another
+    module called ``args``.
+
+    Args:
+        node_root: The Node root folder (the one holding node.conf.example).
+
+    Returns:
+        The loaded module.
+
+    Raises:
+        FileNotFoundError: No candidate path holds ``args.py``.
+    """
+    for candidate in ARGS_CANDIDATES:
+        path = os.path.join(node_root, candidate)
+        if os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location("pi5la_args", path)
+            if spec is None or spec.loader is None:
+                raise ImportError(f"cannot load {path}")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise FileNotFoundError(f"args.py not found under {node_root}")
+
+
+def capture_form(capture_config, dut_id):
+    """Map a capture config to the form fields ``capture_command()`` reads.
+
+    Args:
+        capture_config: A checked capture config as a dict (agent_models).
+        dut_id: The session's DUT ID, or None.
+
+    Returns:
+        The form dict for ``capture_command()``.
+    """
+    bus = capture_config["buses"][0]
+    options = bus.get("options") or {}
+    return {
+        "rate": capture_config["rate"],
+        "channels": capture_config.get("channels", 8),
+        "base_gpio": capture_config.get("base_gpio", 2),
+        "monitor": True,
+        "gap": capture_config.get("gap", ""),
+        "pre": capture_config.get("pre", ""),
+        "post": capture_config.get("post", ""),
+        "dut_id": dut_id or "",
+        "ship": True,
+        "ship_protocol": bus["protocol"],
+        "decode_channel": bus["channel"],
+        "baud": options.get("baud", 115200) if bus["protocol"] == "uart" else "",
+    }
+
+
+def last_line(path):
+    """Return the last non-empty line of a text file, or an empty string."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as log_file:
+            lines = [line.strip() for line in log_file if line.strip()]
+    except OSError:
+        return ""
+    return lines[-1] if lines else ""
+
+
+def count_bursts(session_dir):
+    """Count the finished bursts in a session folder.
+
+    A burst is finished once its sidecar exists (AGENTS.md constraint 12).
+    """
+    return len(glob.glob(os.path.join(session_dir, "burst-*.sr.meta.json")))
+
+
+class CaptureRunner:
+    """Runs at most one pi5la process.
+
+    Args:
+        pi5la_bin: Path of the pi5la binary.
+        build_command: ``capture_command(form, pi5la, out_path)`` from args.py.
+        on_exit: Called as ``on_exit(exit_code, last_error)`` when pi5la ends
+            without being asked to stop.
+        start_check_s: How long pi5la must stay up before a start counts.
+        stop_grace_s: How long a stop waits after SIGINT before SIGKILL.
+    """
+
+    def __init__(
+        self,
+        pi5la_bin,
+        build_command,
+        on_exit=None,
+        start_check_s=START_CHECK_S,
+        stop_grace_s=STOP_GRACE_S,
+    ):
+        self.pi5la_bin = pi5la_bin
+        self.build_command = build_command
+        self.on_exit = on_exit
+        self.start_check_s = start_check_s
+        self.stop_grace_s = stop_grace_s
+        self._proc = None
+        self._log_path = None
+        self._stopping = False
+        self._lock = threading.Lock()
+
+    def build_argv(self, capture_config, dut_id, session_dir):
+        """Check a capture config and build the pi5la argument list.
+
+        Args:
+            capture_config: A capture config as a dict.
+            dut_id: The session's DUT ID, or None.
+            session_dir: The session folder pi5la records into.
+
+        Returns:
+            ``(argv, warnings)``. ``argv[0]`` is the pi5la binary.
+
+        Raises:
+            ValueError: ``capture_command()`` refused a value (its
+                ``InvalidInput`` is a ValueError).
+        """
+        form = capture_form(capture_config, dut_id)
+        return self.build_command(form, pi5la=self.pi5la_bin, out_path=session_dir)
+
+    def is_running(self):
+        """Return whether pi5la is running."""
+        proc = self._proc
+        return proc is not None and proc.poll() is None
+
+    def start(self, argv, session_dir):
+        """Start pi5la and wait until it has stayed up for ``start_check_s``.
+
+        Args:
+            argv: The argument list from ``build_argv``.
+            session_dir: The session folder; ``pi5la.log`` is written there.
+
+        Raises:
+            RuntimeError: pi5la is already running.
+            StartFailedError: pi5la exited during the check.
+        """
+        with self._lock:
+            if self.is_running():
+                raise RuntimeError("pi5la is already running")
+            self._log_path = os.path.join(session_dir, LOG_FILE_NAME)
+            with open(self._log_path, "ab") as log_file:
+                self._proc = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            self._stopping = False
+            proc = self._proc
+        deadline = time.monotonic() + self.start_check_s
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        if proc.poll() is not None:
+            message = (
+                last_line(self._log_path) or f"pi5la exited with code {proc.returncode}"
+            )
+            raise StartFailedError(message)
+        threading.Thread(target=self._watch, args=(proc,), daemon=True).start()
+
+    def _watch(self, proc):
+        code = proc.wait()
+        with self._lock:
+            asked = self._stopping
+        if not asked and self.on_exit is not None:
+            self.on_exit(code, last_line(self._log_path))
+
+    def stop(self):
+        """Stop pi5la: SIGINT to its group, SIGKILL after the grace period.
+
+        Returns:
+            pi5la's exit code, or None when nothing was running.
+        """
+        with self._lock:
+            proc = self._proc
+            if proc is None or proc.poll() is not None:
+                return None if proc is None else proc.returncode
+            self._stopping = True
+        _signal_group(proc, signal.SIGINT)
+        try:
+            return proc.wait(timeout=self.stop_grace_s)
+        except subprocess.TimeoutExpired:
+            _signal_group(proc, signal.SIGKILL)
+            return proc.wait()
+
+
+def _signal_group(proc, sig):
+    """Send a signal to a child's whole process group, if it still exists."""
+    try:
+        os.killpg(os.getpgid(proc.pid), sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
