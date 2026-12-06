@@ -603,7 +603,7 @@ td.drop { font-weight: 600; white-space: nowrap; color: var(--ws-signal); }
 }</pre>
       </div>
     </div>
-    <p class="cap">Updated by D-34: <code>channels</code> lists every channel that is on; <code>buses</code> groups them into decoders, built by Core's channel screen (<code>docs/proposals/node-channel-config/</code>). The highest channel sets how many channels PIO records (here 4), and the rate must be 200&nbsp;MHz divided by a whole number, within the limit for that count. The agent writes the plan to <code>capture_plan.json</code> in the session folder. Until <code>sr2es</code> reads it, one UART bus is decoded and any other plan is shipped raw. The action config is shown with its endpoint in §09.</p>
+    <p class="cap">Updated by D-34: <code>channels</code> lists every channel that is on; <code>buses</code> groups them into decoders, built by Core's channel screen (<code>docs/proposals/node-channel-config/</code>). The highest channel sets how many channels PIO records (here 4), and the rate must be 200&nbsp;MHz divided by a whole number, within the limit for that count. The agent writes the plan to <code>capture_plan.json</code> in the session folder. <code>sr2es</code> reads it and decodes every bus of each burst: UART, SPI, I2C and raw (D-35). The action config is shown with its endpoint in §09.</p>
   </section>
 
   <!-- 08 -->

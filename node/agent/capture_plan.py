@@ -3,12 +3,12 @@
 Module: capture_plan
 Purpose: Check that a capture config's channels and buses agree, work out
     which channels PIO records and which rates that allows, and decide what
-    pi5la decodes today. Pure functions: no files, no processes.
+    pi5la records in each sidecar. Pure functions: no files, no processes.
 Owner: node
 
 The plan is written to ``<session folder>/capture_plan.json`` before pi5la
-starts. sr2es will read it to decode every bus of a burst (POC 3). Until then
-pi5la decodes one UART bus, as before, and ships every other plan raw.
+starts. sr2es reads it and decodes every bus of each burst: UART (rx and tx),
+SPI, I2C, and raw buses as one document per burst.
 
 Rules (the same as Core's channel screen, docs/proposals/node-channel-config/):
 
@@ -165,53 +165,28 @@ def check_buses(channels, buses):
 
 
 def decode_choice(buses):
-    """What pi5la decodes today, and the warnings for what it does not.
+    """What pi5la is told to decode, as a fallback for tools without the plan.
 
-    Until sr2es reads the plan (POC 3), pi5la decodes one UART bus, on its rx
-    channel, as 8N1, when it is the only bus that needs decoding. Raw buses
-    are still recorded in every burst. Any other plan is shipped raw.
+    sr2es decodes every bus of a burst from ``capture_plan.json`` (D-34), so
+    this only sets the single protocol pi5la records in each sidecar: the one
+    UART bus on its rx channel when it is the only bus to decode, else raw. A
+    tool that reads only the sidecar then still sees something true.
 
     Returns:
         ``(decode, warnings)``: ``decode`` is ``{"protocol": "uart",
-        "channel": n, "baud": b}`` or ``{"protocol": "raw"}``.
+        "bus_name": name, "channel": n, "baud": b}`` or ``{"protocol": "raw"}``;
+        ``warnings`` is empty.
     """
     decoded = [bus for bus in buses if bus["protocol"] != "raw"]
-    raw = [bus["bus_name"] for bus in buses if bus["protocol"] == "raw"]
     if len(decoded) == 1 and decoded[0]["protocol"] == "uart":
         bus = decoded[0]
-        options = bus["options"]
-        warnings = []
-        if raw:
-            warnings.append(
-                f"raw bus {', '.join(raw)} is recorded in every burst, but gets no "
-                "document of its own until the multi-bus decoder (POC 3)."
-            )
-        if "tx" in bus["wires"]:
-            warnings.append(
-                f"bus {bus['bus_name']}: only rx (ch{bus['wires']['rx']}) is decoded for "
-                f"now; tx (ch{bus['wires']['tx']}) is recorded but not decoded."
-            )
-        frame = (options["data_bits"], options["parity"], options["stop_bits"])
-        if frame != (8, "none", 1):
-            warnings.append(
-                f"bus {bus['bus_name']}: decoded as 8N1 for now; its "
-                f"{frame[0]}{frame[1][0].upper()}{frame[2]} setting is kept in the plan."
-            )
         return {
             "protocol": "uart",
             "bus_name": bus["bus_name"],
             "channel": bus["wires"]["rx"],
-            "baud": options["baud"],
-        }, warnings
-
-    warnings = []
-    if decoded:
-        names = ", ".join(bus["bus_name"] for bus in decoded)
-        warnings.append(
-            f"bursts are shipped raw for now: decoding {names} together needs the "
-            "multi-bus decoder (POC 3). The plan is kept in capture_plan.json."
-        )
-    return {"protocol": "raw"}, warnings
+            "baud": bus["options"]["baud"],
+        }, []
+    return {"protocol": "raw"}, []
 
 
 def build_plan(config):

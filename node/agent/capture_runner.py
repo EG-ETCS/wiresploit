@@ -28,6 +28,8 @@ from capture_plan import build_plan
 STOP_GRACE_S = 10
 START_CHECK_S = 0.5
 LOG_FILE_NAME = "pi5la.log"
+# Start of the test page's warning for --protocol raw (web_ui/args.py).
+RAW_PAGE_WARNING = "raw ships one document per burst"
 # Where args.py lives: the repo first, then an install folder.
 ARGS_CANDIDATES = ("capture/tools/web_ui/args.py", "web_ui/args.py")
 
@@ -161,6 +163,9 @@ class CaptureRunner:
         argv, more = self.build_command(
             form, pi5la=self.pi5la_bin, out_path=session_dir
         )
+        # sr2es decodes from the plan, so the test page's note about raw
+        # bursts keeping their samples does not apply here.
+        more = [w for w in more if not w.startswith(RAW_PAGE_WARNING)]
         return argv, warnings + more, plan
 
     def is_running(self):

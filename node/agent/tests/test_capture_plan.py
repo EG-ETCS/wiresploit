@@ -214,8 +214,7 @@ class TestDecodeChoice(unittest.TestCase):
             plan["decode"],
             {"protocol": "uart", "bus_name": "console", "channel": 0, "baud": 115200},
         )
-        self.assertEqual(len(warnings), 1)
-        self.assertIn("tx (ch1)", warnings[0])
+        self.assertEqual(warnings, [])
 
     def test_uart_with_a_raw_bus_still_decodes_uart(self):
         channels = [
@@ -238,9 +237,9 @@ class TestDecodeChoice(unittest.TestCase):
         ]
         plan, warnings = build_plan(config(channels=channels, buses=buses))
         self.assertEqual(plan["decode"]["protocol"], "uart")
-        self.assertTrue(any("raw bus reset" in w for w in warnings))
+        self.assertEqual(warnings, [])
 
-    def test_other_framing_is_kept_and_warned(self):
+    def test_framing_is_kept_in_the_plan(self):
         options = dict(UART, parity="even")
         cfg = config(
             channels=CONFIG["channels"][:1],
@@ -255,12 +254,12 @@ class TestDecodeChoice(unittest.TestCase):
         )
         plan, warnings = build_plan(cfg)
         self.assertEqual(plan["buses"][0]["options"]["parity"], "even")
-        self.assertTrue(any("8E1" in w for w in warnings))
+        self.assertEqual(warnings, [])
 
-    def test_several_buses_ship_raw_for_now(self):
+    def test_several_buses_record_raw_in_the_sidecar(self):
         plan, warnings = build_plan(CONFIG)
         self.assertEqual(plan["decode"], {"protocol": "raw"})
-        self.assertTrue(any("console, flash" in w for w in warnings))
+        self.assertEqual(warnings, [])
 
 
 if __name__ == "__main__":

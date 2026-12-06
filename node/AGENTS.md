@@ -307,6 +307,16 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 - `sr2es.py` documents have a **flat `psf`**: a common core plus the declared
   protocol's fields, no sub-objects. A new protocol is a `PROTOCOLS` entry and
   must not shadow a core field name; an import-time assert enforces this.
+- When a session folder has `capture_plan.json` (written by the Node agent),
+  `sr2es.py` decodes every bus in it from each burst (D-35): one generic
+  sigrok runner (`run_sigrok`, `decode_bus`) and one `BUS_DECODERS`
+  description per protocol (uart, spi, i2c; raw needs none). A new protocol
+  is a new description plus the protocol in Core's channel screen and
+  `agent_models.py`. sigrok-cli 0.7 prints annotations without their class,
+  so ask for one direction per run. `exporter/tests/srgen.py` draws bursts
+  with known UART, SPI and I2C traffic; `test_sr2es_plan.py` decodes them
+  with the real sigrok-cli when `SIGROK_CLI` or `sigrok-cli` on `PATH` is
+  found, and replays recorded annotations otherwise.
 - **Event shape is Core's strict mapping.** Top-level fields, in order:
   `timestamp`, `node_id`, `session_id`, `dut_id`, `event_type`, `protocol`,
   `duration`, `length_bytes`, `payload_hex` (UART only), `psf`. The index
@@ -407,8 +417,9 @@ buffer, M8 (RLE and pre-trigger ring buffer, skipped by agreement), and the
 Core output integration after its ingestion interface is defined. The Node
 agent (D-33) has its first step: sessions, Capture start and stop, and the
 status push, tested on a laptop with a fake pi5la and a fake Core. Capture
-start takes channels and buses and writes a capture plan (D-34); pi5la still
-decodes one UART bus until sr2es reads the plan. Not yet:
+start takes channels and buses and writes a capture plan (D-34), and sr2es
+decodes every bus in it (D-35), checked against the real sigrok-cli 0.7.2 with
+generated bursts, not yet on a Pi. Not yet:
 running it on the Pi as a systemd service, pairing and mDNS, Actions.
 
 ## Using this file as a template

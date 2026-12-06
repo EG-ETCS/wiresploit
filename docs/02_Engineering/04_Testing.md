@@ -215,6 +215,15 @@ the reason `sigrok-cli not found on PATH`, and CTest reports the test as
 skipped, not passed. The dev container has `sigrok-cli`. `test_decode_raw` runs
 no decoder, so it always runs.
 
+`exporter/tests/test_sr2es_plan.py` checks decoding from a capture plan
+(D-35). Its unit tests replay annotation lines recorded from sigrok-cli 0.7.2.
+Its `TestRealSigrok` cases draw bursts with `exporter/tests/srgen.py` (UART
+with parity and 2 stop bits, SPI with and without chip select, I2C writes and
+reads) and decode them with the real sigrok-cli; they are skipped when none is
+found. `SIGROK_CLI` names one that is not on `PATH`, for example a wrapper
+around a container, and `SR2ES_TEST_TMP` puts the bursts in a folder that
+container can see.
+
 No test requires a Fluent Bit or Elasticsearch service. `test_decode.py` runs
 `sr2es` with an empty `--fluent-bit-url`, so it writes event NDJSON without
 forwarding. `test_sr2es` replaces the HTTP opener with a fake that records each

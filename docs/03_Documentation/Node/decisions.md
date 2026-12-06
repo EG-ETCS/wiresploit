@@ -591,13 +591,47 @@ say something new: add a new one that replaces it, and mark the old one
     - No per-channel trigger: any edge on any recorded channel opens a burst,
       as before.
     - The agent writes `capture_plan.json` into the session folder before
-      pi5la starts. sr2es will read it to decode every bus of a burst (POC 3),
-      so pi5la's C code does not change.
-    - Until then pi5la decodes one UART bus on its rx channel as 8N1, when it
-      is the only bus that needs decoding; any other plan ships raw bursts.
-      The response's `warnings` say what is recorded but not decoded.
+      pi5la starts. sr2es reads it to decode every bus of a burst (D-35), so
+      pi5la's C code does not change.
+    - pi5la is still told one protocol, which it records in each sidecar for
+      tools that do not read the plan: the UART bus on its rx channel when it
+      is the only bus to decode, else raw.
 - **Why:** an analyst wires several buses to one Node and expects each to be
   decoded on its own. Every burst already holds every recorded channel, so
   decoding several buses is several decoders over the same burst, driven by
   one plan file. Keeping the plan beside the bursts needs no new pi5la flag.
+- **Date:** 2026-12-06.
+
+### D-35. sr2es decodes every bus of a burst from the capture plan
+
+- **Decision:** when a burst's session folder has `capture_plan.json`, sr2es
+  decodes every bus in it from that burst, and the sidecar's single protocol
+  is not used. Supported: UART (rx and tx, with baud, data bits, parity and
+  stop bits), SPI (mode, bit order, chip select polarity), I2C, and raw.
+    - Decoding is one generic sigrok runner plus a description per protocol
+      (`BUS_DECODERS` in `sr2es.py`): sigrok's decoder id, its wire names, how
+      the plan's options map to sigrok's, and the annotation classes per
+      direction. Adding a protocol sigrok knows is a new description, plus the
+      protocol in Core's channel screen and the agent's models.
+    - sigrok-cli 0.7 prints annotations without their class, so each
+      direction is its own sigrok run (UART rx and tx, SPI MOSI and MISO).
+    - Messages: SPI with chip select gives one message per CS window (sigrok's
+      transfer annotation); I2C gives one per transaction, Start to Stop, with
+      `psf.i2c_address`, `i2c_rw` and `i2c_nack_count`; UART and SPI without
+      CS are split where the line is idle for longer than `--gap-bytes` times
+      the typical byte. A raw bus gives one document per burst in which its
+      channel moved.
+    - Every event gets `psf.bus_name`, `psf.direction`, `psf.port` (the
+      channel's name), `psf.channel_names` and `psf.<protocol>_<wire>_channel`
+      for each wire, beside the protocol's own settings.
+    - A burst keeps its `.sr` after shipping only when every bus is raw.
+    - sigrok's I2C decoder finds 10-bit addresses itself, so the plan's
+      `address_bits` is kept for information only.
+    - The SPI approach (one run per direction, transfer annotations with CS)
+      follows Bishoy Kamel's `node/decode-with-different-protocols` branch; the
+      pi5la `--protocol uart-spi` and `--spi-*` flags from that branch are not
+      taken, because the plan carries the wiring.
+- **Why:** one code path for every protocol, driven by data, so the dropdown
+  in Core can grow without new decoding code, and each bus of a burst is
+  decoded on its own.
 - **Date:** 2026-12-06.
