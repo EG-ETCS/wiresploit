@@ -37,6 +37,40 @@ SEND_TIMEOUT_S = 3.0
 LOG = logging.getLogger("node_agent.status")
 
 
+def core_url_from(core_url, fluent_bit_url, core_port):
+    """Return Core's base URL: ``CORE_URL``, or Fluent Bit's host.
+
+    Fluent Bit runs on the Core PC, so when ``CORE_URL`` is empty the agent
+    sends its status to the host of ``FLUENT_BIT_URL`` on ``CORE_PORT``, with
+    the same scheme. One address in node.conf then serves both.
+
+    Args:
+        core_url: ``CORE_URL``. Wins when set.
+        fluent_bit_url: ``FLUENT_BIT_URL``, for example
+            ``http://<core-host>:9880/``.
+        core_port: ``CORE_PORT``, the port of Core's control API.
+
+    Returns:
+        The base URL, for example ``http://<core-host>:8000``, or ``""`` when
+        neither setting gives a host.
+    """
+    if core_url:
+        return core_url.rstrip("/")
+    if not fluent_bit_url:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(fluent_bit_url)
+        host = parts.hostname
+        port = int(core_port)
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not host:
+        return ""
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
+    return f"{parts.scheme}://{host}:{port}"
+
+
 def status_url(core_url, node_id):
     """Return Core's status URL for this Node.
 

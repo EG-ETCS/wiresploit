@@ -13,7 +13,8 @@ Settings come from node.conf, then the environment, then these flags
 (AGENTS.md, "Paths and settings"):
 
 - ``CORE_URL``: Core's base URL, for example ``http://<core-host>:8000``.
-  Empty: no status is sent.
+  Empty: the host of ``FLUENT_BIT_URL`` on ``CORE_PORT`` (8000), because
+  Fluent Bit runs on the Core PC. Both empty: no status is sent.
 - ``NODE_TOKEN``: the bearer token Core and the Node share. Empty: every
   order is refused with 401.
 - ``AGENT_HOST``, ``AGENT_PORT``: where the API listens (0.0.0.0:8701).
@@ -85,7 +86,7 @@ def build(config, port):
     import agent_api
     from agent_state import NodeAgent, utc_now
     from capture_runner import CaptureRunner, load_args_module
-    from status_reporter import StatusReporter, local_address, status_url
+    from status_reporter import StatusReporter, core_url_from, local_address, status_url
 
     args_module = load_args_module(config.root)
     runner = CaptureRunner(config.get_pi5la_bin(), args_module.capture_command)
@@ -99,7 +100,9 @@ def build(config, port):
     agent = NodeAgent(config.get("NODE_NAME"), captures_dir, runner, capabilities)
 
     token = config.get("NODE_TOKEN")
-    core_url = config.get("CORE_URL")
+    core_url = core_url_from(
+        config.get("CORE_URL"), config.get("FLUENT_BIT_URL"), config.get("CORE_PORT")
+    )
     reporter = None
     if not token:
         LOG.warning("NODE_TOKEN is not set: every order will be refused with 401")
@@ -112,8 +115,13 @@ def build(config, port):
             utc_now,
         )
         agent.on_change = reporter.notify
+        source = "CORE_URL" if config.get("CORE_URL") else "FLUENT_BIT_URL's host"
+        LOG.info("sending status to %s (from %s)", reporter.url, source)
     else:
-        LOG.warning("CORE_URL or NODE_TOKEN is not set: no status is sent to Core")
+        LOG.warning(
+            "no Core address (CORE_URL, or FLUENT_BIT_URL's host) or no NODE_TOKEN: "
+            "no status is sent to Core"
+        )
     return agent_api.create_app(agent, token), agent, reporter
 
 

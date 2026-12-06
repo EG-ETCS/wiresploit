@@ -39,6 +39,9 @@ DEFAULTS = {
     # Node agent (agent/node_agent.py, D-33). Empty CORE_URL: no status is
     # sent. Empty NODE_TOKEN: every order from Core is refused.
     "CORE_URL": "",
+    # Core's control API port, used with FLUENT_BIT_URL's host when CORE_URL
+    # is empty.
+    "CORE_PORT": "8000",
     "NODE_TOKEN": "",
     "AGENT_HOST": "0.0.0.0",
     "AGENT_PORT": "8701",
