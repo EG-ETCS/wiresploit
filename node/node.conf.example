@@ -1,0 +1,57 @@
+# Wiresploit Node settings.
+#
+# Copy this file to node.conf in the same folder (setup_pi.sh does this for you
+# on a Pi). node.conf is gitignored: it holds this machine's settings and may
+# hold credentials, so keep it at mode 600.
+#
+# Format: KEY=value, one per line. Values are read, never executed.
+# An environment variable with the same name overrides a value here, and a
+# command-line flag overrides both. Relative paths are relative to this folder.
+#
+# This file also marks the Node's root folder: programs find their files by
+# walking up from their own location until they see node.conf.example.
+
+# Name shown in captures and logs, and sent as node_id with every event.
+NODE_NAME=wiresploit-node
+
+# Device under test ID, sent as dut_id with every event: 1-64 letters, digits,
+# or . _ : -. Leave empty when not known yet; events then carry no dut_id.
+# pi5la --dut-id and sr2es --dut-id override it.
+DUT_ID=
+
+# pi5la binary. Leave empty to use bin/pi5la (installed) or capture/build/pi5la
+# (repo build), whichever exists.
+PI5LA_BIN=
+
+# sigrok-cli command, for decoding.
+SIGROK_CLI=sigrok-cli
+
+# Where captures are written.
+CAPTURES_DIR=captures
+
+# Capture test page (capture/tools/web_ui). It has no authentication: use
+# 127.0.0.1 unless the network is trusted.
+WEB_UI_HOST=0.0.0.0
+WEB_UI_PORT=9090
+
+# Fluent Bit HTTP input on the Core PC. Leave empty to keep bursts local.
+# Override with FLUENT_BIT_URL in the environment. Example form:
+# http://<core-host>:9880/
+FLUENT_BIT_URL=
+
+# Node agent (agent/node_agent.py): the HTTP API Core uses to open sessions
+# and start and stop Capture. See docs/proposals/core-node-control/ (D-33).
+# Core's base URL; the agent sends its status to
+# <CORE_URL>/api/v1/nodes/<NODE_NAME>/status. Example form:
+# http://<core-host>:8000
+# Leave empty to use FLUENT_BIT_URL's host (Fluent Bit runs on the Core PC)
+# with CORE_PORT. Both empty: no status is sent.
+CORE_URL=
+CORE_PORT=8000
+# Bearer token shared with Core. Every order must carry it, and every status
+# sends it. Empty: every order is refused. Pairing will fill it in later; for
+# now paste the token Core made for this Node.
+NODE_TOKEN=
+# Where the agent listens. Core reaches it on this port.
+AGENT_HOST=0.0.0.0
+AGENT_PORT=8701

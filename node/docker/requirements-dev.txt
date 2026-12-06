@@ -1,0 +1,11 @@
+# Python tools for testing and formatting the Node code.
+# Used by node/docker/Dockerfile and node/scripts/setup_host.sh, next to
+# requirements-docs.txt and node/capture/tools/web_ui/requirements.txt.
+pytest==9.2.0
+black==26.10.1
+ruff==0.17.6
+flask==3.1.3
+# Node agent and its API tests (agent/requirements.txt, agent/tests/).
+fastapi==0.165.1
+uvicorn==0.55.0
+httpx==0.29.0

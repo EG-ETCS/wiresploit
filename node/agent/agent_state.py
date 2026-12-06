@@ -1,0 +1,506 @@
+"""The Node agent's state machine.
+
+Module: agent_state
+Purpose: Hold the Node state and the open session, and carry out Core's
+    orders: create a session, start and stop Capture, close the session.
+Owner: node
+
+No HTTP here: ``agent_api`` calls these methods and turns ``AgentError`` into
+responses, so the state machine can be tested without FastAPI.
+
+States (D-33): Online (no session), Ready (session open, nothing running),
+Running (Capture running). Unpaired arrives with pairing; Unreachable is
+Core's view only and never reported by the Node.
+
+Every order can be repeated: the same create, start, stop or close again
+returns the same answer and changes nothing, so Core can retry after a
+timeout.
+
+Each session folder, ``<CAPTURES_DIR>/<session_id>/``, holds:
+
+- ``session.json``: the common session config as received, plus ``created``
+  and, once closed, ``closed``.
+- ``capture.json``: one entry per Capture run in ``runs``, each with the
+  config as received, the pi5la arguments used, start and stop times.
+- the bursts and ``pi5la.log``.
+
+The folder name is the session ID, so sr2es's ``session_id_for()`` puts
+Core's session ID on every event without any change.
+"""
+
+import json
+import os
+import threading
+import time
+
+import agent_errors as errs
+from agent_errors import AgentError
+from capture_runner import StartFailedError, count_bursts
+
+ONLINE = "Online"
+READY = "Ready"
+RUNNING = "Running"
+CLOSED = "Closed"
+
+SESSION_FILE_NAME = "session.json"
+CAPTURE_FILE_NAME = "capture.json"
+AGENT_KIND = "pi5la"
+AGENT_VERSION = "0.1.0"
+
+
+def utc_now():
+    """Return the current UTC time as ISO 8601 with nine fractional digits.
+
+    Same format as event timestamps, for example
+    ``2026-12-03T09:40:01.592849000Z``.
+    """
+    ns = time.time_ns()
+    seconds, fraction = divmod(ns, 1_000_000_000)
+    return (
+        time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(seconds)) + f".{fraction:09d}Z"
+    )
+
+
+def write_json(path, data):
+    """Write JSON atomically: to a temporary file, fsync, then rename."""
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as out:
+        json.dump(data, out, indent=2)
+        out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(tmp_path, path)
+
+
+def read_json(path):
+    """Read a JSON file, or return None when it is missing or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as src:
+            return json.load(src)
+    except (OSError, ValueError):
+        return None
+
+
+class Session:
+    """The open session and its Capture state."""
+
+    def __init__(self, session_id, folder, config, created):
+        self.session_id = session_id
+        self.folder = folder
+        self.config = config
+        self.created = created
+        self.capture_state = "idle"  # idle | running | stopped | failed
+        self.capture_config: dict | None = None
+        self.started: str | None = None
+        self.stopped: str | None = None
+        self.argv: list | None = None
+        self.last_error: str | None = None
+
+    @property
+    def dut_id(self):
+        """The DUT ID from the common config, or None."""
+        return (self.config or {}).get("dut_id")
+
+
+class NodeAgent:
+    """The Node's state and the orders Core can give it.
+
+    Args:
+        node_id: This Node's name (``NODE_NAME``).
+        captures_dir: Where session folders are created.
+        runner: A ``CaptureRunner``. Its ``on_exit`` is set to this agent.
+        capabilities: The ``capture`` block of ``GET /node``.
+        on_change: Called with no arguments after every state change; the
+            status reporter uses it to send a status at once.
+    """
+
+    def __init__(
+        self, node_id, captures_dir, runner, capabilities=None, on_change=None
+    ):
+        self.node_id = node_id
+        self.captures_dir = captures_dir
+        self.runner = runner
+        self.runner.on_exit = self._capture_exited
+        self.capabilities = capabilities or {}
+        self.on_change = on_change
+        self.session = None
+        self.last_error = None
+        # _orders serialises orders (a stop can take 10 s); _lock guards the
+        # fields read by status(), so reads never wait for an order.
+        self._orders = threading.Lock()
+        self._lock = threading.RLock()
+
+    # ------------------------------------------------------------ state
+    @property
+    def state(self):
+        """The Node state: Online, Ready or Running."""
+        with self._lock:
+            if self.session is None:
+                return ONLINE
+            if self.session.capture_state == "running":
+                return RUNNING
+            return READY
+
+    def _changed(self):
+        if self.on_change is not None:
+            self.on_change()
+
+    def _session_dir(self, session_id):
+        return os.path.join(self.captures_dir, session_id)
+
+    def _open_session(self, session_id):
+        """Return the open session with this ID, or raise 404 or 409."""
+        if self.session is not None and self.session.session_id == session_id:
+            return self.session
+        if self._closed_record(session_id) is None:
+            raise AgentError(404, errs.NO_SUCH_SESSION, f"no session {session_id}")
+        raise AgentError(409, errs.WRONG_STATE, f"session {session_id} is closed")
+
+    def _closed_record(self, session_id):
+        return read_json(os.path.join(self._session_dir(session_id), SESSION_FILE_NAME))
+
+    # ------------------------------------------------------------ reads
+    def node_info(self, full=True):
+        """Body of ``GET /api/v1/node``.
+
+        Args:
+            full: False for a caller without the token: identity and state only.
+        """
+        with self._lock:
+            info = {
+                "node_id": self.node_id,
+                "kind": AGENT_KIND,
+                "functions": ["capture"],
+                "state": self.state,
+            }
+            if full:
+                info["version"] = AGENT_VERSION
+                info["session_id"] = self.session.session_id if self.session else None
+                info["capture"] = dict(self.capabilities)
+            return info
+
+    def capture_block(self, session):
+        """The ``capture`` part of a session or status body."""
+        return {
+            "state": session.capture_state,
+            "started": session.started,
+            "stopped": session.stopped,
+            "bursts": count_bursts(session.folder),
+            "last_error": session.last_error,
+        }
+
+    def session_body(self, session_id):
+        """Body of ``GET /api/v1/sessions/{session_id}``.
+
+        Raises:
+            AgentError: 404 when the Node has no such session.
+        """
+        with self._lock:
+            session = self.session
+            if session is not None and session.session_id == session_id:
+                return {
+                    "session_id": session_id,
+                    "state": self.state,
+                    "created": session.created,
+                    "capture": self.capture_block(session),
+                    "actions": {"state": "idle"},
+                }
+        record = self._closed_record(session_id)
+        if record is None:
+            raise AgentError(404, errs.NO_SUCH_SESSION, f"no session {session_id}")
+        folder = self._session_dir(session_id)
+        runs = (read_json(os.path.join(folder, CAPTURE_FILE_NAME)) or {}).get(
+            "runs", []
+        )
+        last_run = runs[-1] if runs else {}
+        return {
+            "session_id": session_id,
+            "state": CLOSED,
+            "created": record.get("created"),
+            "closed": record.get("closed"),
+            "capture": {
+                "state": "stopped" if runs else "idle",
+                "started": last_run.get("started"),
+                "stopped": last_run.get("stopped"),
+                "bursts": count_bursts(folder),
+                "last_error": last_run.get("last_error"),
+            },
+            "actions": {"state": "idle"},
+        }
+
+    def status(self):
+        """The status body the reporter sends, without ``address``,
+        ``sent_at`` and ``reason``."""
+        with self._lock:
+            session = self.session
+            capture = {"state": "idle", "bursts": 0}
+            if session is not None:
+                capture = {
+                    "state": session.capture_state,
+                    "bursts": count_bursts(session.folder),
+                }
+            return {
+                "node_id": self.node_id,
+                "state": self.state,
+                "session_id": session.session_id if session else None,
+                "capture": capture,
+                "actions": {"state": "idle", "action_id": None},
+                "last_error": self.last_error,
+            }
+
+    # ------------------------------------------------------------ orders
+    def create_session(self, session_id, config):
+        """Open a session with the common session config.
+
+        Args:
+            session_id: Core's session ID, already checked by the model.
+            config: The common session config as a dict.
+
+        Returns:
+            ``(http_status, body)``: 201 when created, 200 when it was
+            already open.
+
+        Raises:
+            AgentError: 409 when another session is open or this ID was used.
+        """
+        with self._orders:
+            with self._lock:
+                if self.session is not None:
+                    if self.session.session_id == session_id:
+                        return 200, self._create_body(self.session)
+                    raise AgentError(
+                        409,
+                        errs.WRONG_STATE,
+                        f"session {self.session.session_id} is open; close it first",
+                    )
+                if self._closed_record(session_id) is not None:
+                    raise AgentError(
+                        409,
+                        errs.WRONG_STATE,
+                        f"session {session_id} was used before; use a new session ID",
+                    )
+                folder = self._session_dir(session_id)
+                os.makedirs(folder, exist_ok=True)
+                session = Session(session_id, folder, config, utc_now())
+                write_json(
+                    os.path.join(folder, SESSION_FILE_NAME),
+                    {
+                        "session_id": session_id,
+                        "created": session.created,
+                        "closed": None,
+                        "config": config,
+                    },
+                )
+                self.session = session
+                self.last_error = None
+            self._changed()
+            return 201, self._create_body(session)
+
+    def _create_body(self, session):
+        return {
+            "session_id": session.session_id,
+            "state": self.state,
+            "created": session.created,
+        }
+
+    def capture_start(self, session_id, capture_config):
+        """Start Capture in the open session.
+
+        Args:
+            session_id: The session to record into.
+            capture_config: The capture config as a dict.
+
+        Returns:
+            The response body.
+
+        Raises:
+            AgentError: 404 or 409 for the wrong session, 409 when another
+                config is running, 400 for a refused value, 500 when pi5la
+                exits during start.
+        """
+        with self._orders:
+            with self._lock:
+                session = self._open_session(session_id)
+                if session.capture_state == "running":
+                    if session.capture_config == capture_config:
+                        return self._capture_body(session)
+                    raise AgentError(
+                        409,
+                        errs.WRONG_STATE,
+                        "a capture with another config is running in "
+                        f"session {session_id}; stop it first",
+                    )
+            try:
+                argv, warnings = self.runner.build_argv(
+                    capture_config, session.dut_id, session.folder
+                )
+            except ValueError as exc:
+                raise AgentError(400, errs.INVALID_CONFIG, str(exc)) from exc
+            started = utc_now()
+            self._record_run(
+                session.folder,
+                {
+                    "config": capture_config,
+                    "pi5la_args": argv[1:],
+                    "warnings": warnings,
+                    "started": started,
+                    "stopped": None,
+                    "exit_code": None,
+                    "last_error": None,
+                },
+            )
+            try:
+                self.runner.start(argv, session.folder)
+            except StartFailedError as exc:
+                with self._lock:
+                    session.capture_state = "failed"
+                    session.last_error = self.last_error = str(exc)
+                self._finish_run(session.folder, None, str(exc))
+                self._changed()
+                raise AgentError(500, errs.START_FAILED, str(exc)) from exc
+            with self._lock:
+                session.capture_state = "running"
+                session.capture_config = capture_config
+                session.started = started
+                session.stopped = None
+                session.argv = argv
+                session.last_error = None
+            self._changed()
+            return self._capture_body(session, warnings)
+
+    def _capture_body(self, session, warnings=None):
+        body = {
+            "session_id": session.session_id,
+            "state": self.state,
+            "capture": {
+                "state": session.capture_state,
+                "started": session.started,
+                "pi5la_args": (session.argv or [])[1:],
+            },
+        }
+        if warnings:
+            body["warnings"] = warnings
+        return body
+
+    def capture_stop(self, session_id):
+        """Stop Capture. Waits until pi5la has exited (up to 10 s).
+
+        Returns:
+            The response body; the same body again when already stopped.
+
+        Raises:
+            AgentError: 404 or 409 for the wrong session.
+        """
+        with self._orders:
+            with self._lock:
+                session = self._open_session(session_id)
+                was_running = session.capture_state == "running"
+            if was_running:
+                self._stop_capture(session)
+                self._changed()
+            return self._stop_body(session)
+
+    def _stop_capture(self, session):
+        code = self.runner.stop()
+        with self._lock:
+            session.capture_state = "stopped"
+            session.stopped = utc_now()
+        self._finish_run(session.folder, code, None)
+
+    def _stop_body(self, session):
+        return {
+            "session_id": session.session_id,
+            "state": self.state,
+            "capture": {
+                "state": session.capture_state,
+                "stopped": session.stopped,
+                "bursts": count_bursts(session.folder),
+            },
+        }
+
+    def close_session(self, session_id):
+        """Stop Capture if it runs and close the session.
+
+        Returns:
+            The response body; the same body again for a closed session.
+
+        Raises:
+            AgentError: 404 when the Node has no such session, 409 when
+                another session is open and this one was never opened here.
+        """
+        with self._orders:
+            with self._lock:
+                session = self.session
+                is_open = session is not None and session.session_id == session_id
+            if not is_open:
+                record = self._closed_record(session_id)
+                if record is None or not record.get("closed"):
+                    raise AgentError(
+                        404, errs.NO_SUCH_SESSION, f"no session {session_id}"
+                    )
+                return {
+                    "session_id": session_id,
+                    "state": self.state,
+                    "bursts": count_bursts(self._session_dir(session_id)),
+                }
+            assert session is not None
+            if session.capture_state == "running":
+                self._stop_capture(session)
+            path = os.path.join(session.folder, SESSION_FILE_NAME)
+            record = read_json(path) or {
+                "session_id": session_id,
+                "config": session.config,
+                "created": session.created,
+            }
+            record["closed"] = utc_now()
+            write_json(path, record)
+            with self._lock:
+                self.session = None
+            self._changed()
+            return {
+                "session_id": session_id,
+                "state": self.state,
+                "bursts": count_bursts(session.folder),
+            }
+
+    def shutdown(self):
+        """Stop Capture when the agent itself is stopped. The session stays open
+        on disk only; a restarted agent starts Online."""
+        with self._orders:
+            with self._lock:
+                session = self.session
+            if session is not None and session.capture_state == "running":
+                self._stop_capture(session)
+
+    # ------------------------------------------------------------ helpers
+    def _capture_exited(self, code, last_error):
+        """pi5la ended by itself: record it and tell Core."""
+        with self._lock:
+            session = self.session
+            if session is None or session.capture_state != "running":
+                return
+            session.capture_state = "failed" if code not in (0, 2) else "stopped"
+            session.stopped = utc_now()
+            message = last_error or f"pi5la exited with code {code}"
+            session.last_error = self.last_error = message
+        self._finish_run(session.folder, code, message)
+        self._changed()
+
+    @staticmethod
+    def _record_run(folder, run):
+        path = os.path.join(folder, CAPTURE_FILE_NAME)
+        data = read_json(path) or {"runs": []}
+        data["runs"].append(run)
+        write_json(path, data)
+
+    @staticmethod
+    def _finish_run(folder, exit_code, last_error):
+        path = os.path.join(folder, CAPTURE_FILE_NAME)
+        data = read_json(path)
+        if not data or not data.get("runs"):
+            return
+        run = data["runs"][-1]
+        run["stopped"] = utc_now()
+        run["exit_code"] = exit_code
+        run["last_error"] = last_error
+        write_json(path, data)

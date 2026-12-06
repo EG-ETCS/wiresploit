@@ -1,0 +1,1973 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wiresploit Node onboarding</title>
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<script>
+  /* Pick the theme before first paint: a saved choice, else the OS setting. */
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("ws-onboarding-theme"); } catch (e) {}
+    var dark = saved ? saved === "dark"
+      : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    if (dark) document.documentElement.classList.add("ws-dark");
+  })();
+</script>
+<style>
+/*
+ * Layout: a lab-manual page. 56 px top bar, a sticky contents column on the
+ * left, one reading column of about 70 characters, diagrams allowed to run
+ * wider than the text. Tokens come from brand/colors.css (design system §2).
+ */
+:root {
+  --topbar-h: 56px;
+  --toc-w: 248px;
+  --read-w: 46rem;
+  --radius: 6px;
+  --flag-tint: rgba(214, 58, 37, .12);
+  color-scheme: light;
+}
+.ws-dark { color-scheme: dark; --flag-tint: rgba(242, 97, 76, .14); }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body {
+  margin: 0;
+  background: var(--ws-bg);
+  color: var(--ws-text);
+  font: 400 16px/24px var(--ws-font-text);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+
+/* ---------- top bar ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg);
+  border-bottom: 1px solid var(--ws-line);
+}
+.topbar img { height: 22px; width: auto; display: block; }
+.topbar .logo-dark { display: none; }
+.ws-dark .topbar .logo-light { display: none; }
+.ws-dark .topbar .logo-dark { display: block; }
+.topbar .crumb {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line);
+}
+.topbar .spacer { flex: 1; }
+.btn {
+  font: 500 13px/20px var(--ws-font-text);
+  color: var(--ws-text); background: var(--ws-bg);
+  border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 5px 12px; cursor: pointer;
+}
+.btn:hover { background: var(--ws-panel); }
+#toc-toggle { display: none; }
+
+/* ---------- page grid ---------- */
+.page {
+  display: grid;
+  grid-template-columns: var(--toc-w) minmax(0, 1fr);
+  max-width: 1240px; margin: 0 auto;
+}
+nav.toc {
+  position: sticky; top: var(--topbar-h);
+  height: calc(100vh - var(--topbar-h));
+  overflow-y: auto;
+  padding: 24px 16px 48px max(16px, env(safe-area-inset-left, 0px));
+  border-right: 1px solid var(--ws-line);
+  font-size: 13px; line-height: 20px;
+}
+nav.toc .eyebrow { margin: 0 0 8px 8px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: toc; }
+nav.toc li a {
+  display: grid; grid-template-columns: 24px 1fr; gap: 4px;
+  padding: 4px 8px; border-radius: 4px; text-decoration: none; color: var(--ws-text-muted);
+}
+nav.toc li a span:first-child { font-family: var(--ws-font-mono); font-size: 11px; color: var(--ws-text-subtle); }
+nav.toc li a:hover { background: var(--ws-panel); color: var(--ws-text); }
+nav.toc li a.active { background: var(--ws-panel); color: var(--ws-text); font-weight: 600; }
+
+main {
+  min-width: 0;
+  padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+main > .wide { max-width: 60rem; }
+
+/* ---------- type ---------- */
+h1, h2, h3 { font-family: var(--ws-font-display); text-wrap: balance; color: var(--ws-text); }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted);
+}
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, kbd, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code {
+  background: var(--ws-panel); border: 1px solid var(--ws-line);
+  border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere;
+}
+pre {
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 14px; overflow-x: auto; line-height: 20px; margin: 0 auto 16px;
+}
+.muted { color: var(--ws-text-muted); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------- sections ---------- */
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.chapter-head { display: flex; gap: 12px; align-items: baseline; margin-bottom: 4px; }
+.chapter-head .eyebrow { min-width: 2.5em; }
+.chapter-head h2 { margin: 0; }
+
+/* "Why" box: the reason behind a concept, tagged with its decision. */
+.why {
+  border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 16px; margin: 0 auto 20px; background: var(--ws-bg);
+}
+.why > .why-head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.why > .why-head strong { font: 600 13px/20px var(--ws-font-text); }
+.why p:last-child, .why ul:last-child { margin-bottom: 0; }
+.tag {
+  font: 500 11px/16px var(--ws-font-mono); color: var(--ws-text-muted);
+  border: 1px solid var(--ws-line); border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+}
+a.tag { text-decoration: none; }
+a.tag:hover { background: var(--ws-panel); }
+
+/* Critical: the only use of signal red on the page besides hardware safety. */
+.critical {
+  border: 1px solid var(--ws-signal); border-left-width: 4px; border-radius: var(--radius);
+  padding: 12px 16px; margin: 0 auto 20px; background: var(--flag-tint);
+}
+.critical .eyebrow { color: var(--ws-signal); }
+.critical p:last-child, .critical ul:last-child { margin-bottom: 0; }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; margin: 0 auto 20px; border: 1px solid var(--ws-line); border-radius: var(--radius); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 20px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--ws-line); }
+th { font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted); background: var(--ws-panel); }
+tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: var(--ws-panel); }
+
+/* ---------- figures ---------- */
+figure { margin: 8px auto 24px; }
+figure .fig-body {
+  border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 16px; overflow-x: auto; background: var(--ws-bg);
+}
+figcaption { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 8px; }
+figcaption b { color: var(--ws-text); font-weight: 600; }
+svg { display: block; max-width: 100%; height: auto; }
+svg text { font-family: var(--ws-font-text); fill: var(--ws-text); }
+svg .t-mono { font-family: var(--ws-font-mono); }
+svg .t-muted { fill: var(--ws-text-muted); }
+svg .t-subtle { fill: var(--ws-text-subtle); }
+svg .t-signal { fill: var(--ws-signal); }
+svg .box { fill: var(--ws-bg); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-panel { fill: var(--ws-panel); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-strong { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.5; }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .ln-subtle { stroke: var(--ws-line); stroke-width: 1; fill: none; }
+svg .ln-dash { stroke: var(--ws-text-subtle); stroke-width: 1; fill: none; stroke-dasharray: 4 3; }
+svg .ln-signal { stroke: var(--ws-signal); stroke-width: 1.5; fill: none; }
+svg .wire { stroke: var(--ws-wire); stroke-width: 2; fill: none; }
+svg .uart { stroke: var(--ws-lane-uart); stroke-width: 2; fill: none; }
+svg .uart-fill { fill: var(--ws-lane-uart); }
+svg .uart-tint { fill: var(--ws-lane-uart); fill-opacity: .14; }
+svg .arrowhead { fill: var(--ws-text-muted); }
+svg .fill-text { fill: var(--ws-text); }
+svg .fill-panel { fill: var(--ws-panel); }
+svg .fill-signal { fill: var(--ws-signal); }
+
+/* Ring: the write head turns; stays still with reduced motion. */
+@keyframes spin { to { transform: rotate(360deg); } }
+.ring-head { transform-origin: 160px 150px; animation: spin 6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .ring-head { animation: none; } }
+
+/* ---------- pipeline explorer ---------- */
+.pipeline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+.pipeline .arrow { color: var(--ws-text-subtle); font-family: var(--ws-font-mono); font-size: 12px; }
+.stage {
+  font: 500 13px/18px var(--ws-font-text); color: var(--ws-text);
+  background: var(--ws-bg); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 6px 10px; cursor: pointer; text-align: left;
+}
+.stage small { display: block; font: 500 11px/14px var(--ws-font-mono); color: var(--ws-text-muted); }
+.stage:hover { background: var(--ws-panel); }
+.stage[aria-pressed="true"] { border-color: var(--ws-text); background: var(--ws-panel); }
+.stage .where { display: none; }
+.stage-panel {
+  border: 1px solid var(--ws-line); border-radius: var(--radius); background: var(--ws-panel);
+  padding: 14px 16px;
+}
+.stage-panel h4 { margin: 0 0 6px; font: 700 16px/22px var(--ws-font-display); }
+.stage-panel dl { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: 14px; line-height: 20px; }
+.stage-panel dt { color: var(--ws-text-muted); }
+.stage-panel dd { margin: 0; min-width: 0; }
+
+/* ---------- repo tree ---------- */
+.tree { font-family: var(--ws-font-mono); font-size: 13px; line-height: 22px; }
+.tree details { margin-left: 16px; }
+.tree > details { margin-left: 0; }
+.tree summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.tree summary::-webkit-details-marker { display: none; }
+.tree summary::before { content: "+"; width: 1ch; color: var(--ws-text-subtle); }
+.tree details[open] > summary::before { content: "−"; }
+.tree .f { margin-left: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.tree .f::before { content: "·"; width: 1ch; color: var(--ws-text-subtle); }
+.tree .name { font-weight: 600; color: var(--ws-text); }
+.tree .desc { font-family: var(--ws-font-text); font-size: 13px; color: var(--ws-text-muted); }
+.tree-tools { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+
+/* ---------- small components ---------- */
+.steps { list-style: none; padding: 0; counter-reset: step; }
+.steps > li {
+  counter-increment: step; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 8px;
+  padding: 10px 0; border-bottom: 1px solid var(--ws-line); margin: 0;
+}
+.steps > li::before {
+  content: counter(step); font: 600 12px/22px var(--ws-font-mono); text-align: center;
+  width: 24px; height: 24px; border: 1px solid var(--ws-line); border-radius: 999px; color: var(--ws-text-muted);
+}
+.steps > li:last-child { border-bottom: 0; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 auto 20px; }
+.card { border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 12px 16px; min-width: 0; }
+.card h4 { margin: 0 0 4px; font: 700 15px/20px var(--ws-font-display); }
+.card p:last-child, .card ul:last-child { margin-bottom: 0; }
+.card.good h4::before { content: "Do  "; font: 500 11px/16px var(--ws-font-mono); color: var(--ws-text-muted); }
+.card.bad h4::before { content: "Don't  "; font: 500 11px/16px var(--ws-font-mono); color: var(--ws-text-muted); }
+.ladder { display: grid; gap: 6px; margin: 0 auto 20px; }
+.ladder div {
+  display: grid; grid-template-columns: 2.2em minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 8px 12px; min-width: 0;
+}
+.ladder div span:first-child { font: 600 12px/16px var(--ws-font-mono); color: var(--ws-text-muted); }
+.ladder div span:last-child { font: 500 12px/16px var(--ws-font-mono); color: var(--ws-text-muted); text-align: right; }
+.ladder div:nth-child(1) { margin-right: 0; }
+.ladder div:nth-child(2) { margin-right: 6%; }
+.ladder div:nth-child(3) { margin-right: 12%; }
+.ladder div:nth-child(4) { margin-right: 18%; }
+.checklist { list-style: none; padding: 0; counter-reset: c; }
+.checklist > li {
+  counter-increment: c; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 8px;
+  border-bottom: 1px solid var(--ws-line); padding: 12px 0; margin: 0;
+}
+.checklist > li::before { content: counter(c, decimal-leading-zero); font: 600 13px/22px var(--ws-font-mono); color: var(--ws-signal); }
+.checklist > li:last-child { border-bottom: 0; }
+.checklist b { display: block; }
+.checklist p { margin: 4px 0 0; color: var(--ws-text-muted); font-size: 15px; }
+.filter {
+  width: 100%; font: 400 14px/20px var(--ws-font-text); color: var(--ws-text);
+  background: var(--ws-bg); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 8px 12px; margin-bottom: 12px;
+}
+.filter::placeholder { color: var(--ws-text-subtle); }
+.json .k { color: var(--ws-text); }
+.json .c { color: var(--ws-text-subtle); }
+.json .v { color: var(--ws-text-muted); }
+.hero-meta { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 auto 24px; font-size: 13px; color: var(--ws-text-muted); }
+.hero-meta b { color: var(--ws-text); font-weight: 600; }
+.footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--ws-line); font-size: 13px; color: var(--ws-text-muted); }
+
+/* ---------- C walkthrough ---------- */
+.modmeta { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px auto 12px; }
+pre.trace { font-size: 12px; line-height: 18px; }
+pre.trace .fn { color: var(--ws-text); font-weight: 700; }
+pre.trace .c { color: var(--ws-text-subtle); }
+pre.trace .loop { color: var(--ws-text-muted); font-style: italic; }
+pre .c { color: var(--ws-text-subtle); }
+h3[id^="c-"] { scroll-margin-top: calc(var(--topbar-h) + 16px); }
+
+/* ---------- narrow screens ---------- */
+@media (max-width: 900px) {
+  .page { grid-template-columns: minmax(0, 1fr); }
+  #toc-toggle { display: inline-block; }
+  nav.toc {
+    display: none; position: fixed; top: var(--topbar-h); left: 0; right: 0; bottom: 0; z-index: 15;
+    height: auto; background: var(--ws-bg); border-right: 0;
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  nav.toc.open { display: block; }
+  .topbar .crumb { display: none; }
+}
+@media (max-width: 600px) {
+  h1 { font-size: 30px; line-height: 34px; }
+  .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .ladder div { margin-right: 0 !important; grid-template-columns: 2.2em minmax(0, 1fr); }
+  .ladder div span:last-child { grid-column: 2; text-align: left; }
+  .stage-panel dl { grid-template-columns: minmax(0, 1fr); }
+  .stage-panel dt { margin-top: 6px; }
+}
+
+/* ---------- print ---------- */
+@media print {
+  .topbar, nav.toc, .tree-tools, .filter, #theme-toggle { display: none !important; }
+  .page { display: block; }
+  main { padding: 0; }
+  .tree details > * { display: flex; }
+  section.chapter { break-inside: auto; }
+  figure, .why, .critical, table { break-inside: avoid; }
+  a { text-decoration: none; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node onboarding</span>
+  <span class="spacer"></span>
+  <button class="btn" id="toc-toggle" type="button" aria-expanded="false" aria-controls="toc">Contents</button>
+  <button class="btn" id="theme-toggle" type="button">Dark theme</button>
+</header>
+
+<div class="page">
+<nav class="toc" id="toc" aria-label="Contents">
+  <p class="eyebrow">Contents</p>
+  <ol>
+    <li><a href="#start"><span>00</span><span>How to read this</span></a></li>
+    <li><a href="#node"><span>01</span><span>What the Node is</span></a></li>
+    <li><a href="#map"><span>02</span><span>Codebase map</span></a></li>
+    <li><a href="#hardware"><span>03</span><span>Hardware mental model</span></a></li>
+    <li><a href="#capture"><span>04</span><span>Capture path</span></a></li>
+    <li><a href="#recording"><span>05</span><span>Recording and bursts</span></a></li>
+    <li><a href="#shipper"><span>06</span><span>Live forwarding</span></a></li>
+    <li><a href="#ccode"><span>07</span><span>C code walkthrough</span></a></li>
+    <li><a href="#exporter"><span>08</span><span>The exporter</span></a></li>
+    <li><a href="#webui"><span>09</span><span>Monitor test page</span></a></li>
+    <li><a href="#settings"><span>10</span><span>Settings and paths</span></a></li>
+    <li><a href="#build"><span>11</span><span>Build and tooling</span></a></li>
+    <li><a href="#testing"><span>12</span><span>Testing</span></a></li>
+    <li><a href="#howto"><span>13</span><span>How to write code</span></a></li>
+    <li><a href="#where"><span>14</span><span>Where to write</span></a></li>
+    <li><a href="#workflow"><span>15</span><span>Git workflow</span></a></li>
+    <li><a href="#safety"><span>16</span><span>Hardware safety</span></a></li>
+    <li><a href="#constraints"><span>17</span><span>The 13 constraints</span></a></li>
+    <li><a href="#glossary"><span>18</span><span>Glossary</span></a></li>
+    <li><a href="#status"><span>19</span><span>Status and reading</span></a></li>
+  </ol>
+</nav>
+
+<main id="main">
+
+<!-- ===================================================== 00 -->
+<section class="chapter" id="start">
+  <p class="eyebrow">Wiresploit · Node · onboarding guide</p>
+  <h1>Working on the Wiresploit Node</h1>
+  <p class="lede">Everything a new team member needs to change the Node with confidence: where each file lives, how the capture path works down to the bits in a FIFO word, why it was built that way, and how to write, test and merge a change.</p>
+  <div class="hero-meta">
+    <span>Covers <b>everything under <code>node/</code></b></span>
+    <span>Reading time <b>about 2 h</b></span>
+    <span>Branch <b class="mono">feature/node/BR-MON-01-capture-pipeline</b></span>
+  </div>
+
+  <h3>How to use this guide</h3>
+  <p>Read chapters 01 to 04 in order: they build the mental model that the rest depends on. After that, the chapters stand alone. Read 07 with the C source open beside it. Use 13 and 14 as a reference while you write code, and 17 as a checklist before you touch the capture path.</p>
+  <p>Each concept ends with a <b>why</b> box. The tag on it, for example <span class="tag">D-01</span>, is the entry in the decisions log (<code>docs/03_Documentation/Node/decisions.md</code>) where the team recorded that choice. If you want to change one, read its entry first, then add a new entry that replaces it; never edit the old one.</p>
+
+  <h3>Your first day</h3>
+  <ol class="steps">
+    <li><div>Read the root <code>AGENTS.md</code>, then <code>node/AGENTS.md</code>. They are short and they are the source of truth for terminology, branches and the update rule. This guide explains them; it does not replace them.</div></li>
+    <li><div>Open the repo in VS Code and choose <b>Reopen in Container</b>. The container (<code>.devcontainer/node/</code>) has every compiler, library and Python package already installed.</div></li>
+    <li><div>Run the full test suite once, so you know what "green" looks like:<pre>node/scripts/test.sh all</pre></div></li>
+    <li><div>Serve the docs site and keep it open in a tab. It holds the generated C and Python code reference:<pre>node/scripts/docs.sh serve</pre></div></li>
+    <li><div>Copy <code>AGENTS.local.md.example</code> to <code>AGENTS.local.md</code> for your own notes and machine details. It is gitignored.</div></li>
+    <li><div>Ask a teammate for time on the Pi and run the loopback hardware test with them (chapter 12). Read chapter 16 first.</div></li>
+  </ol>
+</section>
+
+<!-- ===================================================== 01 -->
+<section class="chapter" id="node">
+  <div class="chapter-head"><span class="eyebrow">01</span><h2>What the Node is</h2></div>
+  <p>Wiresploit is a reconnaissance and monitoring system for security analysts who test IoT and OT devices. It records a <b>Device Under Test (DUT)</b>: its network traffic and its onboard buses (UART, SPI, I2C, wireless). Every event is timestamped against one shared clock, so the analyst can see on a single timeline that a network request caused, say, a burst on the DUT's internal UART. That requirement is <b>BR-MON-01</b> in the BRD, and it is why this branch exists.</p>
+  <p>Wiresploit has two kinds of part. <b>Core</b> is the central system that stores and correlates events. A <b>Node</b> is a device attached to the DUT. A Node has two functions:</p>
+  <div class="grid-2">
+    <div class="card">
+      <h4>Capture <span class="tag">node/capture/</span></h4>
+      <p>Records bus traffic. The first Node is <b>pi5la</b>, an 8-channel logic analyzer on a Raspberry Pi 5. It samples GPIO 2 to 9 at up to 50 MSa/s on 8 channels with zero dropped samples, cuts the traffic into bursts, and writes sigrok <code>.sr</code> files.</p>
+    </div>
+    <div class="card">
+      <h4>Actions <span class="tag">node/actions/</span></h4>
+      <p>Performs configured actions on the DUT (reset, GPIO pulse, replay) after the analyst confirms. Not started: the folder is a placeholder.</p>
+    </div>
+  </div>
+  <p>Around the C core sit three smaller programs: the exporter <code>sr2es.py</code>, which decodes bursts into events and sends them to Fluent Bit on Core; a Flask monitor test page for bench work; and a set of hardware tools for measuring the Pi itself.</p>
+
+  <h3>The whole path in one picture</h3>
+  <p>Click a stage to see the file it lives in, the function to read first, and why it exists. Every stage is explained in detail later.</p>
+  <figure class="wide">
+    <div class="pipeline" id="pipeline" role="group" aria-label="Capture pipeline stages"></div>
+    <div class="stage-panel" id="stage-panel" aria-live="polite"></div>
+    <figcaption><b>Capture pipeline.</b> Stages 1 to 5 run inside <code>pi5la</code> in real time. Stages 6 to 9 run later, in separate processes, so they can be slow without losing samples.</figcaption>
+  </figure>
+
+  <div class="why">
+    <div class="why-head"><strong>Why split real time from everything else</strong><span class="tag">D-14</span></div>
+    <p>The DMA ring that receives samples holds only four periods. Anything slow in the capture process, such as running a decoder or waiting for an HTTP reply, lets the ring fill up and samples are lost. So the capture process only detects edges and writes files; decoding and network traffic happen in another process that reads those files.</p>
+  </div>
+</section>
+
+<!-- ===================================================== 02 -->
+<section class="chapter" id="map">
+  <div class="chapter-head"><span class="eyebrow">02</span><h2>Codebase map</h2></div>
+  <p>The Node is split by role, not by language: capture, exporter, actions, plus shared settings code and scripts. Open a folder to see what each file does.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why by role</strong><span class="tag">D-18</span></div>
+    <p>The architecture says a Node has Capture and Actions functions, so the folders say the same thing. A split by language (all C in one place, all Python in another) would put the exporter and the test page in folders that say nothing about what they do.</p>
+  </div>
+
+  <div class="tree-tools">
+    <button class="btn" type="button" id="tree-open">Open all</button>
+    <button class="btn" type="button" id="tree-close">Close all</button>
+  </div>
+  <figure class="wide">
+  <div class="fig-body tree" id="tree">
+    <details open><summary><span class="name">wiresploit/</span><span class="desc">repo root</span></summary>
+      <div class="f"><span class="name">AGENTS.md</span><span class="desc">shared context for people and AI tools: terminology, branches, the update rule</span></div>
+      <div class="f"><span class="name">AGENTS.local.md.example</span><span class="desc">template for your own gitignored notes</span></div>
+      <div class="f"><span class="name">mkdocs.yml</span><span class="desc">docs site config, including the code reference plug-ins</span></div>
+      <details><summary><span class="name">.devcontainer/node/</span><span class="desc">VS Code dev container definition</span></summary>
+        <div class="f"><span class="name">devcontainer.json</span><span class="desc">builds from node/docker/Dockerfile, mounts the repo at /work, runs as your uid</span></div>
+      </details>
+      <details><summary><span class="name">docs/</span><span class="desc">the MkDocs site</span></summary>
+        <div class="f"><span class="name">01_Requirements/</span><span class="desc">BRD (BR IDs come from here), system requirements, System Architecture</span></div>
+        <div class="f"><span class="name">02_Engineering/</span><span class="desc">coding rules, design system, agent context, testing</span></div>
+        <div class="f"><span class="name">03_Documentation/Node/</span><span class="desc">capture guide, monitor mode, cheatsheet, findings report, decisions, original brief, code reference</span></div>
+        <div class="f"><span class="name">onboarding/</span><span class="desc">this guide and its copy of the brand assets</span></div>
+      </details>
+      <details open><summary><span class="name">node/</span><span class="desc">the Node root in the repo (it holds node.conf.example)</span></summary>
+        <div class="f"><span class="name">AGENTS.md</span><span class="desc">Node agent context: build, paths, architecture, the 13 critical constraints</span></div>
+        <div class="f"><span class="name">node.conf.example</span><span class="desc">every per-machine setting, documented; also marks the Node root</span></div>
+        <div class="f"><span class="name">pyproject.toml</span><span class="desc">pytest paths and options</span></div>
+        <details open><summary><span class="name">capture/</span><span class="desc">the Capture function: pi5la</span></summary>
+          <div class="f"><span class="name">CMakeLists.txt</span><span class="desc">targets, the test-only build, CTest labels, install rules</span></div>
+          <div class="f"><span class="name">Doxyfile</span><span class="desc">Doxygen config for the C code reference</span></div>
+          <div class="f"><span class="name">cmake/aarch64-linux-gnu.cmake</span><span class="desc">cross-compile toolchain file for the Pi</span></div>
+          <details><summary><span class="name">pio/</span><span class="desc">PIO assembly, turned into headers by pioasm at build time</span></summary>
+            <div class="f"><span class="name">la8.pio</span><span class="desc">8-channel capture: one instruction, <code>in pins, 8</code></span></div>
+            <div class="f"><span class="name">la8_trig.pio</span><span class="desc">same, after <code>wait 1 pin 0</code>; the reference the runtime builder is checked against</span></div>
+            <div class="f"><span class="name">sqwave.pio</span><span class="desc">test square wave, about 1.53 kHz to 100 MHz</span></div>
+            <div class="f"><span class="name">sqwave_slow.pio</span><span class="desc">delay-loop square wave for low frequencies (1 Hz LED check)</span></div>
+          </details>
+          <details open><summary><span class="name">src/</span><span class="desc">the C11 core</span></summary>
+            <div class="f"><span class="desc">Every file here is explained function by function in <a href="#ccode">chapter 07</a>.</span></div>
+            <div class="f"><span class="name">main.c</span><span class="desc">CLI: flag parsing, signals, dispatch to capture / record / stream, exit codes</span></div>
+            <div class="f"><span class="name">capture.c/.h</span><span class="desc">PIO set-up; <code>run_dma</code>, <code>run_naive</code>, <code>capture_stream</code></span></div>
+            <div class="f"><span class="name">dmacyclic.c/.h</span><span class="desc">the two cyclic-DMA ioctls</span></div>
+            <div class="f"><span class="name">rp1_ioctl.h</span><span class="desc">the only copy of the kernel ABI (mirrors rp1_pio_if.h)</span></div>
+            <div class="f"><span class="name">fdebug.c/.h</span><span class="desc">read and clear the FDEBUG RXSTALL bit: drop detection</span></div>
+            <div class="f"><span class="name">progbuild.c/.h</span><span class="desc">encode <code>in</code> / <code>wait</code> opcodes at run time; parse <code>--trigger</code></span></div>
+            <div class="f"><span class="name">unpack.c/.h</span><span class="desc">packed 32-bit word to one byte per sample, with the measured bit map</span></div>
+            <div class="f"><span class="name">idle.c/.h</span><span class="desc">fast "did anything change in these words" scan; <code>parse_duration</code></span></div>
+            <div class="f"><span class="name">burst.c/.h</span><span class="desc">pure burst state machine: waiting, recording, end</span></div>
+            <div class="f"><span class="name">record.c/.h</span><span class="desc">disk side of recording: files, sidecars, index.json, arrival timestamps</span></div>
+            <div class="f"><span class="name">shipper.c/.h</span><span class="desc">spawns sr2es per burst, outside the capture path; reads node.conf</span></div>
+            <div class="f"><span class="name">srwriter.c/.h</span><span class="desc">streams samples to a payload file while capture runs</span></div>
+            <div class="f"><span class="name">srzip.c/.h</span><span class="desc">builds the sigrok .sr zip (libzip)</span></div>
+            <div class="f"><span class="name">generator.c/.h</span><span class="desc">square-wave test signal on GPIO 20 for loopback checks</span></div>
+            <div class="f"><span class="name">analyze.c/.h</span><span class="desc">run-length checks on captured test signals</span></div>
+            <div class="f"><span class="name">util.c/.h</span><span class="desc">clock divider maths, SI suffix parsing, clocks</span></div>
+          </details>
+          <details><summary><span class="name">tools/</span><span class="desc">measurement tools and the test page</span></summary>
+            <div class="f"><span class="name">ratesweep.c</span><span class="desc">finds the highest clean sample rate</span></div>
+            <div class="f"><span class="name">bitprobe.c</span><span class="desc">finds which word bit each channel lands in (how the bit map was measured)</span></div>
+            <div class="f"><span class="name">fdebugtest.c</span><span class="desc">proves RXSTALL detection works on this firmware</span></div>
+            <div class="f"><span class="name">uart-listen.sh</span><span class="desc">live UART decode: <code>pi5la --stream | sigrok-cli</code></span></div>
+            <div class="f"><span class="name">test_pi.sh</span><span class="desc">Pi hardware tests, one PASS or FAIL line per check</span></div>
+            <div class="f"><span class="name">web_ui/</span><span class="desc">Flask monitor test page: <code>app.py</code>, <code>args.py</code>, <code>static/</code>, <code>templates/</code>, <code>tests/</code></span></div>
+          </details>
+          <details><summary><span class="name">tests/</span><span class="desc">C tests</span></summary>
+            <div class="f"><span class="name">unit/</span><span class="desc">one <code>test_&lt;module&gt;.c</code> per host-safe module; <code>check.h</code>; <code>stubs/piolib.h</code></span></div>
+            <div class="f"><span class="name">integration/</span><span class="desc">synthetic <code>samples/*.sr</code>, <code>expected/</code> outputs, <code>test_pipeline.c</code>, <code>test_decode.py</code>, <code>make_samples.c</code></span></div>
+          </details>
+        </details>
+        <details><summary><span class="name">exporter/</span><span class="desc">decode and forward</span></summary>
+          <div class="f"><span class="name">sr2es.py</span><span class="desc">sigrok-cli decode, stable-ID events, batching, retry, Fluent Bit forwarding. Standard library only</span></div>
+          <div class="f"><span class="name">tests/test_sr2es.py</span><span class="desc">unit tests</span></div>
+        </details>
+        <details><summary><span class="name">lib/</span><span class="desc">shared Python</span></summary>
+          <div class="f"><span class="name">node_config.py</span><span class="desc">finds the Node root and loads node.conf with the precedence rules</span></div>
+          <div class="f"><span class="name">tests/test_node_config.py</span><span class="desc">unit tests</span></div>
+        </details>
+        <details><summary><span class="name">scripts/</span><span class="desc">every script takes --help and starts with set -euo pipefail</span></summary>
+          <div class="f"><span class="name">test.sh</span><span class="desc">unit, integration or all</span></div>
+          <div class="f"><span class="name">build_pi.sh</span><span class="desc">cross-compile into capture/build-arm64/</span></div>
+          <div class="f"><span class="name">deploy_to_pi.sh</span><span class="desc">rsync the install folder to a Pi</span></div>
+          <div class="f"><span class="name">setup_pi.sh</span><span class="desc">runs on the Pi: packages, permissions, node.conf dialogs</span></div>
+          <div class="f"><span class="name">setup_host.sh</span><span class="desc">prepares a laptop without Docker</span></div>
+          <div class="f"><span class="name">docs.sh</span><span class="desc">build or serve the docs</span></div>
+          <div class="f"><span class="name">lib/config.sh</span><span class="desc">shell helpers: Node root lookup, node.conf parsing</span></div>
+        </details>
+        <details><summary><span class="name">docker/</span><span class="desc">dev container image</span></summary>
+          <div class="f"><span class="name">Dockerfile</span><span class="desc">Debian Trixie, arm64 cross toolchain, pioasm and piolib pinned</span></div>
+          <div class="f"><span class="name">requirements-dev.txt</span><span class="desc">Python packages for tests and linting</span></div>
+        </details>
+        <details><summary><span class="name">actions/</span><span class="desc">Actions function, placeholder</span></summary>
+          <div class="f"><span class="name">README.md</span><span class="desc">what it will hold</span></div>
+        </details>
+      </details>
+    </details>
+  </div>
+  <figcaption><b>The repo.</b> Core's code lives on other branches and is not covered here.</figcaption>
+  </figure>
+
+  <h3>The same Node, installed on a Pi</h3>
+  <p>The Pi never builds. It receives this folder from <code>deploy_to_pi.sh</code>, wherever you choose to put it. Docs and commands write that place as <code>&lt;install_dir&gt;</code>.</p>
+<pre>&lt;install_dir&gt;/
+    bin/        pi5la ratesweep bitprobe fdebugtest sr2es uart-listen test_pi.sh
+    web_ui/     monitor test page
+    lib/        node_config.py
+    scripts/    setup_pi.sh lib/
+    node.conf.example  node.conf  captures/</pre>
+</section>
+
+<!-- ===================================================== 03 -->
+<section class="chapter" id="hardware">
+  <div class="chapter-head"><span class="eyebrow">03</span><h2>The hardware mental model</h2></div>
+  <p>One fact about the Raspberry Pi 5 explains almost every design choice in the capture code. Learn this chapter well.</p>
+
+  <h3>RP1 and PIO</h3>
+  <p>On the Pi 5, the GPIO pins are not on the main processor. They belong to <b>RP1</b>, a separate I/O chip connected to the processor over <b>PCIe</b>. RP1 contains <b>PIO</b> blocks: tiny programmable state machines that run their own instruction set, one instruction per clock, at 200 MHz. A PIO program can read pins every clock and push the result into a FIFO, with no CPU involvement. That is what makes a software logic analyzer possible: PIO samples, and Linux only has to collect the data.</p>
+
+  <h3>Every access is a message</h3>
+  <p>Linux cannot touch RP1's registers directly. Every operation, whether loading a program, reading one FIFO word or reading a status register, is an <b>ioctl to <code>/dev/pio0</code></b>. The kernel relays it to RP1's firmware over PCIe, and the answer comes back the same way. One round trip takes about <b class="num">10 µs</b>.</p>
+
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 720 300" role="img" aria-labelledby="layers-t">
+        <title id="layers-t">Four layers from RP1 silicon to the programs on top</title>
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="arrowhead"/></marker></defs>
+        <rect x="10" y="10" width="520" height="56" rx="6" class="box"/>
+        <text x="26" y="34" font-size="11" class="t-mono t-muted">ON TOP</text>
+        <text x="26" y="54" font-size="14">web_ui/app.py · sigrok-cli / PulseView · exporter/sr2es.py → Fluent Bit</text>
+        <rect x="10" y="80" width="520" height="56" rx="6" class="box-strong"/>
+        <text x="26" y="104" font-size="11" class="t-mono t-muted">USERSPACE</text>
+        <text x="26" y="124" font-size="14">pi5la (C11) + piolib</text>
+        <rect x="10" y="150" width="520" height="56" rx="6" class="box"/>
+        <text x="26" y="174" font-size="11" class="t-mono t-muted">LINUX KERNEL</text>
+        <text x="26" y="194" font-size="14">rp1-pio driver · /dev/pio0 · cyclic DMA · FDEBUG access</text>
+        <rect x="10" y="220" width="520" height="70" rx="6" class="box-panel"/>
+        <text x="26" y="244" font-size="11" class="t-mono t-muted">RP1 SILICON (over PCIe)</text>
+        <text x="26" y="264" font-size="14">GPIO 2–9 → PIO state machine (in pins, 8) → RX FIFO → DMA</text>
+        <text x="26" y="282" font-size="12" class="t-muted">200 MHz PIO clock · firmware answers every ioctl</text>
+        <line x1="600" y1="108" x2="600" y2="250" class="ln" marker-end="url(#ah)"/>
+        <line x1="640" y1="250" x2="640" y2="108" class="ln" marker-end="url(#ah)"/>
+        <text x="620" y="290" font-size="12" text-anchor="middle" class="t-mono">ioctl</text>
+        <text x="682" y="170" font-size="13" text-anchor="middle" class="t-mono">≈10 µs</text>
+        <text x="682" y="188" font-size="11" text-anchor="middle" class="t-muted">per trip</text>
+      </svg>
+    </div>
+    <figcaption><b>Four layers.</b> <code>pi5la</code> never maps RP1 registers. It asks the kernel, which asks RP1 firmware.</figcaption>
+  </figure>
+
+  <h3>What 10 µs means</h3>
+  <p>If you read the FIFO one 32-bit word at a time, each word costs a round trip. That caps you at roughly 100 000 words per second, or about 250 to 400 kB/s. At 10 MSa/s on 8 channels the data arrives at 10 MB/s, about 25 times faster. The measured numbers (findings report, appendix A, M3):</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>Mode</th><th>Rate asked</th><th>Data moved</th><th>Stalls</th></tr></thead>
+    <tbody>
+      <tr><td><code>--mode naive</code> (one ioctl per word)</td><td>10 MSa/s</td><td>396.3 kB/s</td><td>stalled</td></tr>
+      <tr><td><code>--mode dma</code> (cyclic DMA)</td><td>10 MSa/s</td><td>10 000 kB/s</td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <div class="why">
+    <div class="why-head"><strong>What follows from this</strong></div>
+    <ul>
+      <li>Bulk data must move by <b>DMA</b>, many megabytes per ioctl, never word by word.</li>
+      <li>Each word must carry as many samples as possible, so <b>samples are packed</b>.</li>
+      <li>The DMA must never pause between buffers, so it is <b>cyclic</b>.</li>
+      <li>Status checks are rare and cheap: one FDEBUG read per DMA period.</li>
+    </ul>
+    <p><code>run_naive</code> in <code>capture.c</code> is the slow way, kept on purpose as the M2 baseline. Don't "fix" it.</p>
+  </div>
+</section>
+
+<!-- ===================================================== 04 -->
+<section class="chapter" id="capture">
+  <div class="chapter-head"><span class="eyebrow">04</span><h2>Capture path deep dive</h2></div>
+  <p>This chapter follows one sample from a pin to RAM. The code is <code>capture.c</code> (<code>capture_hw_setup</code>, <code>run_dma</code>, <code>capture_stream</code>), with help from <code>progbuild.c</code>, <code>dmacyclic.c</code>, <code>fdebug.c</code> and <code>unpack.c</code>.</p>
+
+  <h3>The PIO program is one instruction</h3>
+<pre>; la8.pio
+.program la8
+.wrap_target
+    in pins, 8      ; shift 8 pin levels into the ISR
+.wrap</pre>
+  <p><code>in pins, 8</code> copies the 8 pins starting at the "in base" (GPIO 2) into the state machine's input shift register (ISR). The wrap makes it loop forever, so the state machine samples once per clock. The sample rate is set by slowing the clock with a divider: <code>rate = 200 MHz / divider</code>, where the divider is an integer plus a fraction in 1/256 steps (<code>util.c</code>, <code>clkdiv_for_hz</code>). 10 MSa/s is divider 20.</p>
+  <p>The capture pins are always consecutive from the in base. There is no remapping (constraint 6).</p>
+
+  <h3>Packing four samples into one word</h3>
+  <p><code>capture_hw_setup</code> configures the state machine with <code>sm_config_set_in_shift(&amp;c, true, true, 32)</code>: shift right, autopush on, threshold 32 bits. After four <code>in pins, 8</code> instructions the ISR holds 32 bits and is pushed into the RX FIFO as one word. The FIFO is joined to RX only (<code>PIO_FIFO_JOIN_RX</code>), doubling its depth.</p>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 720 190" role="img" aria-labelledby="pack-t">
+        <title id="pack-t">One 32-bit FIFO word holds four 8-channel samples, oldest in the low bits</title>
+        <text x="360" y="18" font-size="12" text-anchor="middle" class="t-muted">one RX FIFO word, 32 bits</text>
+        <g id="pack-slots"></g>
+        <text x="16" y="150" font-size="12" class="t-mono t-muted">bit 31</text>
+        <text x="704" y="150" font-size="12" text-anchor="end" class="t-mono t-muted">bit 0</text>
+        <line x1="640" y1="168" x2="80" y2="168" class="ln" marker-end="url(#ah)"/>
+        <text x="360" y="184" font-size="12" text-anchor="middle" class="t-muted">time: slot 0 is the oldest sample</text>
+      </svg>
+    </div>
+    <figcaption><b>Packing with 8 channels.</b> Channel <code>k</code> of slot <code>s</code> sits at bit <code>s × 8 + k</code>. With N channels a word holds 32/N samples: 4, 8, 16 or 32.</figcaption>
+  </figure>
+  <div class="why">
+    <div class="why-head"><strong>Why pack</strong><span class="tag">D-03</span></div>
+    <p>Without packing, each sample would use a full 32-bit word and 75 % of the PCIe bandwidth would carry zeros. At the measured 50 MB/s limit, one sample per word would cap 8-channel capture at 12.5 MSa/s instead of 50.</p>
+  </div>
+
+  <h3>The bit map was measured, not derived</h3>
+  <p><code>unpack.c</code> turns each packed word back into one byte per sample, channel N in bit N, which is what sigrok expects. It uses a lookup table: <code>map_8ch[slot][channel]</code> gives the word bit. You might expect to derive that table from the PIO documentation. The team did not trust that: on hardware, during milestone M4, <code>tools/bitprobe</code> drove a test signal into each of GPIO 2 to 9 in turn and recorded which bits moved. Channel k appeared at bits k, k+8, k+16, k+24, in that time order. The table matches the measurement.</p>
+  <div class="critical">
+    <p class="eyebrow">Critical constraint 5</p>
+    <p>Only the 8-channel table is verified on hardware. The 1, 2 and 4-channel tables follow the same rule but are unmeasured. If you change the shift configuration, re-run <code>bitprobe</code>. Never edit the tables from theory.</p>
+  </div>
+
+  <h3>Cyclic DMA: a ring that never pauses</h3>
+  <p>DMA moves FIFO words into RAM without the CPU. piolib offers a simple "queue some buffers" API, and the first version used it. It lost samples at every buffer hand-over: the number of stalls equalled the number of buffers. The fix was the kernel's <b>cyclic DMA</b> mode (<code>RP1_PIO_SM_CONFIG_XFER_FL_DMA_CYCLE</code>): the DMA engine writes round a ring of periods forever, and <code>pi5la</code> reads each period with <code>PIO_IOC_SM_XFER_DATA32</code> as it fills.</p>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 720 300" role="img" aria-labelledby="ring-t">
+        <title id="ring-t">The cyclic DMA ring has four periods; DMA writes ahead while pi5la reads behind</title>
+        <g>
+          <path d="M160 40 A110 110 0 0 1 270 150 L220 150 A60 60 0 0 0 160 90 Z" class="box"/>
+          <path d="M270 150 A110 110 0 0 1 160 260 L160 210 A60 60 0 0 0 220 150 Z" class="box"/>
+          <path d="M160 260 A110 110 0 0 1 50 150 L100 150 A60 60 0 0 0 160 210 Z" class="box-panel"/>
+          <path d="M50 150 A110 110 0 0 1 160 40 L160 90 A60 60 0 0 0 100 150 Z" class="box-panel"/>
+          <text x="222" y="98" font-size="12" text-anchor="middle" class="t-mono">P0</text>
+          <text x="222" y="208" font-size="12" text-anchor="middle" class="t-mono">P1</text>
+          <text x="98" y="208" font-size="12" text-anchor="middle" class="t-mono">P2</text>
+          <text x="98" y="98" font-size="12" text-anchor="middle" class="t-mono">P3</text>
+          <g class="ring-head">
+            <line x1="160" y1="150" x2="160" y2="30" class="ln-signal"/>
+            <circle cx="160" cy="30" r="5" class="fill-signal"/>
+          </g>
+          <circle cx="160" cy="150" r="22" class="box"/>
+          <text x="160" y="154" font-size="11" text-anchor="middle" class="t-mono t-muted">ring</text>
+        </g>
+        <g font-size="13">
+          <text x="320" y="56" font-weight="600">4 periods, written in a circle by DMA</text>
+          <text x="320" y="78" class="t-muted">The red head is the DMA engine. It never stops.</text>
+          <text x="320" y="110" font-weight="600">pi5la reads each period as it fills</text>
+          <text x="320" y="132" class="t-muted">One ioctl per period, then one FDEBUG read.</text>
+          <text x="320" y="164" font-weight="600">If the reader falls 4 periods behind</text>
+          <text x="320" y="186" class="t-muted">the head overwrites unread data: <tspan class="t-mono">-EOVERFLOW</tspan>, exit 2.</text>
+          <text x="320" y="226" class="t-mono" font-size="12">disk recording  4 × 4 MiB   CAPTURE_DMA_BUF_RECORD</text>
+          <text x="320" y="246" class="t-mono" font-size="12">--stream, tools 4 × 1 MiB   CAPTURE_DMA_BUF_DEFAULT</text>
+          <text x="320" y="266" class="t-mono t-muted" font-size="12">largest ring    4 × 8 MiB   (64 MB CMA pool)</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption><b>Cyclic DMA ring.</b> Ring depth is fixed at 4 periods by the rp1-pio driver (<code>CAPTURE_DMA_BUF_COUNT</code>). Only the period size can change, with <code>--dma-buf</code>.</figcaption>
+  </figure>
+  <div class="why">
+    <div class="why-head"><strong>Why cyclic, and why 4 MiB periods on disk</strong><span class="tag">D-01</span><span class="tag">D-09</span></div>
+    <p>Cyclic DMA is gapless in hardware, so no sample falls between two buffers. The period size grew from 1 MiB to 4 MiB for disk recording because SD cards stall in bursts: a 4 × 1 MiB ring overflowed after 7 s at only 2 MB/s. 4 × 4 MiB gives the card 16 MiB of slack. Cyclic DMA needs kernel 6.18 or newer (constraint 8).</p>
+  </div>
+
+  <h3>Detecting dropped samples by hand</h3>
+  <p>A logic analyzer that silently drops samples is worse than none: the analyst would trust a timeline with holes in it. PIO raises a sticky <b>RXSTALL</b> flag when its FIFO is full and it has to stall. piolib has a function to read it, <code>pio_sm_get_flags()</code>, but on the Pi's RP1 firmware it <b>panics</b>: the firmware has no <code>PIO_SM_GET_FLAGS</code> operation. So <code>fdebug.c</code> reads the PIO <b>FDEBUG</b> register at <code>0xf0000008</code> directly through the generic <code>READ_HW</code> ioctl. RXSTALL for state machine <code>sm</code> is bit <code>sm</code>; writing a 1 clears it. <code>take_rxstall()</code> in <code>capture.c</code> runs after every DMA period.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why not wait for a firmware fix</strong><span class="tag">D-02</span><span class="tag">D-17</span></div>
+    <p>A bootloader update did not add the operation, and <code>tools/fdebugtest</code> proves the register method works (FDEBUG reads <code>0x00000001</code> with SM 0 stalled, <code>0x00000000</code> after the clear). Any stall or ring overflow makes <code>pi5la</code> exit with code <b>2</b>, so a script can tell "ran but lost data" from "failed" (exit 1).</p>
+  </div>
+
+  <h3>Triggers and the runtime program builder</h3>
+  <p><code>--trigger rising:0</code> makes capture wait for an edge on channel 0 before sampling. PIO does this with <code>wait</code> instructions in front of the <code>in</code> loop. There are 5 trigger types and 1, 2, 4 or 8 channels, so instead of shipping many <code>.pio</code> files, <code>progbuild.c</code> encodes the opcodes at run time:</p>
+<pre>none     :                                in pins, N
+high:p   : wait 1 pin p                ;  in pins, N
+low:p    : wait 0 pin p                ;  in pins, N
+rising:p : wait 0 pin p ; wait 1 pin p ;  in pins, N
+falling:p: wait 1 pin p ; wait 0 pin p ;  in pins, N</pre>
+  <p>Hand-encoded opcodes can drift from what <code>pioasm</code> would produce. So before every capture <code>capture_selftest_programs()</code> builds the <code>la8</code> and <code>la8_trig</code> cases at run time and compares them with the pioasm-built headers. If they differ, capture refuses to run (constraint 7).</p>
+
+  <h3>The generator: testing without a target</h3>
+  <p><code>generator.c</code> runs a second PIO program that drives a square wave on GPIO 20. A jumper from GPIO 20 (pin 38) to GPIO 2 (pin 3) feeds it back into channel 0, so every capture feature can be checked on a bare Pi. Two programs exist because <code>sqwave.pio</code> cannot divide 200 MHz down below about 1.53 kHz, and the 1 Hz LED check needs <code>sqwave_slow.pio</code>, a delay loop <span class="tag">D-04</span>.</p>
+
+  <h3>Limits</h3>
+  <p>PIO can sample at 200 MSa/s whatever the channel count. The limit is moving the data: clean at 50 MB/s of packed data, failing between 50 and 67 MB/s.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>Channels</th><th>Highest clean rate</th><th>Packed data</th><th>Confidence</th></tr></thead>
+    <tbody>
+      <tr><td>8</td><td>50 MSa/s</td><td>50 MB/s</td><td>200 M samples, 0 drops</td></tr>
+      <tr><td>4</td><td>100 MSa/s</td><td>50 MB/s</td><td>400 M samples, 0 drops</td></tr>
+      <tr><td>2</td><td>200 MSa/s</td><td>50 MB/s</td><td>800 M samples, 0 drops</td></tr>
+      <tr><td>1</td><td>200 MSa/s</td><td>25 MB/s</td><td>PIO clock limit</td></tr>
+    </tbody>
+  </table></div>
+  <div class="why">
+    <div class="why-head"><strong>Why integer dividers only</strong><span class="tag">D-05</span></div>
+    <p>50 MB/s was clean in 15 of 15 runs; 66.7 MB/s in only 9 of 20. A fractional divider between the two would gain at most about 30 %, with uneven sample spacing, right at the edge where drops start. The test page warns above 50 MB/s.</p>
+  </div>
+
+  <h3>Three ways to run a capture</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Mode</th><th>Code</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr><td><code>--raw FILE --samples N</code></td><td><code>capture_run</code> (in RAM)</td><td>tools and milestone tests; a fixed number of samples</td></tr>
+      <tr><td><code>--out</code>, <code>--monitor</code></td><td><code>capture_stream</code> + <code>record.c</code> sink</td><td>real recording, unbounded, to disk (chapter 05)</td></tr>
+      <tr><td><code>--stream</code></td><td><code>capture_stream</code> to stdout</td><td>live decode: <code>uart-listen</code> pipes it into <code>sigrok-cli -I binary:numchannels=8:samplerate=&lt;Hz&gt; -i -</code> <span class="tag">D-07</span></td></tr>
+    </tbody>
+  </table></div>
+  <p><code>capture_stream</code> calls a <b>sink</b> function with each period's words. That callback design keeps capture and storage apart: capture knows nothing about files, and the recorder knows nothing about PIO.</p>
+</section>
+
+<!-- ===================================================== 05 -->
+<section class="chapter" id="recording">
+  <div class="chapter-head"><span class="eyebrow">05</span><h2>Recording and bursts</h2></div>
+
+  <h3>The .sr file</h3>
+  <p>The Node writes sigrok session files so captures open in PulseView and decode with <code>sigrok-cli</code>, with no format of our own to maintain. An <code>.sr</code> is a zip archive (<code>srzip.c</code>, version 2):</p>
+  <div class="grid-2">
+    <div class="card"><h4 class="mono">version</h4><p>The text <code>2</code>.</p></div>
+    <div class="card"><h4 class="mono">metadata</h4><p>INI text: <code>[global]</code> and <code>[device 1]</code> with the sample rate, channel count and channel names.</p></div>
+    <div class="card"><h4 class="mono">logic-1</h4><p>The samples, one byte each, channel N in bit N. This is why <code>unpack.c</code> exists.</p></div>
+    <div class="card"><h4>Beside it, not inside</h4><p><code>&lt;name&gt;.sr.meta.json</code>, the sidecar: wall-clock time, protocol, DUT ID, clock state.</p></div>
+  </div>
+  <div class="why">
+    <div class="why-head"><strong>Why stream to disk</strong><span class="tag">D-08</span></div>
+    <p>A zip needs its whole content at the end, but a capture has no known length. So <code>srwriter.c</code> appends samples to a plain <code>&lt;out&gt;.logic</code> payload file as they arrive, and <code>srzip_write_file()</code> zips it into the <code>.sr</code> when the capture stops. RAM use stays flat; length is bounded by disk, not memory.</p>
+  </div>
+
+  <h3>Monitor mode: record only when something happens</h3>
+  <p>A DUT's UART might send 200 bytes a minute. Recording 8 channels at 1 MSa/s for an hour would write 3.6 GB, almost all of it idle. <code>--monitor DIR</code> writes only <b>bursts</b>: one <code>burst-NNNN.sr</code> per stretch of activity, plus an <code>index.json</code>. Idle is never written <span class="tag">D-11</span>.</p>
+  <p>Two modules do this, split so the logic can be tested without hardware:</p>
+  <ul>
+    <li><b><code>idle.c</code></b> answers "did anything change in these words?" quickly. A word where every slot holds the same level equals a precomputed pattern (<code>rep[level]</code>), so an idle word costs one comparison, with no unpacking.</li>
+    <li><b><code>burst.c</code></b> is a pure state machine with no I/O and no allocation. Fed one chunk at a time, it returns actions: <code>begin</code>, <code>write</code> a range, <code>end</code> at a sample.</li>
+  </ul>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 750 230" role="img" aria-labelledby="burst-t">
+        <title id="burst-t">A UART burst on the timeline with pre-roll, gap and post tail</title>
+        <text x="10" y="20" font-size="11" class="t-mono t-muted">UART · ch0</text>
+        <line x1="10" y1="70" x2="710" y2="70" class="wire"/>
+        <rect x="150" y="34" width="420" height="70" class="uart-tint"/>
+        <path d="M10 50 H200 V90 H212 V50 H226 V90 H246 V50 H252 V90 H270 V50 H284 V90 H292 V50 H318 V90 H326 V50 H344 V90 H356 V50 H372 V90 H388 V50 H404 V90 H412 V50 H430 V90 H440 V50 H710" class="uart"/>
+        <line x1="200" y1="30" x2="200" y2="120" class="ln-dash"/>
+        <line x1="150" y1="30" x2="150" y2="150" class="ln"/>
+        <line x1="440" y1="30" x2="440" y2="120" class="ln-dash"/>
+        <line x1="570" y1="30" x2="570" y2="150" class="ln"/>
+        <line x1="640" y1="30" x2="640" y2="120" class="ln-dash"/>
+        <text x="200" y="134" font-size="12" text-anchor="middle">first edge</text>
+        <text x="440" y="134" font-size="12" text-anchor="middle">last change</text>
+        <text x="640" y="134" font-size="12" text-anchor="middle">gap reached</text>
+        <line x1="150" y1="166" x2="200" y2="166" class="ln" marker-start="url(#ah)" marker-end="url(#ah)"/>
+        <text x="175" y="184" font-size="12" text-anchor="middle" class="t-mono">--pre</text>
+        <text x="175" y="200" font-size="11" text-anchor="middle" class="t-muted">10 ms</text>
+        <line x1="440" y1="166" x2="570" y2="166" class="ln" marker-start="url(#ah)" marker-end="url(#ah)"/>
+        <text x="505" y="184" font-size="12" text-anchor="middle" class="t-mono">--post</text>
+        <text x="505" y="200" font-size="11" text-anchor="middle" class="t-muted">50 ms kept</text>
+        <line x1="440" y1="214" x2="640" y2="214" class="ln-dash" marker-end="url(#ah)"/>
+        <text x="650" y="218" font-size="12" class="t-mono">--gap 100 ms</text>
+        <text x="360" y="24" font-size="12" text-anchor="middle" class="t-muted">burst-0007.sr</text>
+      </svg>
+    </div>
+    <figcaption><b>One burst.</b> The file starts <code>--pre</code> before the first edge (taken from a pre-roll ring of recent samples) and is cut <code>--post</code> after the last change, once <code>--gap</code> has passed with no change. Trailing idle is removed with <code>ftruncate()</code>. Defaults from <code>main.c</code>.</figcaption>
+  </figure>
+  <p>One detail matters for latency. A 4 MiB period is 2.1 s of samples at 2 MSa/s. If bursts were judged once per period, every burst would be at least that long. So the sink in <code>record.c</code> scans each period in chunks of <code>RECORD_SCAN_CHUNK_WORDS</code> (16 384 words), and burst edges depend on the chunk, not the ring.</p>
+  <p><code>--silence-timeout T</code> uses the same scan for continuous recording: wait for the first change, keep <code>--pre</code> of lead-in, then stop the whole capture after T of quiet <span class="tag">D-10</span>.</p>
+
+  <h3>Timestamps: when the edge arrived</h3>
+  <p>BR-MON-02 needs events in the right order across Nodes, so a burst's time must be the moment the traffic reached the pin, not the moment someone decoded it. <code>record.c</code> stamps the first edge as soon as <code>burst_feed</code> reports <code>begin</code>.</p>
+  <p>The obvious formula is <code>start_time + sample / rate</code>. It is wrong for long runs: the PIO clock comes from a crystal with about ±20 ppm error, which is about 72 ms per hour, many UART bit times. It also ignores NTP corrections. Instead, <code>capture_stream</code> reads the wall clock each time a DMA period lands (<code>period_realtime_ns</code>), and <code>sample_ns()</code> counts <i>backwards</i> from that anchor. The error can never build up beyond one period.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why integer nanoseconds</strong><span class="tag">D-12</span></div>
+    <p>A double holds about 15 to 16 significant digits. At today's epoch values (about 1.8 × 10<sup>9</sup> s) that leaves a resolution of roughly 240 ns. All wall-clock times are <code>uint64_t</code> nanoseconds in C and <code>int</code> in Python. The clock's own state (synchronised, maximum error, from <code>adjtimex(2)</code>) is recorded in each sidecar so the analyst knows how far to trust it.</p>
+  </div>
+
+  <h3>The sidecar, and the order files are written</h3>
+  <p>When a burst closes, <code>burst_close()</code> finishes the <code>.sr</code>, then writes <code>burst-NNNN.sr.meta.json</code>, then rewrites <code>index.json</code>, then notifies the shipper. The order is a contract: <b>a sidecar exists only when its <code>.sr</code> is complete</b>. The shipper keys off the sidecar and never off <code>index.json</code>, which is rewritten on every burst (constraint 12).</p>
+<pre class="json">{
+  <span class="k">"samplerate_hz"</span>: 1000000, <span class="k">"channels"</span>: 8, <span class="k">"base_gpio"</span>: 2,
+  <span class="k">"burst"</span>: "burst-0007.sr",
+  <span class="k">"start_sample"</span>: …, <span class="k">"samples"</span>: …,
+  <span class="k">"start_time_ns"</span>: …,            <span class="c">// start of the file (first edge minus --pre)</span>
+  <span class="k">"first_edge_time_ns"</span>: …,       <span class="c">// when the traffic arrived</span>
+  <span class="k">"duration_s"</span>: …, <span class="k">"gap_before_s"</span>: …,
+  <span class="k">"protocol"</span>: "uart", <span class="k">"decode_channel"</span>: 0, <span class="k">"baud"</span>: 115200,
+  <span class="k">"dut_id"</span>: "",                  <span class="c">// always written, "" when none</span>
+  <span class="k">"edges"</span>: …, <span class="k">"active_channels"</span>: [0],
+  <span class="c">// clock fields from adjtimex …</span>
+  <span class="k">"written_by"</span>: "pi5la"
+}</pre>
+  <p class="muted">Field list from <code>write_burst_meta()</code> in <code>record.c</code>; values elided.</p>
+
+  <h3>The protocol is declared, never guessed</h3>
+  <p><code>--protocol uart|raw</code> is given before the run and recorded in every sidecar. Capture itself stays protocol-blind: it detects edges. <code>raw</code> means "don't decode; record time, duration, edge count and active channels", so a bus nothing understands still reaches Core <span class="tag">D-15</span>.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why not detect the protocol from the data</strong></div>
+    <p>Guessing is unreliable on short bursts and the answer would change from burst to burst. The person who wired the DUT knows what is on the wire. Recording it with the data also makes the files describe themselves: a burst can be decoded correctly months later.</p>
+  </div>
+
+  <h3>Numbering resumes</h3>
+  <p><code>next_burst_index()</code> scans the directory and starts after the highest <code>burst-NNNN</code> it finds. The monitor directory is also the shipper's queue (next chapter), so unsent bursts and shipped bursts' sidecars stay in it across runs. Starting at 1 again would overwrite a burst that was never sent (constraint 13, covered by <code>test_record</code>).</p>
+</section>
+
+<!-- ===================================================== 06 -->
+<section class="chapter" id="shipper">
+  <div class="chapter-head"><span class="eyebrow">06</span><h2>Live forwarding</h2></div>
+  <p>Without forwarding, a monitor session delivers nothing until it is stopped, which might be hours. With a Fluent Bit URL configured, <code>pi5la</code> hands each burst to the exporter as it closes. That is <code>shipper.c</code>.</p>
+  <ul>
+    <li><code>shipper_notify()</code> is called at the end of <code>burst_close()</code>. If no shipper is running, it starts <code>sr2es --ship DIR</code> with <code>posix_spawn</code>, in its own session, and returns at once. It never waits for the child until teardown.</li>
+    <li><b>At most one shipper runs at a time.</b> If a burst closes while one is busy, nothing is queued in memory. The burst stays on disk, and the running shipper's sweep, or the next one, picks it up.</li>
+    <li>At the end of the run, <code>shipper_finish()</code> waits for the last child and starts a final sweep.</li>
+  </ul>
+  <div class="why">
+    <div class="why-head"><strong>Why "disk is the queue"</strong><span class="tag">D-14</span></div>
+    <p>An in-memory queue would be lost on a crash or power cut, and would need its own retry logic. With the files as the queue, every bad case resolves the same way: a burst that closed while the shipper was busy, a failed decode, Core being unreachable, or a Pi that rebooted. The next sweep finds whatever is not marked shipped and sends it.</p>
+  </div>
+  <div class="critical">
+    <p class="eyebrow">Critical constraint 9</p>
+    <p>Nothing slow may run inside <code>burst_close()</code>. A <code>sigrok-cli</code> run or a stalled HTTP POST in the capture path overruns the four-period ring and drops samples.</p>
+  </div>
+  <p>The shipper finds the exporter in this order: <code>--sr2es PATH</code>; <code>sr2es.py</code> next to the <code>pi5la</code> binary (a build folder); <code>sr2es</code> next to it (an install folder); <code>sr2es</code> on <code>PATH</code>.</p>
+</section>
+
+<!-- ===================================================== C CODE -->
+<section class="chapter" id="ccode">
+  <div class="chapter-head"><span class="eyebrow">07</span><h2>C code walkthrough</h2></div>
+  <p>Chapters 03 to 06 explained what the capture code does and why. This chapter goes through the code itself, in <code>node/capture/src/</code>: 16 modules of C11, about 3 500 lines. For each module you get what it owns, its types field by field, and every function, including the <code>static</code> ones that the generated API reference leaves out. Read it with the source open beside it.</p>
+
+  <h3>Reading order</h3>
+  <p>Read bottom-up: each module only uses the ones above it in this table. The first group is pure logic that builds and is unit tested on any Linux machine (<code>pi5la_core</code>); the second group talks to the hardware or the disk (<code>pi5la_hw</code>).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>#</th><th>Module</th><th>Lines</th><th>Library</th><th>Owns</th><th>Unit test</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>util</code></td><td>120</td><td>core</td><td>number parsing, clock divider, clocks</td><td><code>test_util</code></td></tr>
+      <tr><td>2</td><td><code>unpack</code></td><td>74</td><td>core</td><td>packed word → one byte per sample</td><td><code>test_unpack</code></td></tr>
+      <tr><td>3</td><td><code>progbuild</code></td><td>99</td><td>core</td><td>PIO opcodes, trigger parsing</td><td><code>test_progbuild</code></td></tr>
+      <tr><td>4</td><td><code>idle</code></td><td>87</td><td>core</td><td>"did anything change" scan</td><td><code>test_idle</code></td></tr>
+      <tr><td>5</td><td><code>burst</code></td><td>71</td><td>core</td><td>burst state machine</td><td><code>test_burst</code></td></tr>
+      <tr><td>6</td><td><code>analyze</code></td><td>36</td><td>core</td><td>run lengths of a test signal</td><td><code>test_analyze</code></td></tr>
+      <tr><td>7</td><td><code>srzip</code></td><td>169</td><td>core</td><td>the <code>.sr</code> zip</td><td><code>test_srzip</code></td></tr>
+      <tr><td>8</td><td><code>srwriter</code></td><td>111</td><td>core</td><td>streaming a capture to disk</td><td><code>test_srwriter</code></td></tr>
+      <tr><td>9</td><td><code>rp1_ioctl.h</code></td><td>header</td><td>hw</td><td>the kernel ABI</td><td>—</td></tr>
+      <tr><td>10</td><td><code>fdebug</code></td><td>32</td><td>hw</td><td>drop detection register</td><td><code>fdebugtest</code> on the Pi</td></tr>
+      <tr><td>11</td><td><code>dmacyclic</code></td><td>28</td><td>hw</td><td>the two cyclic-DMA ioctls</td><td><code>test_pi.sh</code></td></tr>
+      <tr><td>12</td><td><code>generator</code></td><td>105</td><td>hw</td><td>test square wave on GPIO 20</td><td><code>test_pi.sh</code></td></tr>
+      <tr><td>13</td><td><code>capture</code></td><td>422</td><td>hw</td><td>PIO set-up, the read loops</td><td><code>test_pi.sh</code></td></tr>
+      <tr><td>14</td><td><code>shipper</code></td><td>420</td><td>hw</td><td>spawning <code>sr2es</code>, reading <code>node.conf</code></td><td><code>test_record</code></td></tr>
+      <tr><td>15</td><td><code>record</code></td><td>758</td><td>hw</td><td>recording, bursts, sidecars, timestamps</td><td><code>test_record</code> (with a piolib stub)</td></tr>
+      <tr><td>16</td><td><code>main</code></td><td>824</td><td>exe</td><td>the command line</td><td>integration tests</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>One monitor run, traced</h3>
+  <p>This is what happens when you run <code>pi5la --rate 1M --monitor captures/mon-1 --fluent-bit-url http://&lt;core-host&gt;:9880/</code>. Indentation is the call depth. Keep this open while you read the modules below.</p>
+<pre class="trace"><span class="fn">main()</span>                                          <span class="c">main.c</span>
+├─ getopt_long() ⇒ capture_config_t cfg, record_opts_t rec
+├─ clkdiv_for_hz(1e6) ⇒ div 200                  <span class="c">util.c</span>
+├─ resolve_dut_id()  flag ▸ env ▸ node.conf       <span class="c">main.c + shipper.c</span>
+├─ check_dev_pio()   /dev/pio0 exists, is rw
+├─ sigaction(SIGINT, SIGTERM) ⇒ g_stop = 1; SIGPIPE ignored
+├─ pio_open(0)                                   <span class="c">piolib</span>
+└─ <span class="fn">record_run()</span>                                  <span class="c">record.c</span>
+   ├─ next_burst_index(dir)  ⇒ resume numbering
+   ├─ idle_scan_init(), burst_init(pre, post, gap)
+   ├─ <span class="fn">shipper_init()</span>  URL + sr2es path, or warn and disable   <span class="c">shipper.c</span>
+   ├─ <span class="fn">capture_stream(pio, cfg, sink, &amp;r, sres)</span>               <span class="c">capture.c</span>
+   │  ├─ <span class="fn">capture_hw_setup()</span>
+   │  │  ├─ capture_selftest_programs()  la_build_program() vs pioasm
+   │  │  ├─ la_build_program()            <span class="c">progbuild.c</span>
+   │  │  ├─ fdebug_open()                 own /dev/pio0 fd
+   │  │  ├─ pio_claim_unused_sm(), pio_add_program()
+   │  │  ├─ dmacyclic_config(fd, sm, 4 MiB, 4)   <span class="c">ioctl SM_CONFIG_XFER_V2</span>
+   │  │  ├─ sm_config_set_in_shift(right, autopush, 32), fifo join RX, clkdiv
+   │  │  └─ take_rxstall()  clear any stale stall bit
+   │  ├─ pio_sm_set_enabled(true); start_realtime_ns = realtime_ns()
+   │  └─ <span class="loop">loop until g_stop / sink stops / overflow</span>
+   │     ├─ dmacyclic_read(fd, sm, 4 MiB, buf)    <span class="c">ioctl SM_XFER_DATA32, blocks</span>
+   │     ├─ period_realtime_ns = realtime_ns()
+   │     ├─ take_rxstall()  ⇒ stall_events++
+   │     └─ <span class="fn">sink(words, n)</span>                         <span class="c">record.c</span>
+   │        └─ <span class="loop">for each 16 384-word chunk</span>: <span class="fn">process_chunk()</span>
+   │           ├─ unpack_words()             <span class="c">unpack.c</span>
+   │           ├─ idle_scan_range()          <span class="c">idle.c</span>
+   │           ├─ burst_feed() ⇒ burst_action_t   <span class="c">burst.c</span>
+   │           ├─ begin: stamp first edge (sample_ns), burst_open() ⇒ srwriter_open()
+   │           ├─ write: file_write_range() (lead-in from the ring), activity_scan()
+   │           ├─ end:   <span class="fn">burst_close()</span>
+   │           │         ├─ file_close() ⇒ srwriter_truncate(), srwriter_finish() ⇒ srzip_write_file()
+   │           │         ├─ write_burst_meta()   burst-NNNN.sr.meta.json
+   │           │         ├─ write_index()        index.json
+   │           │         └─ shipper_notify() ⇒ posix_spawnp("sr2es --ship DIR")
+   │           └─ idle: ring_append()  keep the newest --pre samples
+   │  └─ capture_hw_teardown()
+   ├─ burst_flush() + burst_close()   close a burst still open at Ctrl-C
+   ├─ write_index()
+   └─ shipper_finish()  wait, then one last sweep, waited for
+└─ report_stream(); exit 0, 1 or 2</pre>
+
+  <!-- ---------------- util ---------------- -->
+  <h3 id="c-util">util.c — numbers, dividers and clocks</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">util.h</span><span class="tag">test_util.c</span></div>
+  <p>Small helpers every other module uses. The one to understand is the clock divider. The PIO runs at <code>PI5LA_PIO_CLOCK_HZ</code> = 200 MHz, and a state machine can be slowed by a divider with a 16-bit integer part and an 8-bit fraction (<code>clkdiv_t { div_int, div_frac }</code>), so the divider moves in steps of 1/256.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>parse_si(s, &amp;out)</code></td><td>Reads <code>"10M"</code>, <code>"115.2k"</code>, <code>"4G"</code> into a double. Refuses negatives, NaN and trailing text.</td></tr>
+      <tr><td><code>parse_si_u64()</code></td><td>Same, but the value must be a whole number that fits in <code>uint64_t</code>. Used for <code>--samples</code> and <code>--max-size</code>.</td></tr>
+      <tr><td><code>clkdiv_for_hz(hz, &amp;div)</code></td><td><code>div = 200 MHz / hz</code>, rounded to 1/256 (<code>units = lround(div × 256)</code>). Refuses anything outside 1.0 to 65535.996. 1 MSa/s gives 200.0; 3 MSa/s gives 66.664 (fractional, so <code>main</code> warns about jitter).</td></tr>
+      <tr><td><code>clkdiv_value()</code>, <code>clkdiv_hz()</code></td><td>The divider as a real number, and the rate it really gives. Always report <code>clkdiv_hz()</code>, not the rate asked for.</td></tr>
+      <tr><td><code>clkdiv_is_integer()</code></td><td>True when <code>div_frac == 0</code>: no jitter between samples (D-05).</td></tr>
+      <tr><td><code>monotonic_s()</code></td><td><code>CLOCK_MONOTONIC</code> in seconds. For measuring durations only; it never jumps.</td></tr>
+      <tr><td><code>realtime_ns()</code></td><td><code>CLOCK_REALTIME</code> as integer nanoseconds. For timestamps; it follows NTP.</td></tr>
+      <tr><td><code>clocksync_read(&amp;cs)</code></td><td>Calls <code>adjtimex(2)</code> in read-only mode. <code>synchronised</code> is false when the state is <code>TIME_ERROR</code> or <code>STA_UNSYNC</code> is set; <code>max_error_us</code> is the kernel's error bound. Written into every sidecar.</td></tr>
+    </tbody>
+  </table></div>
+
+  <!-- ---------------- unpack ---------------- -->
+  <h3 id="c-unpack">unpack.c — from packed words to samples</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">unpack.h</span><span class="tag">test_unpack.c</span></div>
+  <p>Two inline helpers in the header, <code>unpack_samples_per_word(ch)</code> (= 32 / ch) and <code>unpack_channels_valid(ch)</code> (1, 2, 4 or 8), are used everywhere a word count becomes a sample count. The <code>.c</code> holds four lookup tables, <code>map_8ch[4][8]</code>, <code>map_4ch[8][4]</code>, <code>map_2ch[16][2]</code> and <code>map_1ch[32][1]</code>, each indexed <code>[slot][channel]</code> and giving a bit position.</p>
+<pre><span class="c">// unpack_words(): build a [slot][channel] position table once, then walk the words.</span>
+for (s = 0; s &lt; spw; s++)
+    for (k = 0; k &lt; channels; k++)
+        pos[s][k] = unpack_bitpos(channels, s, k);   <span class="c">// table lookup, not arithmetic</span>
+
+for (w = 0; w &lt; n_words &amp;&amp; o &lt; samples; w++)
+    for (s = 0; s &lt; spw &amp;&amp; o &lt; samples; s++) {     <span class="c">// slot 0 first: oldest sample first</span>
+        uint8_t v = 0;
+        for (k = 0; k &lt; channels; k++)
+            v |= ((word &gt;&gt; pos[s][k]) &amp; 1) &lt;&lt; k;     <span class="c">// channel k ends in bit k</span>
+        out[o++] = v;
+    }</pre>
+  <p>Why a table when <code>s × N + k</code> would do: the table is the measured result from <code>bitprobe</code> (D-03). If a future shift setting changes the layout, the fix is a new measured table, and nothing else in the code has to change. The <code>o &lt; samples</code> checks let the caller ask for fewer samples than the words hold, because the last DMA period usually runs past the requested count.</p>
+
+  <!-- ---------------- progbuild ---------------- -->
+  <h3 id="c-progbuild">progbuild.c — writing PIO machine code at run time</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">progbuild.h</span><span class="tag">test_progbuild.c</span></div>
+  <p>A PIO instruction is a 16-bit word. The top 3 bits are the opcode; the low bits are operands. <code>progbuild.c</code> encodes only the two instructions capture needs:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Function</th><th>Encoding</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td><code>pio_enc_in_pins(count)</code></td><td><code>0x4000 | (source PINS = 0) &lt;&lt; 5 | (count &amp; 0x1f)</code>. A count of 32 encodes as 0, as the PIO spec says.</td><td><code>in pins, 8</code> = <code>0x4008</code></td></tr>
+      <tr><td><code>pio_enc_wait_pin(pol, pin)</code></td><td><code>0x2000 | arg &lt;&lt; 5 | (pin &amp; 0x1f)</code>, where <code>arg</code> = source PIN (1) plus polarity in bit 2</td><td><code>wait 1 pin 0</code> = <code>0x20a0</code></td></tr>
+    </tbody>
+  </table></div>
+  <p><code>la_build_program(channels, trig, trig_pin, &amp;out)</code> fills an <code>la_prog_t</code>: up to two <code>wait</code> instructions for the trigger, then the <code>in</code>. It sets <code>wrap_target</code> and <code>wrap</code> to the index of the <code>in</code>, so the waits run once and only the <code>in</code> loops. A rising edge is "wait for 0, then wait for 1", which ignores a line that is already high when capture starts. It refuses a channel count that does not divide 32 and a trigger pin that is not one of the captured channels.</p>
+  <p><code>trig_parse("rising:0", &amp;type, &amp;pin)</code> reads the <code>--trigger</code> value; <code>trig_name()</code> turns a type back into text for reports. Both use one <code>trig_names[]</code> table so the two directions can't disagree.</p>
+
+  <!-- ---------------- idle ---------------- -->
+  <h3 id="c-idle">idle.c — spotting change without unpacking</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">idle.h</span><span class="tag">test_idle.c</span></div>
+  <p>Monitor mode spends most of its life looking at an idle bus, so "has anything changed?" must be cheap. The trick: when nothing changes, every slot of a word holds the same 8-bit level, so the whole word equals one of 256 possible patterns. <code>idle_scan_init()</code> precomputes them.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th><code>idle_scan_t</code> field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>channels</code>, <code>spw</code></td><td>Channel count and samples per word.</td></tr>
+      <tr><td><code>rep[256]</code></td><td><code>rep[level]</code> is the word that holds <code>level</code> in every slot, built with <code>unpack_bitpos()</code> so it respects the measured map.</td></tr>
+      <tr><td><code>last_pos[8]</code></td><td>Bit of each channel in the <b>last</b> slot, to read the line's level at the end of a word.</td></tr>
+      <tr><td><code>level</code>, <code>have_level</code></td><td>The current idle level, and whether one has been seen yet.</td></tr>
+    </tbody>
+  </table></div>
+<pre><span class="c">// idle_scan_range(): one comparison per word while the bus is quiet.</span>
+if (n &amp;&amp; !s-&gt;have_level) {                <span class="c">// the very first word sets the reference</span>
+    s-&gt;level = last_level(s, words[0]);
+    s-&gt;have_level = true;
+}
+for (i = 0; i &lt; n; i++) {
+    if (words[i] == s-&gt;rep[s-&gt;level])
+        continue;                           <span class="c">// still idle at the same level</span>
+    s-&gt;level = last_level(s, words[i]);     <span class="c">// the line ends this word at a new level</span>
+    if (!changed) { *change_begin = i; changed = true; }
+    *change_end = i + 1;                    <span class="c">// just past the last changing word</span>
+}</pre>
+  <p>The answer is in <b>words</b>; callers multiply by <code>spw</code> to get samples, so burst edges are accurate to one word (4 samples at 8 channels). <code>idle_scan_words()</code> is the same without <code>change_begin</code>. <code>parse_duration()</code> also lives here: it reads <code>500ms</code>, <code>10s</code>, <code>2m</code> or a bare number of seconds for <code>--gap</code>, <code>--pre</code>, <code>--post</code> and <code>--silence-timeout</code>.</p>
+
+  <!-- ---------------- burst ---------------- -->
+  <h3 id="c-burst">burst.c — the burst state machine</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">burst.h</span><span class="tag">test_burst.c</span></div>
+  <p>Pure logic, no I/O and no allocation, which is why it can be tested exhaustively on a laptop. It counts in <b>absolute sample numbers</b> since the capture began, never in offsets, so it does not care how big the caller's chunks are.</p>
+  <div class="grid-2">
+    <div class="card"><h4 class="mono">burst_t (state)</h4><ul>
+      <li><code>pre_samples</code>, <code>post_samples</code>, <code>gap_samples</code>: the three lengths, fixed by <code>burst_init()</code></li>
+      <li><code>recording</code>: a burst is open</li>
+      <li><code>total</code>: samples fed so far</li>
+      <li><code>last_change</code>: just past the latest change</li>
+      <li><code>burst_start</code>, <code>first_edge</code>: of the open burst</li>
+    </ul></div>
+    <div class="card"><h4 class="mono">burst_action_t (output)</h4><ul>
+      <li><code>begin</code> + <code>start</code>, <code>first_edge</code>: open a file from <code>start</code></li>
+      <li><code>write</code> + <code>write_from</code>, <code>write_to</code>: append this range</li>
+      <li><code>end</code> + <code>end_at</code>: close, keeping samples before <code>end_at</code></li>
+    </ul><p>Several can be set at once: a short burst can begin and end in one chunk.</p></div>
+  </div>
+<pre><span class="c">// burst_feed(b, n, changed, first_change, last_change, &amp;out)</span>
+base = b-&gt;total;  end = base + n;  b-&gt;total = end;
+if (changed) b-&gt;last_change = base + last_change;
+
+if (!b-&gt;recording) {
+    if (!changed) return;                     <span class="c">// quiet: nothing to do, caller keeps its pre-roll</span>
+    out-&gt;begin = true;
+    out-&gt;first_edge = base + first_change;    <span class="c">// when traffic actually arrived</span>
+    out-&gt;start = first_edge - pre_samples;    <span class="c">// clamped at 0; the caller clamps to its ring</span>
+    out-&gt;write = [start, end);
+    b-&gt;recording = true;
+} else {
+    out-&gt;write = [base, end);                 <span class="c">// burst open: keep everything</span>
+}
+if (end - b-&gt;last_change &gt;= gap_samples) {    <span class="c">// quiet for long enough</span>
+    out-&gt;end = true;
+    out-&gt;end_at = min(last_change + post_samples, end);
+    b-&gt;recording = false;
+}</pre>
+  <p>Notice that the machine writes the whole chunk and then asks the caller to cut the file back to <code>end_at</code>. That is cheaper than deciding sample by sample, and the cut is one <code>ftruncate()</code>. <code>burst_flush()</code> is called when capture stops: if a burst is open it returns where to cut it, so Ctrl-C never loses the last burst.</p>
+  <p><b>A worked example</b> at 1 MSa/s with the defaults (<code>pre</code> 10 ms = 10 000 samples, <code>gap</code> 100 ms = 100 000, <code>post</code> 50 ms = 50 000), chunks of 65 536 samples. Traffic starts at sample 300 000 and stops at 305 000.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>Chunk covers</th><th>Change in it</th><th>Action returned</th></tr></thead>
+    <tbody>
+      <tr><td>262 144 – 327 680</td><td>300 000 to 305 000</td><td><code>begin</code> start 290 000, first_edge 300 000; <code>write</code> 290 000 – 327 680. All of it is inside this chunk; the pre-roll ring is only needed when the edge lands in a chunk's first 10 000 samples</td></tr>
+      <tr><td>327 680 – 393 216</td><td>none</td><td><code>write</code> the chunk; quiet for 88 216 &lt; 100 000, stays open</td></tr>
+      <tr><td>393 216 – 458 752</td><td>none</td><td><code>write</code>; quiet 153 752 ≥ 100 000 ⇒ <code>end</code> at 355 000</td></tr>
+    </tbody>
+  </table></div>
+  <p>The file ends up holding samples 290 000 to 355 000: 10 ms of lead-in, the 5 ms of traffic and 50 ms of tail. It is truncated from 168 752 written samples to 65 000.</p>
+
+  <!-- ---------------- analyze ---------------- -->
+  <h3 id="c-analyze">analyze.c — checking a test signal</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">analyze.h</span><span class="tag">test_analyze.c</span></div>
+  <p><code>analyze_runs(samples, n, ch, expected, &amp;stats)</code> measures how long one channel stays at each level. It fills <code>run_stats_t</code>: <code>transitions</code>, <code>runs</code>, <code>min_run</code>, <code>max_run</code>, and <code>violations</code>, the runs whose length is not <code>expected</code>. The first and last runs are skipped because the capture cut them. <code>ratesweep</code> and <code>bitprobe</code> lock the generator to the capture clock so every run should be exactly the same length; any violation means a dropped or duplicated sample. This is how "0 violations in 200 M samples" in the findings report was measured.</p>
+
+  <!-- ---------------- srzip ---------------- -->
+  <h3 id="c-srzip">srzip.c — building the .sr file</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">srzip.h</span><span class="tag">test_srzip.c</span><span class="tag">libzip</span></div>
+  <p>Writes sigrok's session format version 2 with libzip. The archive holds <code>version</code> (the text <code>2</code>), <code>metadata</code> and <code>logic-1</code> (the samples).</p>
+<pre>[global]
+sigrok version=0.5.2
+
+[device 1]
+capturefile=logic-1
+total probes=8
+samplerate=1 MHz
+total analog=0
+probe1=GPIO2
+…
+probe8=GPIO9
+unitsize=1</pre>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>srzip_format_samplerate()</code></td><td>Writes the rate as sigrok does, with the largest unit that divides it exactly: <code>10 MHz</code>, <code>3 kHz</code>, <code>115200 Hz</code>. Round-tripping through sigrok depends on this.</td></tr>
+      <tr><td><code>srzip_build_metadata()</code></td><td>The INI text above. Channels are named <code>GPIO2</code> … so PulseView shows pin numbers; with no names it falls back to <code>D0</code> ….</td></tr>
+      <tr><td><code>add_member()</code>, <code>open_sr()</code>, <code>close_sr()</code> (static)</td><td>Add a buffer as a zip member; create the archive with <code>version</code> and <code>metadata</code>; write it out. libzip only writes at <code>zip_close()</code>, so the buffers must stay alive until then.</td></tr>
+      <tr><td><code>srzip_write()</code></td><td>Samples already in RAM become <code>logic-1</code>. Used by the buffered <code>--out</code> path in <code>main.c</code>.</td></tr>
+      <tr><td><code>srzip_write_file()</code></td><td><code>logic-1</code> comes from a payload file through <code>zip_source_file()</code>, streamed from disk at <code>zip_close()</code>, so a 4 GB capture never sits in RAM.</td></tr>
+    </tbody>
+  </table></div>
+
+  <!-- ---------------- srwriter ---------------- -->
+  <h3 id="c-srwriter">srwriter.c — writing while capturing</h3>
+  <div class="modmeta"><span class="tag">pi5la_core</span><span class="tag">srwriter.h</span><span class="tag">test_srwriter.c</span></div>
+  <p>A zip can't be appended to as you go, so <code>srwriter_t</code> (<code>fd</code>, <code>out_path</code>, <code>payload_path</code>, <code>samples</code>) writes raw sample bytes to <code>&lt;out&gt;.logic</code> and builds the zip at the end (D-08).</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>srwriter_open(w, "burst-0007.sr")</code></td><td>Creates <code>burst-0007.sr.logic</code> and remembers both paths.</td></tr>
+      <tr><td><code>srwriter_write()</code></td><td>Plain <code>write(2)</code> in a loop: retries on <code>EINTR</code> and partial writes, fails on anything else.</td></tr>
+      <tr><td><code>srwriter_truncate(w, n)</code></td><td><code>ftruncate()</code> the payload to <code>n</code> samples. How trailing idle is removed.</td></tr>
+      <tr><td><code>srwriter_finish()</code></td><td>Closes the payload, calls <code>srzip_write_file()</code>, deletes the payload. The <code>.sr</code> exists only from this moment.</td></tr>
+      <tr><td><code>srwriter_abort()</code></td><td>Deletes the payload without making a <code>.sr</code>. Used after a disk error, when the data can't be trusted.</td></tr>
+    </tbody>
+  </table></div>
+
+  <!-- ---------------- rp1_ioctl / fdebug / dmacyclic ---------------- -->
+  <h3 id="c-ioctl">rp1_ioctl.h, fdebug.c, dmacyclic.c — the only code that talks to the kernel directly</h3>
+  <div class="modmeta"><span class="tag">pi5la_hw</span><span class="tag">no host test</span></div>
+  <p>Everything else in the hardware path goes through piolib. These three files issue four ioctls that piolib doesn't offer (cyclic DMA) or that crash it (register reads). <code>rp1_ioctl.h</code> copies the structures from the kernel's <code>include/uapi/misc/rp1_pio_if.h</code> (rpi-6.18.y) because piolib does not install that header. It is the only place the kernel ABI is written down: if the kernel changes it, this is the one file to update.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ioctl (type 102)</th><th>Nr</th><th>Argument struct</th><th>Used by</th><th>Sends to RP1</th></tr></thead>
+    <tbody>
+      <tr><td><code>RP1_PIO_IOC_SM_XFER_DATA32</code></td><td>2</td><td><code>{ sm, dir, data_bytes, data }</code></td><td><code>dmacyclic_read()</code></td><td>Block until the next ring period is full, copy it to <code>data</code></td></tr>
+      <tr><td><code>RP1_PIO_IOC_SM_CONFIG_XFER_V2</code></td><td>4</td><td><code>{ sm, dir, flags, buf_size, buf_count }</code></td><td><code>dmacyclic_config()</code></td><td>Allocate <code>buf_count × buf_size</code> and start one cyclic DMA (<code>flags</code> = <code>DMA_CYCLE</code>)</td></tr>
+      <tr><td><code>RP1_PIO_IOC_READ_HW</code></td><td>8</td><td><code>{ addr, len, data }</code></td><td><code>fdebug_read()</code></td><td>Read a register at an RP1 bus address</td></tr>
+      <tr><td><code>RP1_PIO_IOC_WRITE_HW</code></td><td>9</td><td><code>{ addr, len, data }</code></td><td><code>fdebug_clear()</code></td><td>Write a register</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>dmacyclic.c</b> is two functions of one ioctl each. Two details matter. The same file descriptor must be used for config and reads, because the kernel tracks the DMA claim per open file. And a read that fails with <code>EOVERFLOW</code> means the DMA lapped the reader: the capture can't continue and the run ends with exit 2.</p>
+  <p><b>fdebug.c</b> opens its own <code>/dev/pio0</code> handle (<code>fdebug_open()</code>), which <code>capture.c</code> then also uses for DMA. FDEBUG at <code>0xf0000008</code> has four sticky bits per state machine:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Macro</th><th>Bit</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>FDEBUG_RXSTALL(sm)</code></td><td><code>sm</code></td><td>RX FIFO full, the SM stalled: <b>samples lost</b>. The one pi5la checks</td></tr>
+      <tr><td><code>FDEBUG_RXUNDER(sm)</code></td><td><code>8 + sm</code></td><td>RX FIFO read while empty</td></tr>
+      <tr><td><code>FDEBUG_TXOVER(sm)</code></td><td><code>16 + sm</code></td><td>TX FIFO written while full</td></tr>
+      <tr><td><code>FDEBUG_TXSTALL(sm)</code></td><td><code>24 + sm</code></td><td>SM stalled on an empty TX FIFO</td></tr>
+    </tbody>
+  </table></div>
+  <p>Bits are cleared by writing 1 to them. The layout comes from the RP2040 PIO and is assumed to carry over to RP1; <code>tools/fdebugtest</code> checks it on hardware by letting a 10 kSa/s capture fill its FIFO without reading it.</p>
+
+  <!-- ---------------- generator ---------------- -->
+  <h3 id="c-generator">generator.c — a test signal on GPIO 20</h3>
+  <div class="modmeta"><span class="tag">pi5la_hw</span><span class="tag">generator.h</span><span class="tag">sqwave.pio</span><span class="tag">sqwave_slow.pio</span></div>
+  <p><code>generator_t</code> holds the PIO, the state machine, the loaded program and its offset, the GPIO, <code>actual_hz</code>, and <code>slow</code> (which program runs).</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>generator_setup()</code> (static)</td><td>Claims a spare SM, loads the program, makes the pin an output, sets the divider. Shared by both programs.</td></tr>
+      <tr><td><code>generator_start(pio, gpio, hz, &amp;g)</code></td><td><code>sqwave</code> toggles the pin every SM cycle, so the SM must run at 2 × hz. If <code>clkdiv_for_hz(2 × hz)</code> succeeds, that is used (about 1.53 kHz to 100 MHz). Below that, <code>sqwave_slow</code> runs at divider 1 with a delay loop: each half period is N + 3 cycles, and N is pushed into the TX FIFO with <code>pio_sm_put_blocking()</code>.</td></tr>
+      <tr><td><code>generator_start_div(pio, gpio, div, &amp;g)</code></td><td>Starts <code>sqwave</code> with an exact divider. <code>ratesweep</code> and <code>bitprobe</code> use it to lock the generator to the capture clock: with capture divider d and generator divider half × d, every level lasts exactly <code>half</code> samples.</td></tr>
+      <tr><td><code>generator_stop()</code></td><td>Disables the SM, removes the program, frees the SM. Safe to call twice.</td></tr>
+    </tbody>
+  </table></div>
+
+  <!-- ---------------- capture ---------------- -->
+  <h3 id="c-capture">capture.c — PIO set-up and the read loops</h3>
+  <div class="modmeta"><span class="tag">pi5la_hw</span><span class="tag">capture.h</span><span class="tag">piolib</span><span class="tag">la8.pio.h</span></div>
+  <p>The heart of the hardware path. Its public interface is small: a config struct, two ways to run, and two result structs.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th><code>capture_config_t</code> field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>base_gpio</code>, <code>channels</code></td><td>First pin (default 2) and 1, 2, 4 or 8 consecutive pins</td></tr>
+      <tr><td><code>div</code></td><td>Clock divider from <code>clkdiv_for_hz()</code></td></tr>
+      <tr><td><code>samples</code></td><td>How many to take; <code>capture_run()</code> only</td></tr>
+      <tr><td><code>mode</code></td><td><code>CAPTURE_DMA</code> or <code>CAPTURE_NAIVE</code></td></tr>
+      <tr><td><code>trig</code>, <code>trig_pin</code></td><td>Trigger, relative to <code>base_gpio</code></td></tr>
+      <tr><td><code>dma_buf_bytes</code></td><td>Ring period size; a multiple of 4</td></tr>
+      <tr><td><code>stop</code></td><td>Pointer to <code>g_stop</code>, set by the signal handler. Checked after each period</td></tr>
+    </tbody>
+  </table></div>
+  <p>Inside, <code>capture_hw_t</code> bundles what one run claims from the hardware: the built program (<code>lp</code>), piolib's view of it (<code>program</code>), where it was loaded (<code>offset</code>), the state machine (<code>sm</code>) and the <code>/dev/pio0</code> handle (<code>fd</code>).</p>
+  <p><b><code>capture_hw_setup()</code></b> does everything except start sampling, in this order, undoing each step if a later one fails:</p>
+  <ol class="steps">
+    <li><div>Validate channels, pin range (GPIO 0 to 27) and DMA size.</div></li>
+    <li><div><code>capture_selftest_programs()</code>: build the 8-channel programs with and without a <code>high:0</code> trigger and compare length, wrap points and every opcode with the pioasm headers <code>la8.pio.h</code> and <code>la8_trig.pio.h</code>. A mismatch stops the run (constraint 7).</div></li>
+    <li><div><code>la_build_program()</code> for the real channel count and trigger.</div></li>
+    <li><div><code>fdebug_open()</code>, <code>pio_claim_unused_sm()</code>, <code>pio_add_program()</code>.</div></li>
+    <li><div><code>dmacyclic_config()</code>: the ring is set up and running <b>before</b> the SM is enabled, so no word can arrive without a place to go.</div></li>
+    <li><div>Pins as PIO inputs; then the SM config: wrap points, <code>in</code> base, <code>sm_config_set_in_shift(&amp;c, true, true, 32)</code> (shift right, autopush, 32 bits), <code>PIO_FIFO_JOIN_RX</code> (8-entry RX FIFO), the divider. <code>pio_sm_init()</code> leaves it disabled.</div></li>
+    <li><div><code>take_rxstall()</code> once, to clear a stall bit left by an earlier run.</div></li>
+  </ol>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>take_rxstall(fd, sm)</code> (static)</td><td>Reads FDEBUG; if RXSTALL is set, clears it and returns 1. Called once per DMA period, so a stall is caught within one period.</td></tr>
+      <tr><td><code>capture_stream(pio, cfg, sink, ctx, &amp;res)</code></td><td>The streaming loop used by <code>--out</code>, <code>--monitor</code> and <code>--stream</code>. Enables the SM, records <code>start_realtime_ns</code>, then per period: <code>dmacyclic_read()</code>, record <code>period_realtime_ns</code>, <code>take_rxstall()</code>, call <code>sink()</code>. Stops on <code>g_stop</code>, on a non-zero sink return, or on <code>EOVERFLOW</code>. The result struct is filled <b>during</b> the run so the sink can read the two timestamps.</td></tr>
+      <tr><td><code>capture_run(pio, cfg, &amp;res)</code></td><td>Fixed-length capture into RAM for <code>--raw</code>, <code>--mode naive</code> and the tools. Allocates <code>samples / spw</code> words, rounded up to whole periods because DMA always delivers whole periods.</td></tr>
+      <tr><td><code>run_dma()</code> (static)</td><td>Reads periods into that buffer until enough bytes arrived; counts stalls; times the run. <code>steady_bytes</code> / <code>steady_s</code> skip the first period, which includes start-up.</td></tr>
+      <tr><td><code>run_naive()</code> (static)</td><td>One <code>pio_sm_get_blocking()</code> per word. Kept as the slow M2 baseline; don't fix it (constraint 1).</td></tr>
+      <tr><td><code>finish_estimate()</code> (static)</td><td>Expected samples (rate × time) minus samples received. Only informational: it includes scheduling jitter, so it never fails a run (D-17).</td></tr>
+      <tr><td><code>capture_hw_teardown()</code> (static)</td><td>Disable the SM, remove the program, unclaim the SM, close the handle.</td></tr>
+      <tr><td><code>capture_result_free()</code></td><td>Frees <code>res-&gt;words</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The sink callback (<code>capture_sink_t</code>) is the seam between hardware and storage: <code>capture.c</code> never opens a file, and <code>record.c</code> never touches PIO. That is also what lets <code>test_record</code> drive <code>record.c</code> with fake periods on a laptop.</p>
+
+  <!-- ---------------- shipper ---------------- -->
+  <h3 id="c-shipper">shipper.c — settings and the forwarding process</h3>
+  <div class="modmeta"><span class="tag">pi5la_hw</span><span class="tag">shipper.h</span><span class="tag">test_record.c</span></div>
+  <p>Two jobs: reading <code>node.conf</code> from C, and running <code>sr2es</code> beside the capture. <code>shipper_t</code> holds <code>enabled</code>, the options, the resolved <code>script</code> path and <code>fluent_bit_url</code> (1024 bytes), the monitor <code>dir</code>, <code>base_gpio</code>, the running <code>child</code> pid (0 when none), and pointers to two counters in <code>record_stats_t</code>.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>node_conf_value(path, key, buf, size)</code></td><td>Parses a <code>node.conf</code>: <code>KEY=value</code> lines, <code>#</code> comments, optional quotes, <b>last line wins</b>, never executed. Returns 1 found, 0 not found, -1 too long.</td></tr>
+      <tr><td><code>node_conf_lookup(key, buf, size)</code></td><td>Finds the Node root from the binary's own location (<code>readlink("/proc/self/exe")</code>, then up until <code>node.conf.example</code>), then reads <code>&lt;root&gt;/node.conf</code>. The C twin of <code>find_node_root()</code> in Python. <code>main.c</code> uses it for <code>DUT_ID</code>.</td></tr>
+      <tr><td><code>resolve_fluent_bit_url()</code> (static)</td><td>Flag, then environment, then <code>node.conf</code>. An empty flag means "off".</td></tr>
+      <tr><td><code>shipper_url_is_usable(url)</code></td><td>http or https, a host, a port in range, no whitespace, credentials, query or fragment. One of the three copies of this rule.</td></tr>
+      <tr><td><code>resolve_script()</code> (static)</td><td><code>--sr2es PATH</code>, then <code>sr2es.py</code> or <code>sr2es</code> next to the binary, then <code>sr2es</code> on <code>PATH</code>.</td></tr>
+      <tr><td><code>shipper_init()</code></td><td>Runs once, before capture. A missing or bad URL prints <b>one warning</b> and disables forwarding: the capture still runs and bursts stay on disk. Only a <code>--sr2es</code> path that isn't executable is an error.</td></tr>
+      <tr><td><code>child_busy()</code> (static)</td><td><code>waitpid(WNOHANG)</code>: reaps a finished shipper and logs a non-zero exit. Never blocks.</td></tr>
+      <tr><td><code>spawn()</code> (static)</td><td>Builds <code>sr2es --ship DIR --protocol … --fluent-bit-url … --base-gpio … --channel … --baud …</code> and calls <code>posix_spawnp()</code>. <code>POSIX_SPAWN_SETSID</code> puts the child in its own session, so Ctrl-C on <code>pi5la</code> can't kill an HTTP request half way. <code>addclosefrom_np(3)</code> stops the child inheriting <code>/dev/pio0</code>.</td></tr>
+      <tr><td><code>shipper_notify()</code></td><td>Called by <code>burst_close()</code>. Busy: count it as deferred and return. Idle: spawn. Never waits.</td></tr>
+      <tr><td><code>shipper_finish()</code></td><td>At teardown: wait for the running child, then spawn one last sweep and wait for it, so the final burst is sent.</td></tr>
+    </tbody>
+  </table></div>
+
+  <!-- ---------------- record ---------------- -->
+  <h3 id="c-record">record.c — recording, bursts and timestamps</h3>
+  <div class="modmeta"><span class="tag">pi5la_hw</span><span class="tag">record.h</span><span class="tag">test_record.c</span></div>
+  <p>The largest module. It is the sink that <code>capture_stream()</code> calls, and it turns periods of packed words into files on disk. Public interface: <code>record_opts_t</code> (what to record; see chapter 05), <code>record_stats_t</code> (what happened), <code>record_run()</code> and <code>record_dut_id_is_valid()</code>.</p>
+  <p>All state for one run lives in one private struct, <code>rec_t</code>, passed to the sink as its context pointer:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Group</th><th>Fields</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td>Inputs</td><td><code>cfg</code>, <code>opts</code>, <code>stats</code></td><td>What to do, and where to count</td></tr>
+      <tr><td>Rate</td><td><code>spw</code>, <code>rate_hz</code>, <code>names</code></td><td>Samples per word, real rate, <code>GPIO2</code>… channel names</td></tr>
+      <tr><td>Time</td><td><code>t0_ns</code>, <code>sres</code>, <code>period_end_sample</code>, <code>period_end_ns</code>, <code>clock</code></td><td>The wall-clock anchors and the clock's state</td></tr>
+      <tr><td>Scan</td><td><code>buf</code>, <code>scan</code>, <code>last_change</code>, <code>silence_samples</code>, <code>waiting</code></td><td>The unpacked chunk, the idle scanner, silence timeout</td></tr>
+      <tr><td>Pre-roll</td><td><code>ring</code>, <code>ring_cap</code>, <code>ring_len</code></td><td>The newest <code>--pre</code> samples, for a burst's lead-in</td></tr>
+      <tr><td>File</td><td><code>w</code>, <code>file_open</code>, <code>file_start</code></td><td>The open <code>srwriter_t</code> and its first absolute sample</td></tr>
+      <tr><td>Bursts</td><td><code>burst</code>, <code>bursts[]</code>, <code>index_base</code>, <code>n_bursts</code>, <code>prev_burst_end</code></td><td>State machine; closed bursts for <code>index.json</code> (up to 100 000)</td></tr>
+      <tr><td>Open burst</td><td><code>cur_first_edge</code>, <code>cur_first_edge_ns</code>, <code>cur_edges</code>, <code>cur_mask</code>, <code>cur_level</code></td><td>What is known about the burst being written</td></tr>
+      <tr><td>Forwarding</td><td><code>ship</code></td><td>The <code>shipper_t</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <p><b>Timestamps: <code>sample_ns(r, sample)</code>.</b> Converts an absolute sample number to wall-clock nanoseconds.</p>
+<pre>if (no period has landed yet || sample &gt; period_end_sample)
+    return t0_ns + sample / rate × 1e9;                 <span class="c">// fallback: from the start anchor</span>
+back = (period_end_sample - sample) / rate × 1e9;
+return period_end_ns - back;                            <span class="c">// count back from the latest anchor</span></pre>
+  <p>The <code>sink()</code> refreshes <code>period_end_sample</code> and <code>period_end_ns</code> as each period arrives, and swaps <code>t0_ns</code> for <code>start_realtime_ns</code>, the moment the SM was enabled, since PIO and DMA set-up takes milliseconds. Every burst records <code>clock_drift_ns</code> (<code>write_clock_fields()</code>): how far the wall clock has moved from what the PIO crystal alone would predict.</p>
+
+  <p><b>The chunk loop: <code>process_chunk(r, words, n)</code>.</b> The sink splits each period into chunks of 16 384 words (65 536 samples at 8 channels, 33 ms at 2 MSa/s) and calls this for each, so bursts and timeouts react per chunk rather than per 4 MiB period. For one chunk:</p>
+  <ol class="steps">
+    <li><div>Unpack the words into <code>buf</code> (grown with <code>realloc</code> if needed).</div></li>
+    <li><div><code>idle_scan_range()</code>; if it changed, update <code>last_change</code> and <code>activity_seen</code>.</div></li>
+    <li><div><b>Monitor mode:</b> <code>burst_feed()</code>, then act on the result. On <code>begin</code>, stamp <code>cur_first_edge_ns = sample_ns(first_edge)</code> right now, while this period is the clock anchor, and <code>burst_open()</code>. On <code>write</code>, <code>file_write_range()</code> and <code>activity_scan()</code>. On <code>end</code>, <code>burst_close()</code>. While no file is open, <code>ring_append()</code> keeps the pre-roll fresh.</div></li>
+    <li><div><b>Silence timeout without monitor:</b> while <code>waiting</code>, only feed the ring; on the first change, open the file and write from <code>ring_cap</code> samples before it.</div></li>
+    <li><div><b>Continuous:</b> <code>file_write()</code> everything.</div></li>
+    <li><div>Return 1 (stop) if the silence timeout, <code>--samples</code> or <code>--max-size</code> was reached; -1 on a write error.</div></li>
+  </ol>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Helper (all static)</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>activity_scan()</code></td><td>XORs each sample with the previous one: any set bit adds that channel to <code>cur_mask</code> and counts one edge. Gives a raw burst its <code>edges</code> and <code>active_channels</code> with no decoder.</td></tr>
+      <tr><td><code>samples_for(s, rate)</code></td><td>Seconds to samples, rounded up.</td></tr>
+      <tr><td><code>ring_append()</code></td><td>Keeps only the newest <code>ring_cap</code> samples: <code>memmove</code> the tail down, <code>memcpy</code> the new ones in.</td></tr>
+      <tr><td><code>file_write_range(from, to)</code></td><td>Writes an absolute range. The part before this chunk's first sample comes from the ring, as much as it still holds.</td></tr>
+      <tr><td><code>file_close(keep_until)</code></td><td>Truncates to <code>keep_until</code>, then <code>srwriter_finish()</code> builds the <code>.sr</code>.</td></tr>
+      <tr><td><code>burst_open()</code></td><td>Opens <code>burst-NNNN.sr</code> with N = <code>index_base + n_bursts</code>.</td></tr>
+      <tr><td><code>burst_close()</code></td><td>The fixed order: close the <code>.sr</code>, fill a <code>burst_info_t</code>, <code>write_burst_meta()</code>, <code>write_index()</code>, <code>shipper_notify()</code> (constraint 12).</td></tr>
+      <tr><td><code>next_burst_index()</code></td><td>Reads the folder; returns the highest <code>burst-%u.sr</code> number + 1 (constraint 13).</td></tr>
+      <tr><td><code>write_burst_meta()</code>, <code>write_index()</code>, <code>write_meta()</code></td><td>The sidecar, the session index, and the <code>.meta.json</code> of a continuous <code>--out</code> capture. Written with <code>fprintf</code>; the DUT ID needs no escaping because <code>record_dut_id_is_valid()</code> allows only safe characters.</td></tr>
+      <tr><td><code>write_dut_id()</code>, <code>write_clock_fields()</code></td><td>Shared pieces: <code>dut_id</code> always (<code>""</code> when none, D-29); clock sync, max error, drift.</td></tr>
+      <tr><td><code>record_protocol()</code></td><td>The declared protocol, <code>raw</code> when none.</td></tr>
+    </tbody>
+  </table></div>
+  <p><b><code>record_run()</code></b> checks the DUT ID, fills <code>rec_t</code>, reads the clock state, names the channels, sets up the scanner, ring and burst machine, creates the monitor folder and resumes numbering, starts the shipper, and calls <code>capture_stream()</code>. Afterwards, a ring overflow or Ctrl-C still <b>finishes</b> the open file, because what was written is good. Only a write error (<code>r.failed</code>) aborts it. Then <code>shipper_finish()</code>.</p>
+
+  <!-- ---------------- main ---------------- -->
+  <h3 id="c-main">main.c — the command line</h3>
+  <div class="modmeta"><span class="tag">pi5la</span><span class="tag">integration tests</span></div>
+  <p><code>main()</code> is long but linear: parse, check, set up, dispatch to one of four paths, report, choose the exit code.</p>
+  <ol class="steps">
+    <li><div><b>Parse</b> with <code>getopt_long()</code> into <code>capture_config_t cfg</code> and <code>record_opts_t rec</code>. Defaults are macros at the top: <code>DEFAULT_GAP</code> 100ms, <code>DEFAULT_PRE</code> 10ms, <code>DEFAULT_POST</code> 50ms, <code>DEFAULT_MAX_SIZE</code> 4G, <code>DEFAULT_PROTOCOL</code> uart, <code>DEFAULT_BAUD</code> 115200, <code>EXIT_DROPPED</code> 2.</div></li>
+    <li><div><b>Check combinations</b> before touching hardware: <code>--stream</code> refuses file options and a terminal on stdout; <code>--fluent-bit-url</code> needs <code>--monitor</code>; a trigger channel must be captured; the generator pin must not overlap the capture pins; a fractional divider prints a jitter note; an unsynchronised clock prints a warning.</div></li>
+    <li><div><code>resolve_dut_id()</code>: flag, environment, <code>node.conf</code>; an empty flag means none. <code>check_dev_pio()</code> gives a useful message when the driver or permissions are missing.</div></li>
+    <li><div><b>Signals:</b> <code>SIGINT</code> and <code>SIGTERM</code> set <code>g_stop</code>, a <code>volatile sig_atomic_t</code>; nothing else happens in the handler. <code>SIGPIPE</code> is ignored so a closed <code>sigrok-cli</code> shows up as <code>EPIPE</code> instead of killing <code>pi5la</code>.</div></li>
+    <li><div><code>pio_open(0)</code>, then start the generator if <code>--generator</code> was given.</div></li>
+    <li><div><b>Dispatch:</b> <code>--generator-only</code> waits in <code>pause()</code>; <code>--stream</code> runs <code>capture_stream()</code> with <code>stream_sink()</code>, which unpacks and writes to stdout; <code>--out</code> / <code>--monitor</code> run <code>record_run()</code>; <code>--raw</code> or <code>--mode naive</code> (<code>buffered</code>) run <code>capture_run()</code>, then <code>write_raw()</code> or <code>srzip_write()</code>.</div></li>
+    <li><div><b>Report</b> with <code>report()</code> or <code>report_stream()</code> on stderr, and <b>exit</b>: 2 if any stall or overflow, 1 on error, 0 otherwise. All cleanup is at the single <code>out:</code> label.</div></li>
+  </ol>
+
+  <!-- ---------------- tools ---------------- -->
+  <h3 id="c-tools">The tools in tools/</h3>
+  <p>Each tool is a separate executable linked against both libraries. They measure the hardware rather than capture traffic, and each one produced a number in the findings report.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Tool</th><th>Milestone</th><th>How it works</th></tr></thead>
+    <tbody>
+      <tr><td><code>bitprobe</code></td><td>M4</td><td>Locks the generator to the capture clock with a 49-sample half period. 49 is odd and larger than any samples-per-word count, so edges walk through every slot, and each word holds at most one edge. Watching which word bits toggle, and in what order, gives the slot and channel map. <code>--map</code> probes each channel in turn and prints the table for <code>unpack.c</code>; <code>--verify CH</code> checks the compiled map against a live signal.</td></tr>
+      <tr><td><code>ratesweep</code></td><td>M5</td><td>For each channel count and integer divider, locks the generator so every level lasts exactly <code>half</code> samples, captures, and runs <code>analyze_runs()</code>. Prints CSV: <code>ok</code>, <code>violations</code> or <code>nosignal</code> (check the jumper). Fractional dividers are skipped on purpose: their jitter would look like violations.</td></tr>
+      <tr><td><code>fdebugtest</code></td><td>M2</td><td>Runs <code>in pins, 8</code> at 10 kSa/s and never reads the FIFO, so it fills in a few milliseconds and the SM stalls. Prints PASS if FDEBUG shows RXSTALL and writing 1 clears it. No wiring needed.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="why">
+    <div class="why-head"><strong>Patterns to copy when you add C code</strong></div>
+    <ul>
+      <li>Put decisions in pure functions (<code>burst_feed</code>, <code>idle_scan_range</code>, <code>la_build_program</code>) and keep I/O in thin wrappers. The pure part goes in <code>pi5la_core</code> with a unit test.</li>
+      <li>Count in absolute sample numbers and integer nanoseconds. Convert at the edges.</li>
+      <li>Return <code>0</code> / <code>-1</code> and print <code>"module: what failed: strerror(errno)"</code>. Undo partial set-up in reverse order on failure.</li>
+      <li>Hardware-facing code checks its own assumptions at run time (the program self-check, the stale RXSTALL clear) instead of trusting a datasheet.</li>
+      <li>Every public declaration in a <code>.h</code> gets a <code>/** */</code> doc comment, or <code>docs.sh build</code> fails.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ===================================================== 08 -->
+<section class="chapter" id="exporter">
+  <div class="chapter-head"><span class="eyebrow">08</span><h2>The exporter, sr2es.py</h2></div>
+  <p><code>node/exporter/sr2es.py</code> is one standard-library Python file, so the Pi needs no pip packages. It turns a capture into event documents and sends them to Fluent Bit on Core. Read its module docstring first: it lists every field.</p>
+
+  <h3>From burst to events</h3>
+  <ol class="steps">
+    <li><div><b>Find work.</b> <code>pending_bursts()</code> reads the folder. A <code>.sr</code> with a sidecar not marked <code>shipped</code> needs decoding. A <code>.ndjson</code> with no <code>.sr</code> is a decode that succeeded and a forward that failed. A <code>.sr</code> with no sidecar is still being written, so it is skipped.</div></li>
+    <li><div><b>Lock it.</b> <code>take_lock()</code> creates <code>burst-NNNN.sr.lock</code> with <code>O_EXCL</code>, so two shippers never send the same burst. A lock older than 600 s was left by a dead shipper and is taken over.</div></li>
+    <li><div><b>Decode.</b> For UART, <code>sigrok-cli</code> decodes the channel at the sidecar's baud. Bytes are grouped into messages wherever the line is idle for more than 10 byte times (<code>group_messages</code>, 10 bits per byte).</div></li>
+    <li><div><b>Build documents.</b> One per message, timestamped at the message's first bit, with a stable <code>psf.event_id</code>.</div></li>
+    <li><div><b>Write <code>.ndjson</code>.</b> Written to a temporary file, <code>fsync</code>ed, renamed, then the folder is synced. A power cut can never leave a half file that looks complete.</div></li>
+    <li><div><b>Write the preview.</b> <code>burst-NNNN.sr.preview.json</code>: the first 256 decoded bytes for the test page. A failure here never fails the burst <span class="tag">D-31</span>.</div></li>
+    <li><div><b>Forward.</b> One JSON array per HTTP request (next section).</div></li>
+    <li><div><b>Mark shipped.</b> Only when every request got a 2xx. The sidecar gets <code>shipped: true</code> and stays as a tombstone; the <code>.sr</code> and <code>.ndjson</code> are deleted. A <code>raw</code> burst keeps its <code>.sr</code>, because its document holds no payload and the file is the only copy of the waveform.</div></li>
+  </ol>
+
+  <h3>Anatomy of an event</h3>
+  <p>Core stores events in the Elasticsearch index <code>wiresploit-event</code>, whose mapping is <code>dynamic: strict</code>: any top-level field it does not list is rejected with <code>strict_dynamic_mapping_exception</code>. So the top-level shape is fixed, in this order:</p>
+<pre class="json">{
+  <span class="k">"timestamp"</span>:    "2026-09-21T11:25:20.123456789Z", <span class="c">// UTC, 9 fractional digits</span>
+  <span class="k">"node_id"</span>:      "wiresploit-node",   <span class="c">// NODE_NAME</span>
+  <span class="k">"session_id"</span>:   "mon-20260921-112520", <span class="c">// from the folder name only</span>
+  <span class="k">"dut_id"</span>:       "router-a1",         <span class="c">// left out when empty</span>
+  <span class="k">"event_type"</span>:   "onboard",
+  <span class="k">"protocol"</span>:     "UART",
+  <span class="k">"duration"</span>:     868055,              <span class="c">// ns, first bit to last</span>
+  <span class="k">"length_bytes"</span>: 10,
+  <span class="k">"payload_hex"</span>:  "48692074686572650d0a", <span class="c">// "Hi there\r\n", UART only</span>
+  <span class="k">"psf"</span>: {                             <span class="c">// flat: core fields, then the protocol's</span>
+    <span class="k">"channel"</span>: 0, <span class="k">"gpio"</span>: 2, <span class="k">"port"</span>: "ch0", <span class="k">"file"</span>: "burst-0007.sr",
+    <span class="k">"first_edge_time_ns"</span>: …, <span class="k">"clock_synchronised"</span>: …, <span class="k">"clock_max_error_us"</span>: …,
+    <span class="k">"uart_type"</span>: "TTL-3V3", <span class="k">"baud_rate"</span>: 115200, <span class="k">"data_bits"</span>: 8,
+    <span class="k">"parity"</span>: "none", <span class="k">"stop_bits"</span>: 1,
+    <span class="k">"event_id"</span>: "<span class="v">sha256 of everything above</span>"  <span class="c">// always last</span>
+  }
+}</pre>
+  <p class="muted">Example values. The field order and names come from the <code>sr2es.py</code> docstring and <code>CORE_FIELDS</code>.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why a flat psf</strong><span class="tag">D-16</span></div>
+    <p><code>psf</code> is a flattened field in Core's index, so keys inside it need no mapping change. Keeping it flat gives every protocol the same shape and keeps queries simple. Because a protocol's fields sit beside the core fields, one could silently overwrite another; an import-time <code>assert</code> in <code>sr2es.py</code> stops any protocol from shadowing a <code>CORE_FIELDS</code> name.</p>
+  </div>
+  <div class="why">
+    <div class="why-head"><strong>Why event_id lives inside psf, and why it must stay stable</strong><span class="tag">D-29</span></div>
+    <p><code>psf.event_id</code> is the SHA-256 of the canonical document without the ID itself. The same capture always gives the same ID. Core's Fluent Bit lets Elasticsearch generate each <code>_id</code>, so a burst sent twice is stored twice; the shared <code>psf.event_id</code> is how Core finds the copies. That is also why <code>pi5la</code> always writes <code>dut_id</code> in the sidecar, even as <code>""</code>, and why the sidecar's value wins: a resend after someone sets <code>DUT_ID</code> must not gain a <code>dut_id</code>, or its ID would change. An older event file with a top-level <code>event_id</code> is converted on read by <code>stamp_event_id()</code>.</p>
+  </div>
+
+  <h3>Forwarding to Fluent Bit</h3>
+  <ul>
+    <li><b>Batching</b> <span class="tag">D-27</span>: a burst's events go as one compact JSON array per request. Fluent Bit's HTTP input makes one record of each element. Only when an array would pass <code>FLUENT_BIT_MAX_REQUEST_BYTES</code> (512 KiB, half the input's 1 MiB buffer) is it split, in event order. An event is never split.</li>
+    <li><b>Retry</b>: 3 attempts per request with exponential backoff from 0.5 s, for connection errors and HTTP 408, 425, 429 and 5xx, with a 15 s timeout. Redirects are refused.</li>
+    <li><b>All or nothing</b>: if any request of a burst fails for good, the burst keeps its <code>.sr</code> and <code>.ndjson</code> and the whole burst is sent again later.</li>
+    <li><b>URL</b> <span class="tag">D-28</span>: <code>FLUENT_BIT_URL</code> has no default; with none set, bursts stay on disk. Any path is accepted, <code>/</code> included; the path only sets the Fluent Bit tag, and routing is Core's job.</li>
+  </ul>
+  <div class="why">
+    <div class="why-head"><strong>Why no Elasticsearch on the Node</strong><span class="tag">D-26</span><span class="tag">D-30</span></div>
+    <p>A Pi on a test bench should hold no database credentials. Fluent Bit on the Core PC has a persistent queue and unlimited retries, so durable buffering lives in one place. The Node's job ends at a 2xx from Fluent Bit. Core's Fluent Bit and Elasticsearch are owned by the Core team and are not in this repo; what the Node relies on is in the capture guide, "What Core expects".</p>
+  </div>
+  <div class="critical">
+    <p class="eyebrow">Change together</p>
+    <p>Two validation rules are copied in several languages on purpose, so each program can refuse bad input on its own. Change every copy in the same commit.</p>
+    <ul>
+      <li><b>Fluent Bit URL</b> (http or https, a host, no whitespace, credentials, query or fragment): <code>validate_fluent_bit_url</code> in <code>sr2es.py</code>, <code>shipper_url_is_usable</code> in <code>shipper.c</code>, <code>url_is_usable</code> in <code>web_ui/args.py</code>.</li>
+      <li><b>DUT ID</b> (1 to 64 of <code>[A-Za-z0-9._:-]</code>): <code>record_dut_id_is_valid</code> in <code>record.c</code>, <code>valid_dut_id</code> in <code>sr2es.py</code>, <code>DUT_ID_RE</code> in <code>web_ui/args.py</code>, <code>is_dut_id</code> in <code>setup_pi.sh</code>.</li>
+    </ul>
+  </div>
+
+  <h3>Files of one burst over its life</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Moment</th><th><code>.sr</code></th><th><code>.meta.json</code></th><th><code>.ndjson</code></th><th><code>.preview.json</code></th></tr></thead>
+    <tbody>
+      <tr><td>Burst recording</td><td>growing</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td>Burst closed</td><td>final</td><td>written</td><td>—</td><td>—</td></tr>
+      <tr><td>Decoded</td><td>kept</td><td>kept</td><td>written</td><td>written</td></tr>
+      <tr><td>Forward failed</td><td>kept</td><td>kept</td><td>kept, retried</td><td>kept</td></tr>
+      <tr><td>Accepted (2xx)</td><td>deleted (raw: kept)</td><td><code>shipped: true</code></td><td>deleted</td><td>kept</td></tr>
+    </tbody>
+  </table></div>
+  <p>Each accepted burst is also appended to <code>shipped.ndjson</code> in the session folder, an audit trail.</p>
+</section>
+
+<!-- ===================================================== 09 -->
+<section class="chapter" id="webui">
+  <div class="chapter-head"><span class="eyebrow">09</span><h2>The monitor test page</h2></div>
+  <p><code>node/capture/tools/web_ui/</code> is a small Flask app for bench work and demonstrations. It starts <code>pi5la --monitor</code> as a subprocess, streams its output to the browser, and shows a session's bursts on a timeline with their decoded bytes.</p>
+  <div class="grid-2">
+    <div class="card"><h4>app.py</h4><p><code>create_app(runner, config)</code> builds the Flask app; the runner is injected so tests run without a Pi. Routes include <code>POST /api/capture</code>, <code>POST /api/stop</code>, <code>GET /api/events</code>, <code>GET /api/sessions/&lt;name&gt;</code> and the burst preview route.</p></div>
+    <div class="card"><h4>args.py</h4><p>Pure functions that turn the form into a <code>pi5la</code> command line and validate every field. All validation is here so it can be unit tested.</p></div>
+  </div>
+  <p>Watch for two lists with similar names in <code>args.py</code>. <code>PROTOCOLS</code> (uart, i2c, spi) picks a <b>sigrok decoder</b> for viewing a burst. <code>SHIP_PROTOCOLS</code> (uart, raw) must match <code>sr2es.py</code> and decides what a <b>forwarded event</b> looks like.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why it is "only" a test page</strong><span class="tag">D-19</span><span class="tag">D-31</span></div>
+    <p>Real capture commands will come from Core's web application. Building product features here would duplicate Core. The page has no authentication, so bind it to <code>127.0.0.1</code> unless the network is trusted. It follows the design system and carries its own copy of the brand fonts and logos, so it makes no external request on an air-gapped bench. Read <code>docs/02_Engineering/02_Design_System.md</code> before changing its look.</p>
+  </div>
+</section>
+
+<!-- ===================================================== 10 -->
+<section class="chapter" id="settings">
+  <div class="chapter-head"><span class="eyebrow">10</span><h2>Settings and paths</h2></div>
+  <p>The same code runs in the repo, in the container and on any Pi, from any folder. Two rules make that work.</p>
+
+  <h3>1. Find the Node root by walking up</h3>
+  <p>Every program finds its files by walking up from its own location until it sees <code>node.conf.example</code>. That folder is the <b>Node root</b>: <code>node/</code> in the repo, <code>&lt;install_dir&gt;</code> on a Pi. Python uses <code>find_node_root()</code> in <code>node/lib/node_config.py</code>; shell scripts use <code>scripts/lib/config.sh</code>. Relative paths in settings resolve against the root, never against <code>~</code>.</p>
+
+  <h3>2. One settings file, plus overrides</h3>
+  <p><code>&lt;root&gt;/node.conf</code> holds every per-machine setting as plain <code>KEY=value</code> lines. It is <b>parsed, never executed</b>, so C, Python and shell read it the same way, and the last line for a key wins in all three. It is gitignored and kept at mode 600. Copy it from <code>node.conf.example</code>, which documents every key.</p>
+  <div class="ladder" aria-label="Setting precedence, highest first">
+    <div><span>1</span><span>Command-line flag</span><span>--fluent-bit-url URL</span></div>
+    <div><span>2</span><span>Environment variable</span><span>FLUENT_BIT_URL=…</span></div>
+    <div><span>3</span><span>node.conf in the Node root</span><span>FLUENT_BIT_URL=…</span></div>
+    <div><span>4</span><span>Built-in default</span><span>DEFAULTS in node_config.py</span></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Key</th><th>Default</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>NODE_NAME</code></td><td><code>wiresploit-node</code></td><td>Sent as every event's <code>node_id</code></td></tr>
+      <tr><td><code>DUT_ID</code></td><td>empty</td><td>Sent as <code>dut_id</code>; empty means no field</td></tr>
+      <tr><td><code>FLUENT_BIT_URL</code></td><td>empty</td><td>Fluent Bit HTTP input on Core; empty keeps bursts local</td></tr>
+      <tr><td><code>PI5LA_BIN</code></td><td>empty</td><td><code>bin/pi5la</code> or <code>capture/build/pi5la</code>, whichever exists</td></tr>
+      <tr><td><code>SIGROK_CLI</code></td><td><code>sigrok-cli</code></td><td>Decoder command</td></tr>
+      <tr><td><code>CAPTURES_DIR</code></td><td><code>captures</code></td><td>Where captures go, relative to the root</td></tr>
+      <tr><td><code>WEB_UI_HOST</code>, <code>WEB_UI_PORT</code></td><td><code>0.0.0.0</code>, <code>9090</code></td><td>Test page address</td></tr>
+    </tbody>
+  </table></div>
+  <p>An empty flag such as <code>--fluent-bit-url=</code> or <code>--dut-id=</code> means "none for this run", even when the setting is configured. The test page passes <code>--fluent-bit-url=</code> when its forwarding switch is off.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why no home-folder paths</strong><span class="tag">D-20</span></div>
+    <p>The old defaults pointed at a build folder and a captures folder in one person's home directory, so they worked for one person. Never write <code>~</code>, a home path, an IP address or a host name in code, scripts or docs. Write <code>&lt;install_dir&gt;</code>, <code>&lt;pi-host&gt;</code> and repo-relative paths.</p>
+  </div>
+</section>
+
+<!-- ===================================================== 11 -->
+<section class="chapter" id="build">
+  <div class="chapter-head"><span class="eyebrow">11</span><h2>Build and tooling</h2></div>
+
+  <h3>The dev container</h3>
+  <p><code>node/docker/Dockerfile</code> builds an x86 image of <b>Debian Trixie</b>, the Pi's release, with the arm64 cross compiler and arm64 libraries. <code>pioasm</code> is built natively because it runs at build time; piolib is cross-built and linked statically, so the Pi needs only libzip. The upstream commits are pinned with <code>ARG</code>s for repeatable builds.</p>
+  <div class="why">
+    <div class="why-head"><strong>Why cross-compile in a container</strong><span class="tag">D-21</span></div>
+    <p>Anyone can build, test and ship to a Pi from a laptop. QEMU emulation was about 10 times slower, and building on each Pi made results depend on that Pi. The release must match: binaries built on Bookworm failed on the Trixie Pi with <code>libzip.so.4 =&gt; not found</code>, which is why the default became Trixie.</p>
+  </div>
+
+  <h3>CMake targets</h3>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 720 250" role="img" aria-labelledby="cmake-t">
+        <title id="cmake-t">CMake targets: host-safe core library, hardware library, executables and tests</title>
+        <rect x="10" y="20" width="200" height="78" rx="6" class="box-strong"/>
+        <text x="24" y="44" font-size="14" font-weight="700" class="t-mono">pi5la_core</text>
+        <text x="24" y="64" font-size="12" class="t-muted">analyze burst idle srwriter</text>
+        <text x="24" y="82" font-size="12" class="t-muted">progbuild srzip unpack util</text>
+        <rect x="10" y="150" width="200" height="78" rx="6" class="box"/>
+        <text x="24" y="174" font-size="14" font-weight="700" class="t-mono">pioasm</text>
+        <text x="24" y="194" font-size="12" class="t-muted">la8 la8_trig sqwave</text>
+        <text x="24" y="212" font-size="12" class="t-muted">sqwave_slow → headers</text>
+        <rect x="270" y="85" width="200" height="78" rx="6" class="box"/>
+        <text x="284" y="109" font-size="14" font-weight="700" class="t-mono">pi5la_hw <tspan font-size="11" font-weight="500" class="t-muted">+ piolib</tspan></text>
+        <text x="284" y="129" font-size="12" class="t-muted">capture dmacyclic record</text>
+        <text x="284" y="147" font-size="12" class="t-muted">shipper fdebug generator</text>
+        <rect x="530" y="20" width="180" height="40" rx="6" class="box"/>
+        <text x="544" y="45" font-size="13" class="t-mono">unit tests (host)</text>
+        <rect x="530" y="105" width="180" height="40" rx="6" class="box-strong"/>
+        <text x="544" y="130" font-size="13" class="t-mono">pi5la</text>
+        <rect x="530" y="160" width="180" height="58" rx="6" class="box"/>
+        <text x="544" y="184" font-size="13" class="t-mono">ratesweep bitprobe</text>
+        <text x="544" y="204" font-size="13" class="t-mono">fdebugtest</text>
+        <line x1="210" y1="40" x2="528" y2="40" class="ln" marker-end="url(#ah)"/>
+        <line x1="210" y1="80" x2="268" y2="110" class="ln" marker-end="url(#ah)"/>
+        <line x1="210" y1="190" x2="268" y2="145" class="ln" marker-end="url(#ah)"/>
+        <line x1="470" y1="120" x2="528" y2="124" class="ln" marker-end="url(#ah)"/>
+        <line x1="470" y1="140" x2="528" y2="180" class="ln" marker-end="url(#ah)"/>
+        <text x="360" y="225" font-size="11" text-anchor="middle" class="t-muted">needs piolib + pioasm: Pi or container only</text>
+        <text x="370" y="32" font-size="11" text-anchor="middle" class="t-muted">builds anywhere: -DPI5LA_TESTS_ONLY=ON</text>
+      </svg>
+    </div>
+    <figcaption><b>Two libraries.</b> Logic that needs no hardware goes in <code>pi5la_core</code> and gets a host unit test. <code>test_record</code> is the exception that proves the rule: it builds <code>record.c</code> and <code>shipper.c</code> against <code>tests/unit/stubs/piolib.h</code>.</figcaption>
+  </figure>
+  <p>The build copies <code>exporter/sr2es.py</code> and <code>tools/uart-listen.sh</code> next to the binaries, and the install step names them <code>sr2es</code> and <code>uart-listen</code>. Flags: C11 built as <b>gnu11</b> (piolib uses GNU statement expressions), clean under <code>-Wall -Wextra</code>. CMake 3.16 or newer, <code>libzip-dev</code>, <code>python3</code>.</p>
+
+  <h3>Scripts</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Script</th><th>Runs on</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>test.sh [unit|integration|all]</code></td><td>container or host</td><td>Runs the tests. <code>all</code> is the merge gate</td></tr>
+      <tr><td><code>build_pi.sh</code></td><td>container</td><td>Cross-compiles into <code>capture/build-arm64/</code>, checks the result is ARM aarch64</td></tr>
+      <tr><td><code>deploy_to_pi.sh</code></td><td>container or host</td><td>rsync over ssh; asks for <code>&lt;pi-host&gt;</code>, user and <code>&lt;install_dir&gt;</code> once and saves them in the gitignored <code>node/.deploy.conf</code>; <code>--dry-run</code></td></tr>
+      <tr><td><code>setup_pi.sh</code></td><td>the Pi</td><td>Installs packages after asking, checks <code>/dev/pio0</code> and the <code>gpio</code> group, writes <code>node.conf</code> through dialogs; <code>--check</code>, <code>--config FILE</code></td></tr>
+      <tr><td><code>docs.sh [build|serve]</code></td><td>container or host</td><td>MkDocs site with the generated code reference</td></tr>
+      <tr><td><code>setup_host.sh [--check]</code></td><td>laptop</td><td>The container's packages without Docker, plus <code>.venv/</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Every script starts with <code>set -euo pipefail</code>, finds the repo from its own location, takes <code>--help</code>, and never runs <code>sudo</code> without asking. <code>setup_pi.sh</code> installs and configures but never builds <span class="tag">D-22</span>.</p>
+  <p>The typical loop from laptop to Pi:</p>
+<pre>node/scripts/test.sh all
+node/scripts/build_pi.sh
+node/scripts/deploy_to_pi.sh
+ssh &lt;pi-host&gt; &lt;install_dir&gt;/scripts/setup_pi.sh --check</pre>
+
+  <h3>The code reference</h3>
+  <p><code>docs.sh build</code> generates Node › Reference on the docs site: the C API from the <code>/** */</code> comments in <code>capture/src/*.h</code> (Doxygen and mkdoxy), and the Python API from the docstrings of <code>sr2es.py</code>, <code>web_ui/args.py</code> and <code>lib/node_config.py</code> (mkdocstrings). <b>The build fails on any Doxygen warning</b>, so every public declaration in a header needs a doc comment.</p>
+</section>
+
+<!-- ===================================================== 12 -->
+<section class="chapter" id="testing">
+  <div class="chapter-head"><span class="eyebrow">12</span><h2>Testing</h2></div>
+  <p>Three levels. The first two need no Pi and run on every merge. The third needs the hardware.</p>
+  <div class="grid-2">
+    <div class="card"><h4>1 · Unit <span class="tag">test.sh unit</span></h4><p>C tests in <code>capture/tests/unit/</code>, one per host-safe module, using the tiny <code>check.h</code>. Python tests in <code>exporter/tests/</code>, <code>capture/tools/web_ui/tests/</code> and <code>lib/tests/</code>.</p></div>
+    <div class="card"><h4>2 · Integration <span class="tag">test.sh integration</span></h4><p>Synthetic <code>.sr</code> files in <code>tests/integration/samples/</code> (made by <code>make_samples.c</code>) run through the real burst pipeline (<code>test_pipeline</code>) and the real exporter (<code>test_decode.py</code>), compared with <code>expected/</code>.</p></div>
+  </div>
+  <div class="card" style="margin: 0 auto 20px">
+    <h4>3 · Pi hardware <span class="tag">&lt;install_dir&gt;/bin/test_pi.sh</span></h4>
+    <p>Loopback checks on the Pi, one PASS or FAIL line each: <code>fdebugtest</code> (stall detection), <code>bitprobe</code> map and verify (bit order), <code>ratesweep</code> (clean rates) and a UART loopback. It shows <code>pinctrl</code> output and asks you to confirm the wiring first. Required, as well as <code>test.sh all</code>, for any change to <code>capture.c</code>, <code>dmacyclic.c</code>, <code>fdebug.c</code>, <code>generator.c</code> or the <code>.pio</code> files.</p>
+  </div>
+  <p>Every test is registered with CTest and labelled <code>unit</code> or <code>integration</code>. CTest runs the Python tests through pytest, or plain unittest when pytest is missing. By hand:</p>
+<pre>cmake -S node/capture -B node/capture/build-host -DPI5LA_TESTS_ONLY=ON
+cmake --build node/capture/build-host -j4
+ctest --test-dir node/capture/build-host -L unit --output-on-failure
+ctest --test-dir node/capture/build-host -R test_unpack --output-on-failure</pre>
+  <div class="why">
+    <div class="why-head"><strong>Why expected outputs change when fields change</strong></div>
+    <p><code>expected/*.docs.json</code> hold full event documents, including <code>psf.event_id</code>. Any change to an event's content changes its hash. If you change the document shape on purpose, regenerate the expected files as described in <code>docs/02_Engineering/04_Testing.md</code> ("Update the expected documents") and say so in the commit message. If the hash changes and you did not mean it to, you have broken event identity.</p>
+  </div>
+  <p><b>The merge rule:</b> <code>test.sh all</code> must pass before a task branch is merged. New hardware behaviour should be checkable by loopback, so it can be verified without an external target.</p>
+</section>
+
+<!-- ===================================================== 13 -->
+<section class="chapter" id="howto">
+  <div class="chapter-head"><span class="eyebrow">13</span><h2>How to write code</h2></div>
+  <p>The full rules are in <code>docs/02_Engineering/01_Coding_Rules.md</code>. This is what you will use every day.</p>
+
+  <h3>Names</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Thing</th><th>Rule</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td>Function</td><td><code>snake_case</code>, starts with a verb that says what it does</td><td><code>build_document()</code>, <code>parse_duration()</code></td></tr>
+      <tr><td>Boolean</td><td>starts with <code>is_</code>, <code>has_</code>, <code>should_</code></td><td><code>is_node_ready</code></td></tr>
+      <tr><td>I/O function</td><td>I/O verb: <code>read_</code>, <code>write_</code>, <code>send_</code></td><td><code>write_ndjson()</code></td></tr>
+      <tr><td>Class</td><td><code>PascalCase</code>, role suffix</td><td><code>ProtocolSpec</code>, <code>SessionStore</code></td></tr>
+      <tr><td>Constant</td><td><code>UPPER_SNAKE_CASE</code>, no magic numbers</td><td><code>FLUENT_BIT_MAX_REQUEST_BYTES</code></td></tr>
+      <tr><td>Units</td><td>in the name</td><td><code>timeout_s</code>, <code>rate_hz</code>, <code>start_ns</code></td></tr>
+      <tr><td>C module</td><td>small, one job, a <code>.h</code> and a unit test</td><td><code>burst.c</code> / <code>burst.h</code> / <code>test_burst.c</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Use the project's words everywhere (chapter 18). Never name a Wiresploit part <code>server</code>, <code>sniffer</code> or <code>probe</code>.</p>
+
+  <h3>Functions, errors and exit codes</h3>
+  <div class="grid-2">
+    <div class="card good"><h4>C</h4><p>Return <code>0</code> or <code>-1</code> and print a message to <code>stderr</code> that names the module and the cause: <code>"capture: no free PIO state machine"</code>. <code>capture_*</code> functions fill a result struct. Exit <code>0</code> OK, <code>1</code> error, <code>2</code> dropped samples.</p></div>
+    <div class="card good"><h4>Python</h4><p>Raise a specific exception (<code>sr2es.Error</code>) with a message that says what to fix; catch it at the boundary and exit non-zero. Never swallow an error silently, except where the code says why (the preview write).</p></div>
+    <div class="card bad"><h4>Guessing</h4><p>Don't replace an invalid capture timestamp with the current time. Don't infer a protocol from the data. Don't default a URL to someone's machine.</p></div>
+    <div class="card bad"><h4>Hiding loss</h4><p>Don't mark a burst shipped unless every request got a 2xx. Don't treat a 0-event <code>.ndjson</code> as a success while its <code>.sr</code> is still there.</p></div>
+  </div>
+
+  <h3>Comments and docstrings</h3>
+  <p>Python modules start with a header that has <code>Module</code>, <code>Purpose</code> and <code>Owner</code>. Public functions get Google-style docstrings (<code>Args</code>, <code>Returns</code>, <code>Raises</code>); mkdocstrings renders them on the site. C headers use <code>/** */</code> with <code>@brief</code>, <code>@param</code> and <code>@return</code> on every public declaration, or <code>docs.sh build</code> fails.</p>
+<pre>/**
+ * Feed one period and get back what to do with it.
+ *
+ * @param b            State machine.
+ * @param n_samples    Length of the period, in samples.
+ * @param changed      True if the period contains a change.
+ * @param out          Filled with the actions to take; zeroed first.
+ */
+void burst_feed(burst_t *b, uint64_t n_samples, bool changed, …);</pre>
+  <p>Inside a function, comment <b>why</b>, not what. The existing code is the model: the comments in <code>record.c</code> and <code>sr2es.py</code> explain the failure each line prevents.</p>
+
+  <h3>Formatting</h3>
+  <p>Python: <b>Black</b> (88 columns) and <b>Ruff</b>, both run in the container. C: the existing style (4-space indent, K&amp;R braces, <code>-Wall -Wextra</code> clean). UI text, docs and comments: sentence case, plain and exact, with units (<code>12 events</code>, <code>+4.1 ms</code>, <code>10 MSa/s</code>), no exclamation marks.</p>
+</section>
+
+<!-- ===================================================== 14 -->
+<section class="chapter" id="where">
+  <div class="chapter-head"><span class="eyebrow">14</span><h2>Where to write</h2></div>
+  <p>Find your task, then touch every column. Missing the last column is the most common review comment.</p>
+  <div class="table-wrap wide"><table>
+    <thead><tr><th>I want to…</th><th>Change</th><th>Test</th><th>Also update</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Forward a new protocol (I2C, SPI)</td>
+        <td>A <code>PROTOCOLS</code> entry in <code>sr2es.py</code> (a <code>ProtocolSpec</code>: decode, group, fields, no <code>CORE_FIELDS</code> names); <code>SHIP_PROTOCOLS</code> in <code>web_ui/args.py</code>; the <code>--protocol</code> check in <code>main.c</code></td>
+        <td><code>test_sr2es.py</code>; a new sample and expected docs in <code>tests/integration/</code></td>
+        <td>Capture guide; a new D-entry. Only once there is hardware to verify it on (D-15)</td>
+      </tr>
+      <tr>
+        <td>Add a <code>pi5la</code> flag</td>
+        <td><code>main.c</code> (usage text, option table, checks); the option struct in <code>capture.h</code> or <code>record.h</code></td>
+        <td>A unit test for any new logic; <code>test_args.py</code> if the page uses it</td>
+        <td>Cheatsheet, capture guide, <code>args.py</code> <code>capture_command</code></td>
+      </tr>
+      <tr>
+        <td>Add a field to events</td>
+        <td>Inside <code>psf</code>: <code>core_psf</code> or the protocol's <code>fields</code> in <code>sr2es.py</code>. Top level: agree a mapping change with Core first</td>
+        <td><code>test_sr2es.py</code>; regenerate <code>expected/*.docs.json</code></td>
+        <td>The <code>sr2es.py</code> docstring; <code>node/AGENTS.md</code> event shape; a D-entry</td>
+      </tr>
+      <tr>
+        <td>Add a per-machine setting</td>
+        <td><code>node.conf.example</code> (documented); <code>DEFAULTS</code> in <code>lib/node_config.py</code>; a dialog in <code>setup_pi.sh</code>; <code>node_conf_lookup</code> in <code>shipper.c</code> if C reads it</td>
+        <td><code>test_node_config.py</code></td>
+        <td>"Paths and settings" in <code>node/AGENTS.md</code></td>
+      </tr>
+      <tr>
+        <td>Add host-safe C logic</td>
+        <td>New <code>src/&lt;module&gt;.c/.h</code>; add it to <code>pi5la_core</code> in <code>CMakeLists.txt</code></td>
+        <td><code>tests/unit/test_&lt;module&gt;.c</code>, registered with label <code>unit</code></td>
+        <td>Doc comments on every public declaration; <code>node/AGENTS.md</code> file map</td>
+      </tr>
+      <tr>
+        <td>Change the capture hardware path</td>
+        <td><code>capture.c</code>, <code>dmacyclic.c</code>, <code>fdebug.c</code>, <code>generator.c</code>, <code>pio/*.pio</code></td>
+        <td><code>test.sh all</code> and a passing <code>test_pi.sh</code> on the Pi</td>
+        <td>Findings report if a measurement changed; chapter 17 first</td>
+      </tr>
+      <tr>
+        <td>Change the test page</td>
+        <td><code>web_ui/app.py</code>, <code>args.py</code>, <code>static/app.js</code>, <code>static/style.css</code>, <code>templates/index.html</code></td>
+        <td><code>test_app.py</code>, <code>test_args.py</code></td>
+        <td>Design system rules; capture guide "test page"</td>
+      </tr>
+      <tr>
+        <td>Make or reverse a decision</td>
+        <td>A new <code>D-NN</code> at the end of <code>decisions.md</code>; mark the old one "Replaced by D-NN"</td>
+        <td>—</td>
+        <td>The matching <code>AGENTS.md</code> if behaviour changed</td>
+      </tr>
+      <tr>
+        <td>Start the Actions function</td>
+        <td><code>node/actions/</code></td>
+        <td>Its own unit tests, wired into <code>test.sh</code></td>
+        <td>Root <code>AGENTS.md</code> repo map; <code>node/AGENTS.md</code>; BR-ACT-01 needs explicit operator confirmation before any action</td>
+      </tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ===================================================== 15 -->
+<section class="chapter" id="workflow">
+  <div class="chapter-head"><span class="eyebrow">15</span><h2>Git workflow</h2></div>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 720 170" role="img" aria-labelledby="git-t">
+        <title id="git-t">Task branches cut from the feature branch and merged back with no-ff</title>
+        <line x1="20" y1="60" x2="700" y2="60" class="ln" style="stroke: var(--ws-text); stroke-width: 2"/>
+        <text x="20" y="34" font-size="12" class="t-mono">feature/node/BR-MON-01-capture-pipeline</text>
+        <path d="M120 60 C140 120, 160 120, 180 120 H260 C280 120, 300 60, 320 60" class="ln"/>
+        <path d="M360 60 C380 120, 400 120, 420 120 H520 C540 120, 560 60, 580 60" class="ln"/>
+        <g class="fill-text">
+          <circle cx="120" cy="60" r="5"/><circle cx="320" cy="60" r="6"/><circle cx="360" cy="60" r="5"/><circle cx="580" cy="60" r="6"/>
+        </g>
+        <g class="fill-panel" style="stroke: var(--ws-text-muted)">
+          <circle cx="200" cy="120" r="4"/><circle cx="240" cy="120" r="4"/><circle cx="450" cy="120" r="4"/><circle cx="490" cy="120" r="4"/>
+        </g>
+        <text x="220" y="146" font-size="12" text-anchor="middle" class="t-mono">node/hygiene</text>
+        <text x="470" y="146" font-size="12" text-anchor="middle" class="t-mono">node/&lt;task&gt;</text>
+        <text x="320" y="84" font-size="11" text-anchor="middle" class="t-muted">merge --no-ff</text>
+        <text x="580" y="84" font-size="11" text-anchor="middle" class="t-muted">merge --no-ff</text>
+        <text x="700" y="84" font-size="11" text-anchor="end" class="t-muted">one team PR at the end</text>
+      </svg>
+    </div>
+    <figcaption><b>Branches.</b> Each task gets its own branch; its merge commit keeps it visible in the history.</figcaption>
+  </figure>
+  <ul>
+    <li><b>Feature branches</b>: <code>feature/&lt;area&gt;/&lt;BR-ID&gt;-&lt;short-name&gt;</code>, with a real BR ID from the BRD. Never invent one.</li>
+    <li><b>Task branches</b>: cut from the feature branch, named <code>&lt;area&gt;/&lt;task&gt;</code>, merged back with <code>git merge --no-ff</code> once <code>test.sh all</code> passes <span class="tag">D-24</span>.</li>
+    <li><b>One pull request</b> from the feature branch when the feature is done.</li>
+    <li><b>Don't rewrite shared history</b> <span class="tag">D-25</span>. Commit only to your own task branch.</li>
+  </ul>
+  <h3>The update rule</h3>
+  <p>A change to behaviour, a build step or a decision updates the matching <code>AGENTS.md</code> or <code>decisions.md</code> in the same pull request. If a reviewer finds the context out of date, the pull request is not done. This is how one person's discoveries reach everyone, and every AI tool the team uses reads the same files <span class="tag">D-23</span>. The repo has no <code>CLAUDE.md</code>; your own notes go in the gitignored <code>AGENTS.local.md</code>.</p>
+  <div class="critical">
+    <p class="eyebrow">Never commit</p>
+    <ul>
+      <li>Credentials, API keys or tokens. They go in environment variables or the gitignored <code>node.conf</code> (mode 600).</li>
+      <li>IP addresses, host names, user names or home-folder paths of anyone's machine.</li>
+      <li>Build output, <code>__pycache__/</code>, <code>.venv/</code>, <code>site/</code> or editor settings.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ===================================================== 16 -->
+<section class="chapter" id="safety">
+  <div class="chapter-head"><span class="eyebrow">16</span><h2>Hardware safety</h2></div>
+  <div class="critical">
+    <p class="eyebrow">Read before connecting anything</p>
+    <p>Raspberry Pi 5 GPIO is <b>3.3 V and not 5 V tolerant</b>. Overvoltage destroys the RP1 chip, which is soldered to the board, so the Pi is lost.</p>
+    <ul>
+      <li>Any external target goes through a <b>74LVC245 buffer</b>, with <b>series resistors (100 to 330 Ω)</b> and a <b>shared ground</b>.</li>
+      <li>The only safe bare-wire setup is a <b>loopback jumper</b> between Pi header pins: GPIO 20 (pin 38) to GPIO 2 (pin 3).</li>
+      <li>Never connect pin 1 (3.3 V) or pins 2 and 4 (5 V) to a GPIO.</li>
+      <li>Confirm the wiring with <code>pinctrl</code> before any loopback test.</li>
+    </ul>
+  </div>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 720 200" role="img" aria-labelledby="wire-t">
+        <title id="wire-t">Safe wiring: DUT through a 74LVC245 buffer and resistors to the Pi, with a shared ground; or a loopback jumper</title>
+        <text x="10" y="18" font-size="11" class="t-mono t-muted">EXTERNAL TARGET</text>
+        <rect x="10" y="30" width="120" height="60" rx="6" class="box"/>
+        <text x="70" y="65" font-size="14" text-anchor="middle">DUT</text>
+        <rect x="190" y="30" width="140" height="60" rx="6" class="box-strong"/>
+        <text x="260" y="58" font-size="14" text-anchor="middle" class="t-mono">74LVC245</text>
+        <text x="260" y="76" font-size="11" text-anchor="middle" class="t-muted">3.3 V side to the Pi</text>
+        <rect x="376" y="44" width="84" height="20" rx="3" class="box"/>
+        <text x="418" y="58" font-size="11" text-anchor="middle" class="t-mono">100–330 Ω</text>
+        <rect x="510" y="30" width="200" height="60" rx="6" class="box"/>
+        <text x="610" y="58" font-size="14" text-anchor="middle">Pi 5 GPIO 2–9</text>
+        <text x="610" y="76" font-size="11" text-anchor="middle" class="t-muted">3.3 V only</text>
+        <line x1="130" y1="54" x2="190" y2="54" class="ln"/>
+        <line x1="330" y1="54" x2="376" y2="54" class="ln"/>
+        <line x1="460" y1="54" x2="510" y2="54" class="ln"/>
+        <path d="M70 90 V108 H610 V90" class="ln-dash"/>
+        <line x1="260" y1="90" x2="260" y2="108" class="ln-dash"/>
+        <text x="360" y="124" font-size="11" text-anchor="middle" class="t-muted">shared ground</text>
+        <text x="10" y="156" font-size="11" class="t-mono t-muted">BARE PI, NOTHING ELSE CONNECTED</text>
+        <rect x="10" y="166" width="300" height="28" rx="6" class="box"/>
+        <text x="24" y="185" font-size="13" class="t-mono">pin 38 · GPIO 20 → pin 3 · GPIO 2</text>
+        <text x="330" y="185" font-size="12" class="t-muted">generator output feeds channel 0</text>
+      </svg>
+    </div>
+  </figure>
+  <p>When you write instructions that ask someone to connect hardware, state these rules in them. Wiring diagram and buffer pinout: the capture guide, "Hardware safety".</p>
+</section>
+
+<!-- ===================================================== 17 -->
+<section class="chapter" id="constraints">
+  <div class="chapter-head"><span class="eyebrow">17</span><h2>The 13 critical constraints</h2></div>
+  <p>These are load-bearing. Breaking one does not crash anything; it silently loses samples or corrupts data. Read the list before any change to the capture path. Source: <code>node/AGENTS.md</code>.</p>
+  <ol class="checklist">
+    <li><div><b>Never poll the FIFO word by word for bulk data.</b><p>Each call is a PCIe round trip of about 10 µs; a read loop tops out near 250 to 400 kB/s. <code>run_naive</code> stays as the slow M2 baseline.</p></div></li>
+    <li><div><b>Pack 32/N samples per 32-bit word.</b><p><code>sm_config_set_in_shift(right, autopush, 32)</code>. Without it 75 % of the PCIe bandwidth is wasted.</p></div></li>
+    <li><div><b>Use cyclic DMA, not queued buffers.</b><p>Queued receives drop samples at every hand-over. The rp1-pio ring holds at most 4 periods.</p></div></li>
+    <li><div><b>Drop detection is manual.</b><p>Read FDEBUG (<code>0xf0000008</code>, RXSTALL = bit <code>sm</code>). <code>pio_sm_get_flags()</code> panics on this firmware.</p></div></li>
+    <li><div><b>The bit map in <code>unpack.c</code> was measured.</b><p>Re-run <code>bitprobe</code> after any shift change. Don't edit the tables from theory.</p></div></li>
+    <li><div><b>Capture pins are consecutive</b> from the input base.<p>There is no remapping.</p></div></li>
+    <li><div><b><code>progbuild</code> output is self-checked</b> against pioasm.<p>Keep the <code>.pio</code> files and the runtime encoder in sync.</p></div></li>
+    <li><div><b>Kernel 6.18 or newer</b> is required.<p>Cyclic DMA is not available before it.</p></div></li>
+    <li><div><b>Nothing slow inside <code>burst_close()</code>.</b><p>Forwarding is a spawned process, never waited for until teardown. Disk state is the queue.</p></div></li>
+    <li><div><b>A burst is timestamped at its first edge.</b><p>Anchored to the wall clock read as that DMA period landed, in integer nanoseconds.</p></div></li>
+    <li><div><b>The protocol is declared before a run.</b><p>Recorded in every sidecar. Nothing infers it from the data.</p></div></li>
+    <li><div><b>The sidecar is written after the <code>.sr</code> is final.</b><p>Its presence means the burst is complete. The shipper never keys off <code>index.json</code>.</p></div></li>
+    <li><div><b>Burst numbering resumes from the directory.</b><p>Numbering from 1 again overwrites bursts that were never sent.</p></div></li>
+  </ol>
+</section>
+
+<!-- ===================================================== 18 -->
+<section class="chapter" id="glossary">
+  <div class="chapter-head"><span class="eyebrow">18</span><h2>Glossary</h2></div>
+  <p>Use the same word for the same thing in code, docs, commit messages and UI text. Full table: coding rules §1.5.</p>
+  <label for="glossary-filter" class="eyebrow">Filter terms</label>
+  <input class="filter" id="glossary-filter" type="search" placeholder="Type a term, for example burst" autocomplete="off">
+  <div class="table-wrap"><table id="glossary-table">
+    <thead><tr><th>Term</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Core</td><td>The central Wiresploit system. Stores, correlates and analyses events; serves the analyst's web application</td></tr>
+      <tr><td>Brain</td><td>Core's processing layer, in the System Architecture document</td></tr>
+      <tr><td>Backend</td><td>Only the component named Backend in the approved architecture</td></tr>
+      <tr><td>Node</td><td>A deployed Wiresploit device with Capture and Actions functions</td></tr>
+      <tr><td>Capture, Actions</td><td>The Node's two functions</td></tr>
+      <tr><td>Online, Ready, Running, Unreachable</td><td>The defined Node states</td></tr>
+      <tr><td>DUT</td><td>Device Under Test</td></tr>
+      <tr><td>Communication Block (CB)</td><td>A group of related events on the timeline, as defined in the BRD</td></tr>
+      <tr><td>Snapshot Block (SB)</td><td>A timeline unit for a captured device state, as defined in the BRD</td></tr>
+      <tr><td>bus, bus_name, channel</td><td>Bus identifier; user label; sample or wire channel index</td></tr>
+      <tr><td>burst</td><td>A stretch of bus activity, recorded as one <code>burst-NNNN.sr</code></td></tr>
+      <tr><td>seq_num, burst record</td><td>A burst's sequence number; its record</td></tr>
+      <tr><td>event</td><td>A normalised decoded event, one document sent to Core</td></tr>
+      <tr><td>packet</td><td>A raw or network packet</td></tr>
+      <tr><td>info file, sidecar</td><td>Burst metadata file: <code>burst-NNNN.sr.meta.json</code></td></tr>
+      <tr><td>capture plan</td><td>A capture configuration</td></tr>
+      <tr><td>session folder</td><td>One monitor session's folder, <code>mon-YYYYMMDD-HHMMSS</code></td></tr>
+      <tr><td>protocol plug-in</td><td>Node-side decoder; in <code>sr2es.py</code>, a <code>PROTOCOLS</code> entry</td></tr>
+      <tr><td>engine</td><td>Core-side analysis program</td></tr>
+      <tr><td>PIO, state machine (SM)</td><td>RP1's programmable I/O blocks; each runs a tiny program at up to 200 MHz</td></tr>
+      <tr><td>RP1</td><td>The Pi 5's I/O chip, on PCIe, that owns the GPIO pins</td></tr>
+      <tr><td>FIFO, ISR, autopush</td><td>PIO's output queue; its input shift register; pushing the ISR when 32 bits are full</td></tr>
+      <tr><td>period, ring</td><td>One DMA buffer; the 4 periods DMA writes in a circle</td></tr>
+      <tr><td>RXSTALL, FDEBUG</td><td>The "FIFO was full, samples lost" flag; the PIO register that holds it</td></tr>
+      <tr><td>pre-roll, gap, post</td><td>Lead-in before a burst's first edge; quiet time that ends it; tail kept after the last change</td></tr>
+      <tr><td>shipper</td><td>The <code>sr2es --ship</code> process <code>pi5la</code> spawns per burst</td></tr>
+      <tr><td>psf, event_id</td><td>The flat protocol-specific fields object; the SHA-256 identity inside it</td></tr>
+      <tr><td>Node root</td><td>The folder holding <code>node.conf.example</code>: <code>node/</code> or <code>&lt;install_dir&gt;</code></td></tr>
+      <tr><td>MSa/s</td><td>Million samples per second</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted" id="glossary-empty" hidden>No term matches. Try a shorter word.</p>
+  <p><b>Banned as Wiresploit component names:</b> <code>server</code>, <code>sniffer</code>, <code>probe</code>. Say Core, Node, Capture or Actions. Existing tool names such as <code>bitprobe</code> are not renamed.</p>
+</section>
+
+<!-- ===================================================== 19 -->
+<section class="chapter" id="status">
+  <div class="chapter-head"><span class="eyebrow">19</span><h2>Status and further reading</h2></div>
+  <h3>Where the Node stands</h3>
+  <ul>
+    <li>Milestones M0 to M7 are verified on Pi 5 hardware, plus live listening, unbounded and monitor capture, and the silence timeout.</li>
+    <li>Fluent Bit forwarding has host tests. The full path from a Pi to Core's deployment is not yet verified.</li>
+    <li>Open: the PulseView visual check (M6); an external target through the 74LVC245 buffer; M8 (RLE and pre-trigger ring buffer), skipped by agreement <span class="tag">D-06</span>; I2C and SPI forwarding; the Actions function.</li>
+  </ul>
+  <h3>Read next</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Page</th><th>Read it for</th></tr></thead>
+    <tbody>
+      <tr><td><a href="../03_Documentation/Node/capture_guide/">Capture guide</a></td><td>Every flag, install steps, forwarding, the test page, "What Core expects"</td></tr>
+      <tr><td><a href="../03_Documentation/Node/monitor_mode/">Monitor mode</a></td><td><code>--monitor</code> in full</td></tr>
+      <tr><td><a href="../03_Documentation/Node/cheatsheet/">Cheatsheet</a></td><td>Day-to-day commands</td></tr>
+      <tr><td><a href="../03_Documentation/Node/findings_report/">Findings report</a></td><td>Every measurement and how each milestone was tested</td></tr>
+      <tr><td><a href="../03_Documentation/Node/decisions/">Decisions</a></td><td>D-01 onwards, with reasons</td></tr>
+      <tr><td><a href="../03_Documentation/Node/spec/">Original brief</a></td><td>The task as first written, with the milestones</td></tr>
+      <tr><td><a href="../03_Documentation/Node/reference/">Code reference</a></td><td>Generated C and Python API</td></tr>
+      <tr><td><a href="../02_Engineering/01_Coding_Rules/">Coding rules</a>, <a href="../02_Engineering/04_Testing/">Testing</a>, <a href="../02_Engineering/02_Design_System/">Design system</a></td><td>The standards this guide summarises</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">Links work on the docs site (<code>node/scripts/docs.sh serve</code>). Opened straight from disk, use the paths under <code>docs/</code>.</p>
+  <div class="footer">Wiresploit Node onboarding guide. Source: <code>docs/onboarding/index.html</code>. When the code changes, update this page in the same pull request.</div>
+</section>
+
+</main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------- theme ---------- */
+  var root = document.documentElement;
+  var themeBtn = document.getElementById("theme-toggle");
+  function syncThemeLabel() {
+    themeBtn.textContent = root.classList.contains("ws-dark") ? "Light theme" : "Dark theme";
+  }
+  themeBtn.addEventListener("click", function () {
+    root.classList.toggle("ws-dark");
+    try { localStorage.setItem("ws-onboarding-theme", root.classList.contains("ws-dark") ? "dark" : "light"); } catch (e) {}
+    syncThemeLabel();
+  });
+  syncThemeLabel();
+
+  /* ---------- contents menu on narrow screens ---------- */
+  var toc = document.getElementById("toc");
+  var tocBtn = document.getElementById("toc-toggle");
+  tocBtn.addEventListener("click", function () {
+    var open = toc.classList.toggle("open");
+    tocBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  toc.addEventListener("click", function (e) {
+    if (e.target.closest("a")) { toc.classList.remove("open"); tocBtn.setAttribute("aria-expanded", "false"); }
+  });
+
+  /* ---------- scroll-spy ---------- */
+  var links = Array.prototype.slice.call(toc.querySelectorAll("a"));
+  var byId = {};
+  links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
+  if ("IntersectionObserver" in window) {
+    var visible = {};
+    var spy = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { visible[en.target.id] = en.isIntersecting; });
+      var first = null;
+      document.querySelectorAll("section.chapter").forEach(function (s) {
+        if (!first && visible[s.id]) first = s.id;
+      });
+      if (first) {
+        links.forEach(function (a) { a.classList.remove("active"); });
+        byId[first].classList.add("active");
+      }
+    }, { rootMargin: "-64px 0px -60% 0px" });
+    document.querySelectorAll("section.chapter").forEach(function (s) { spy.observe(s); });
+  }
+
+  /* ---------- pipeline explorer ---------- */
+  var STAGES = [
+    { name: "GPIO 2–9", ref: "c-capture", sub: "pins", file: "capture.c", fn: "capture_hw_setup",
+      what: "Eight consecutive pins from the in base are set as PIO inputs.",
+      why: "PIO reads pins directly every clock, with no CPU in the loop. Pins are consecutive because the in instruction reads a contiguous range." },
+    { name: "PIO state machine", ref: "c-progbuild", sub: "in pins, 8", file: "pio/la8.pio, progbuild.c", fn: "la_build_program",
+      what: "One instruction samples all channels per clock; the clock divider sets the rate.",
+      why: "A one-instruction loop samples at an exact, jitter-free rate. Trigger variants are built at run time and self-checked against pioasm." },
+    { name: "RX FIFO", ref: "c-unpack", sub: "4 samples / word", file: "capture.c", fn: "sm_config_set_in_shift",
+      what: "Autopush at 32 bits packs four 8-channel samples into each FIFO word.",
+      why: "Packing uses all of the PCIe bandwidth. Without it 75 % of every word would be zeros (D-03)." },
+    { name: "Cyclic DMA ring", ref: "c-ioctl", sub: "4 × 4 MiB", file: "dmacyclic.c, capture.c", fn: "capture_stream",
+      what: "The kernel DMA writes round a 4-period ring; pi5la reads each period and checks FDEBUG.",
+      why: "Gapless in hardware, unlike queued buffers (D-01). FDEBUG RXSTALL reveals any drop (D-02); a drop means exit 2." },
+    { name: "Burst gate", ref: "c-burst", sub: "idle scan", file: "idle.c, burst.c, record.c", fn: "process_chunk",
+      what: "Each chunk is scanned for change; the state machine opens and closes bursts with pre, gap and post.",
+      why: "An idle hour costs no disk (D-11). The first edge is timestamped on arrival, anchored to the wall clock (D-12)." },
+    { name: ".sr + sidecar", ref: "c-srwriter", sub: "burst-NNNN", file: "srwriter.c, srzip.c, record.c", fn: "burst_close",
+      what: "The burst is zipped into a sigrok file, then its .meta.json sidecar is written, then index.json.",
+      why: "sigrok's format opens in PulseView with no format of our own. The sidecar exists only once the .sr is final (constraint 12)." },
+    { name: "Shipper", ref: "c-shipper", sub: "posix_spawn", file: "shipper.c", fn: "shipper_notify",
+      what: "Starts sr2es --ship DIR if none is running, and returns at once.",
+      why: "Slow work never runs in the capture process. One shipper at a time; disk state is the queue (D-14)." },
+    { name: "sr2es.py", ref: "exporter", sub: "decode + events", file: "node/exporter/sr2es.py", fn: "ship_burst",
+      what: "Decodes with sigrok-cli, builds events with a stable psf.event_id, writes .ndjson and a preview.",
+      why: "The protocol comes from the sidecar, never guessed (D-15). Event shape matches Core's strict mapping (D-29)." },
+    { name: "Fluent Bit on Core", ref: "exporter", sub: "HTTP", file: "sr2es.py", fn: "forward_events",
+      what: "One JSON array per burst per request, up to 512 KiB, retried; shipped only on all 2xx.",
+      why: "No database credentials on the Node; durable buffering lives on Core (D-26, D-27, D-28)." }
+  ];
+  var pipe = document.getElementById("pipeline");
+  var panel = document.getElementById("stage-panel");
+  function showStage(i) {
+    var s = STAGES[i];
+    pipe.querySelectorAll(".stage").forEach(function (b, j) { b.setAttribute("aria-pressed", j === i ? "true" : "false"); });
+    panel.innerHTML = "";
+    var h = document.createElement("h4"); h.textContent = (i + 1) + ". " + s.name; panel.appendChild(h);
+    var p = document.createElement("p"); p.style.margin = "0"; p.textContent = s.what; panel.appendChild(p);
+    var dl = document.createElement("dl");
+    [["File", s.file, true], ["Read first", s.fn, true], ["Why", s.why, false]].forEach(function (row) {
+      var dt = document.createElement("dt"); dt.textContent = row[0];
+      var dd = document.createElement("dd");
+      if (row[2]) { var c = document.createElement("code"); c.textContent = row[1]; dd.appendChild(c); }
+      else dd.textContent = row[1];
+      dl.appendChild(dt); dl.appendChild(dd);
+    });
+    var dtw = document.createElement("dt"); dtw.textContent = "Code";
+    var ddw = document.createElement("dd");
+    var a = document.createElement("a"); a.href = "#" + s.ref;
+    var target = document.getElementById(s.ref);
+    a.textContent = target && target.tagName === "H3"
+      ? "Chapter 07: " + target.textContent.split(" — ")[0] + " walkthrough"
+      : "Chapter 08: the exporter";
+    ddw.appendChild(a); dl.appendChild(dtw); dl.appendChild(ddw);
+    panel.appendChild(dl);
+  }
+  STAGES.forEach(function (s, i) {
+    if (i) { var a = document.createElement("span"); a.className = "arrow"; a.textContent = "→"; a.setAttribute("aria-hidden", "true"); pipe.appendChild(a); }
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "stage"; b.setAttribute("aria-pressed", "false");
+    b.textContent = s.name;
+    var small = document.createElement("small"); small.textContent = s.sub; b.appendChild(small);
+    b.addEventListener("click", function () { showStage(i); });
+    pipe.appendChild(b);
+  });
+  showStage(0);
+
+  /* ---------- packed word diagram ---------- */
+  var NS = "http://www.w3.org/2000/svg";
+  var g = document.getElementById("pack-slots");
+  function el(name, attrs, text) {
+    var n = document.createElementNS(NS, name);
+    Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  var x0 = 40, cell = 20;
+  for (var bit = 31; bit >= 0; bit--) {
+    var x = x0 + (31 - bit) * cell;
+    var slot = Math.floor(bit / 8), ch = bit % 8;
+    g.appendChild(el("rect", { x: x, y: 60, width: cell, height: 40,
+      "class": slot % 2 ? "box-panel" : "box" }));
+    g.appendChild(el("text", { x: x + cell / 2, y: 85, "font-size": 11, "text-anchor": "middle", "class": "t-mono" }, String(ch)));
+    if (ch === 0) {
+      g.appendChild(el("text", { x: x + cell / 2 - 3.5 * cell, y: 50, "font-size": 12, "text-anchor": "middle", "class": "t-mono" }, "slot " + slot));
+      g.appendChild(el("text", { x: x + cell / 2 - 3.5 * cell, y: 122, "font-size": 11, "text-anchor": "middle", "class": "t-muted" }, "bits " + (slot * 8) + "–" + (slot * 8 + 7)));
+    }
+  }
+  g.appendChild(el("text", { x: 360, y: 138, "font-size": 11, "text-anchor": "middle", "class": "t-subtle" }, "digit in each cell = channel number"));
+
+  /* ---------- repo tree ---------- */
+  var tree = document.getElementById("tree");
+  document.getElementById("tree-open").addEventListener("click", function () {
+    tree.querySelectorAll("details").forEach(function (d) { d.open = true; });
+  });
+  document.getElementById("tree-close").addEventListener("click", function () {
+    tree.querySelectorAll("details").forEach(function (d, i) { d.open = i === 0; });
+  });
+
+  /* ---------- glossary filter ---------- */
+  var filter = document.getElementById("glossary-filter");
+  var rows = Array.prototype.slice.call(document.querySelectorAll("#glossary-table tbody tr"));
+  var empty = document.getElementById("glossary-empty");
+  filter.addEventListener("input", function () {
+    var q = filter.value.trim().toLowerCase();
+    var shown = 0;
+    rows.forEach(function (r) {
+      var hit = !q || r.textContent.toLowerCase().indexOf(q) !== -1;
+      r.hidden = !hit;
+      if (hit) shown++;
+    });
+    empty.hidden = shown !== 0;
+  });
+})();
+</script>
+</body>
+</html>
