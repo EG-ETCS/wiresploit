@@ -479,14 +479,12 @@ def create_app(runner, config=None):
     @app.post("/api/decode")
     def decode():
         form = request.get_json(silent=True) or {}
-        protocol = form.get("protocol", "uart")
-        protocols = ("uart", "spi") if protocol == "uart-spi" else (protocol,)
         try:
             safe = argbuild.safe_capture_ref(form.get("name", ""))
             channels = int(form.get("channels", 8))
             base = int(form.get("base_gpio", 2))
             capture = os.path.join(runner.captures_dir, safe)
-            commands = argbuild.decode_commands(capture, form, channels, base, runner.sigrok)
+            steps = argbuild.decode_commands(capture, form, channels, base, runner.sigrok)
         except (argbuild.InvalidInput, ValueError) as e:
             return jsonify(error=str(e)), 400
         if not os.path.exists(capture):
@@ -494,14 +492,19 @@ def create_app(runner, config=None):
         output = []
         exit_code = 0
         try:
-            for bus, argv in zip(protocols, commands):
-                done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            for kind, argv in steps:
+                spi = kind in ("mosi", "miso")
+                done = subprocess.run(argv, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE if spi else subprocess.STDOUT,
                                       timeout=DECODE_TIMEOUT_S)
                 exit_code = exit_code or done.returncode
-                if len(commands) > 1:
-                    output.append(("%s\n" % bus.upper()).encode("ascii"))
-                output.append(done.stdout)
-                if len(commands) > 1:
+                if spi:
+                    output.append(format_spi_decode(kind, done.stdout, done.stderr))
+                else:
+                    if len(steps) > 1:
+                        output.append(("%s\n" % kind.upper()).encode("ascii"))
+                    output.append(done.stdout)
+                if len(steps) > 1:
                     output.append(b"\n")
         except subprocess.TimeoutExpired:
             return jsonify(error="decoding timed out after %ds" % DECODE_TIMEOUT_S), 504
@@ -511,10 +514,30 @@ def create_app(runner, config=None):
         text = combined[:MAX_DECODE_BYTES].decode("utf-8", "replace")
         if len(combined) > MAX_DECODE_BYTES:
             text += "\n... truncated ..."
+        commands = [argv for _, argv in steps]
         return jsonify(argv=commands[0] if len(commands) == 1 else commands,
                        exit_code=exit_code, text=text)
 
     return app
+
+
+def format_spi_decode(direction, payload, diagnostics):
+    """Show SPI bytes as readable text, with dots for nonprinting bytes."""
+    heading = f"SPI {direction.upper()}\n".encode("ascii")
+    if not payload:
+        return heading + b"No bytes decoded.\n" + diagnostics
+
+    # Leave room for both directions and their diagnostics in one response.
+    limit = MAX_DECODE_BYTES // 4
+    sample = payload[:limit]
+    display = "".join(
+        chr(byte) if 32 <= byte <= 126 or byte in (9, 10, 13) else "."
+        for byte in sample
+    ).rstrip("\r\n")
+    result = f"{display}\n".encode("ascii")
+    if len(payload) > limit:
+        result += b"... truncated ...\n"
+    return heading + result + diagnostics
 
 
 def main():

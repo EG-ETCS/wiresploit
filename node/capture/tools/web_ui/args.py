@@ -370,15 +370,23 @@ def decode_command(path, form, channels=8, base_gpio=2, sigrok="sigrok-cli"):
 
 
 def decode_commands(path, form, channels, base_gpio, sigrok):
-    """Build one or two decoder commands for the same saved capture."""
+    """Build labelled decoder commands for the same saved capture."""
     protocol = form.get("protocol", "uart")
     protocols = ("uart", "spi") if protocol == "uart-spi" else (protocol,)
     if len(protocols) > 1:
         wires, _ = _spi_settings(form, channels)
         if _channel(form, "rx", channels) in wires.values():
             raise InvalidInput("SPI channels must be separate from the UART receive channel")
-    return [decode_command(path, dict(form, protocol=bus), channels, base_gpio, sigrok)
-            for bus in protocols]
+    commands = []
+    for bus in protocols:
+        argv = decode_command(path, dict(form, protocol=bus), channels, base_gpio, sigrok)
+        if bus == "spi":
+            for direction in ("mosi", "miso"):
+                if _channel(form, direction, channels, required=False) is not None:
+                    commands.append((direction, [*argv[:-2], "-B", "spi=" + direction]))
+        else:
+            commands.append((bus, argv))
+    return commands
 
 
 def _channel(form, key, channels, required=True, default=None):

@@ -306,6 +306,8 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   `SPI` events ordered by capture sample within each burst.
   The test page shows each protocol's preview and lets the user run its
   decoder with separate settings whenever the waveform is available.
+  The test page shows SPI previews and manual decodes as text for each
+  configured data direction. Nonprinting bytes appear as dots.
 - `sr2es.py` documents have a **flat `psf`**: a common core plus the declared
   protocol's fields, no sub-objects. A new protocol is a `PROTOCOLS` entry and
   must not shadow a core field name; an import-time assert enforces this.

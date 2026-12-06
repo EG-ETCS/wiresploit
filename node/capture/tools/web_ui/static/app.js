@@ -770,17 +770,33 @@ async function loadPreview(b, panes) {
                 if (name === "uart") panes.get("uart")?.append(...hexView(payload));
                 if (name === "mosi" || name === "miso") {
                     panes.get("spi")?.append(el("div", { class: "eyebrow", text: name.toUpperCase() }),
-                        ...hexView(payload));
+                        ...spiPreview(payload));
                 }
             }
         } else {
-            panes.get(preview.protocol.toLowerCase())?.append(...hexView(preview));
+            const protocol = preview.protocol.toLowerCase();
+            panes.get(protocol)?.append(...(protocol === "spi" ? spiPreview(preview) : hexView(preview)));
         }
     } catch (e) {
         for (const pane of panes.values()) {
             pane.append(el("p", { class: "hint", text: sentence(e.message) }));
         }
     }
+}
+
+function spiPreview(preview) {
+    const bytes = preview.bytes_hex?.match(/[0-9a-f]{2}/gi) || [];
+    if (!bytes.length) return [el("p", { class: "hint", text: "This burst decoded to no bytes." })];
+    const decoded = bytes.map((hex) => {
+        const byte = parseInt(hex, 16);
+        return (byte >= 32 && byte <= 126) || [9, 10, 13].includes(byte)
+            ? String.fromCharCode(byte) : ".";
+    }).join("").replace(/[\r\n]+$/, "");
+    const result = [el("pre", { class: "hex decode-out", text: decoded || "No printable text." })];
+    if (preview.truncated) {
+        result.push(el("p", { class: "hint", text: `Preview shows the first ${bytes.length} bytes.` }));
+    }
+    return result;
 }
 
 /* Offset, eight bytes, ASCII; design system section 5, hex and payload views. */

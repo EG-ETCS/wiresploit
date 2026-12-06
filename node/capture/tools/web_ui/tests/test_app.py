@@ -142,19 +142,26 @@ class TestSessionRoutes(unittest.TestCase):
 
     def test_decodes_both_buses_from_one_file(self):
         form = {"name": SESSION + "/burst-0002.sr", "protocol": "uart-spi",
-                "rx": "0", "clk": "1", "mosi": "2", "cs": "3"}
+                "rx": "0", "clk": "1", "mosi": "2", "cs": "3", "miso": "4"}
         with mock.patch("app.subprocess.run") as run:
-            run.side_effect = [mock.Mock(returncode=0, stdout=b"Hello\n"),
-                               mock.Mock(returncode=0, stdout=b"A5 00\n")]
+            run.side_effect = [
+                mock.Mock(returncode=0, stdout=b"Hello\n"),
+                mock.Mock(returncode=0, stdout=b"wiresploit161\n", stderr=b""),
+                mock.Mock(returncode=0, stdout=b"\x00\xff", stderr=b""),
+            ]
             response = self.client.post("/api/decode", json=form)
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
         self.assertEqual(data["exit_code"], 0)
         self.assertIn("UART\nHello", data["text"])
-        self.assertIn("SPI\nA5 00", data["text"])
+        self.assertIn("SPI MOSI\nwiresploit161\n", data["text"])
+        self.assertIn("SPI MISO\n..\n", data["text"])
+        self.assertNotIn("\nHex\n", data["text"])
         self.assertEqual(data["argv"][0][2], data["argv"][1][2])
         self.assertIn("uart:rx=GPIO2:baudrate=115200", data["argv"][0])
-        self.assertIn("spi:clk=GPIO3:mosi=GPIO4:cs=GPIO5", data["argv"][1])
+        self.assertIn("spi:clk=GPIO3:mosi=GPIO4:miso=GPIO6:cs=GPIO5", data["argv"][1])
+        self.assertEqual(data["argv"][1][-2:], ["-B", "spi=mosi"])
+        self.assertEqual(data["argv"][2][-2:], ["-B", "spi=miso"])
         form["mosi"] = "0"
         self.assertEqual(self.client.post("/api/decode", json=form).status_code, 400)
 
