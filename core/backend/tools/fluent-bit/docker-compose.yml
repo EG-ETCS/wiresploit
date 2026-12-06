@@ -1,0 +1,27 @@
+
+services:
+  fluent-bit:
+    image: cr.fluentbit.io/fluent/fluent-bit:latest
+    container_name: wiresploit-fluent-bit
+    restart: unless-stopped
+
+    environment:
+      - ES_API_KEY=${ES_API_KEY}
+
+    ports:
+      - "9880:9880"
+      - "2020:2020"
+
+    volumes:
+      - ./fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+
+    env_file:
+      - .env
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    command:
+      - /fluent-bit/bin/fluent-bit
+      - -c
+      - /fluent-bit/etc/fluent-bit.conf
