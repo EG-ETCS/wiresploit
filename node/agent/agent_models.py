@@ -49,13 +49,38 @@ class LimitsConfig(StrictModel):
     max_disk_mb: int | None = Field(default=None, gt=0)
 
 
+class DutInfo(StrictModel):
+    """The device under test, as Core saved it. Kept in session.json."""
+
+    dut_id: str = Field(pattern=DUT_ID_PATTERN)
+    name: str = Field(min_length=1, max_length=128)
+    model: str | None = Field(default=None, max_length=128)
+    # The 74LVC245 buffer accepts DUT logic from 1.8 V to 5 V (Core's rule).
+    voltage_v: float | None = Field(default=None, ge=1.8, le=5.0)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class SessionConfig(StrictModel):
     """The common session config: the same object for every Node."""
 
+    name: str | None = Field(default=None, max_length=128)
     dut_id: str | None = Field(default=None, pattern=DUT_ID_PATTERN)
     analyst: str | None = Field(default=None, max_length=64)
+    dut: DutInfo | None = None
     time: TimeConfig | None = None
     limits: LimitsConfig | None = None
+
+    @model_validator(mode="after")
+    def dut_ids_agree(self):
+        """``dut.dut_id`` and ``dut_id`` name the same DUT; either may be left out."""
+        if self.dut is not None:
+            if self.dut_id is None:
+                self.dut_id = self.dut.dut_id
+            elif self.dut_id != self.dut.dut_id:
+                raise ValueError(
+                    f"dut_id {self.dut_id} does not match dut.dut_id {self.dut.dut_id}"
+                )
+        return self
 
 
 class CreateSession(StrictModel):

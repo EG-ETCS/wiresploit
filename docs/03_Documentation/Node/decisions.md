@@ -635,3 +635,38 @@ say something new: add a new one that replaces it, and mark the old one
   in Core can grow without new decoding code, and each bus of a burst is
   decoded on its own.
 - **Date:** 2026-12-06.
+
+### D-36. Core sends two JSONs to each Node and takes its status reports
+
+- **Decision:** Core's Node client (`core/backend/app/node/client.py`) talks
+  to the Node agent over D-33 only. Each Node gets two JSON objects:
+    - the **common session config**, the same for every Node, when the
+      analyst confirms a session (`POST /api/v1/sessions`): session name,
+      analyst, `dut_id` and the DUT block (name, model, voltage, notes);
+    - its **own capture config** at Start
+      (`POST /api/v1/sessions/{id}/capture/start`): the channels and buses
+      saved for that Node in the Nodes panel (D-34), or the default of one
+      UART receive line on ch0.
+    - Save in the Nodes panel keeps the config in Core and checks it with the
+      agent's rules (`app/models/capture.py`); nothing is sent to the Node
+      then. Stop is `capture/stop` then `close`; undoing a Start that failed
+      on another Node only stops Capture, so the session stays open.
+    - A session the Node still holds from a setup that never started is
+      closed first; the agent's 409 names it in `session_id`.
+    - One shared token, `WIRESPLOIT_NODE_TOKEN` in Core's `.env` and
+      `NODE_TOKEN` in each Node's `node.conf`, until pairing exists.
+    - Core takes `PUT /api/v1/nodes/{node_id}/status` with that token and maps
+      Online, Ready and Running to online, ready and recording; a failed
+      Capture shows as error with the Node's reason. The `node_id` must be one
+      of `WIRESPLOIT_NODES`, which now lists agent addresses on port 8701.
+    - The Capture tab of the Nodes panel is the POC 1 screen
+      (`CaptureChannels.jsx`, `lib/captureConfig.js`).
+    - `tools/dev_with_agents.py` runs Core in memory with two real agents and
+      the fake pi5la, for trying the UI without Elasticsearch or a Pi.
+      `tests/test_node_agent.py` runs Core against the real agent the same
+      way. `tools/fake_pi_node.py` still speaks the old routes and no longer
+      works with Core's client.
+- **Why:** the team agreed on D-33's two JSONs; keeping the capture config in
+  Core until Start means one owner, and the Node always records exactly what
+  came with the Start it runs.
+- **Date:** 2026-12-06.

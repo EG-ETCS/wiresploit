@@ -275,6 +275,7 @@ class NodeAgent:
                         409,
                         errs.WRONG_STATE,
                         f"session {self.session.session_id} is open; close it first",
+                        session_id=self.session.session_id,
                     )
                 if self._closed_record(session_id) is not None:
                     raise AgentError(

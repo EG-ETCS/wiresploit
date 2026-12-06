@@ -39,3 +39,29 @@ class ElasticsearchNodeConfigurationRepository:
 
     async def configured_nodes(self) -> list[NodeTarget]:
         return [NodeTarget(item.node_id, item.address) for item in await self.list_all()]
+
+
+class InMemoryNodeConfigurationRepository:
+    """Node identity and role kept in memory: for tests and the dev run
+    (tools/dev_with_agents.py), when there is no Elasticsearch."""
+
+    def __init__(self):
+        self._records: dict[str, NodeConfigurationRecord] = {}
+
+    async def create(self, record: NodeConfigurationRecord) -> bool:
+        if record.node_id in self._records:
+            return False
+        self._records[record.node_id] = record
+        return True
+
+    async def save(self, record: NodeConfigurationRecord) -> None:
+        self._records[record.node_id] = record
+
+    async def get(self, node_id: str) -> NodeConfigurationRecord | None:
+        return self._records.get(node_id)
+
+    async def list_all(self) -> list[NodeConfigurationRecord]:
+        return list(self._records.values())
+
+    async def configured_nodes(self) -> list[NodeTarget]:
+        return [NodeTarget(item.node_id, item.address) for item in self._records.values()]

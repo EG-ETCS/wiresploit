@@ -25,10 +25,10 @@ test('numbers outside the limits or not whole are rejected', () => {
   assert.ok(validateConfig({ ...valid(), dmaBufferKb: 10.5 }).dmaBufferKb)
 })
 
-test('capture starts with one channel and no action settings', () => {
+test('capture starts with one UART receive channel and no action settings', () => {
   const config = valid()
-  assert.equal(config.capture.channels.length, 1)
-  assert.equal(config.capture.channels[0].channel, 0)
-  assert.equal(config.capture.channels[0].channelType, 'data')
+  const on = config.capture.channels.filter((entry) => entry.on)
+  assert.equal(on.length, 1)
+  assert.deepEqual([on[0].channel, on[0].protocol, on[0].type], [0, 'uart', 'rx'])
   assert.equal('action' in config, false)
 })

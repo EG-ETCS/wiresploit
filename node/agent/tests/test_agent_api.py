@@ -8,6 +8,7 @@ Owner: node
 Skipped when FastAPI or httpx is missing (node/agent/requirements.txt).
 """
 
+import json
 import os
 import shutil
 import sys
@@ -147,6 +148,30 @@ class TestApi(unittest.TestCase):
         self.assertEqual(body["error"], "invalid_config")
         self.assertEqual(body["field"], "config.dutid")
         self.assertEqual(body["state"], "Online")
+
+    def test_common_config_keeps_session_name_and_dut(self):
+        config = {
+            "name": "Lock run 1",
+            "analyst": "Analyst A",
+            "dut": {"dut_id": "DUT-1", "name": "Smart lock", "voltage_v": 3.3},
+        }
+        response = self.post("/sessions", {"session_id": "S-42", "config": config})
+        self.assertEqual(response.status_code, 201)
+        with open(os.path.join(self.tmp, "S-42", "session.json")) as stored_file:
+            stored = json.load(stored_file)
+        self.assertEqual(stored["config"]["dut_id"], "DUT-1")
+        self.assertEqual(stored["config"]["dut"]["voltage_v"], 3.3)
+
+    def test_dut_ids_that_disagree_are_refused(self):
+        config = {"dut_id": "DUT-2", "dut": {"dut_id": "DUT-1", "name": "lock"}}
+        response = self.post("/sessions", {"session_id": "S-42", "config": config})
+        self.assertEqual(response.status_code, 400)
+
+    def test_another_open_session_is_named_in_the_conflict(self):
+        self.post("/sessions", {"session_id": "S-42"})
+        response = self.post("/sessions", {"session_id": "S-43"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["session_id"], "S-42")
 
     def test_bad_session_id_is_refused(self):
         response = self.post("/sessions", {"session_id": "../etc"})

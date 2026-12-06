@@ -4,6 +4,7 @@
  *          Pure functions, no React and no network.
  * Owner: Full Stack team
  */
+import { defaultCapture } from './captureConfig.js'
 
 export const NODE_ROLES = { NONE: 'none', CAPTURE: 'capture', SNAPSHOT: 'snapshot' }
 
@@ -24,27 +25,6 @@ export const LIMITS = {
   dmaPeriods: { min: 2, max: 64, unit: '' },
 }
 
-export const CAPTURE_OPTIONS = {
-  protocols: ['UART', 'SPI', 'I2C'],
-  samplingRatesMHz: [1, 2, 3, 4, 5, 6, 8, 10],
-  triggers: ['immediate', 'rising_edge', 'falling_edge', 'any_edge'],
-  channelTypes: ['data', 'clock', 'chip_select', 'address', 'digital', 'analog'],
-  uartTypes: ['ttl'],
-  spiTypes: ['standard', 'dual', 'quad'],
-  i2cTypes: ['standard', 'smbus'],
-  spiClockRatesHz: [1000000, 2000000, 5000000, 10000000, 20000000],
-  i2cClockRatesHz: [100000, 400000, 1000000],
-  spiModes: [0, 1, 2, 3],
-  chipSelects: ['active_low', 'active_high'],
-  addressBits: [7, 10],
-  baudRates: [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600],
-  dataBits: [5, 6, 7, 8],
-  parity: ['None', 'Even', 'Odd'],
-  stopBits: [1, 2],
-  flowControl: ['None', 'RTS/CTS', 'XON/XOFF'],
-  bitOrder: ['LSB first', 'MSB first'],
-}
-
 /** @returns {object} The configuration a node starts with. */
 export function createDefaultConfig(node) {
   return {
@@ -54,20 +34,7 @@ export function createDefaultConfig(node) {
     maxCaptureMb: 256,
     dmaBufferKb: 512,
     dmaPeriods: 4,
-    capture: {
-      source: 'Onboard', protocol: 'UART', samplingRateMHz: 1,
-      gapTimeMs: 10, preTimeMs: 100, postTimeMs: 100,
-      maxDurationS: null, silenceTimeoutS: null, trigger: 'immediate', channelType: 'data',
-      protocolType: 'ttl', clockHz: 1000000, spiMode: 0, chipSelect: 'active_low', addressBits: 7,
-      baudRate: 9600, dataBits: 8,
-      parity: 'None', stopBits: 1, flowControl: 'None', bitOrder: 'LSB first',
-      channels: [{
-        channel: 0, protocol: 'UART', trigger: 'immediate', channelType: 'data',
-        protocolType: 'ttl', clockHz: 1000000, spiMode: 0, chipSelect: 'active_low', addressBits: 7,
-        baudRate: 9600, dataBits: 8, parity: 'None', stopBits: 1,
-        flowControl: 'None', bitOrder: 'LSB first',
-      }],
-    },
+    capture: defaultCapture(),
   }
 }
 

@@ -42,9 +42,13 @@ It has two kinds of part:
 | `node/actions/` | Actions function (placeholder, not started) |
 | `node/scripts/` | Setup, test, build, deploy and docs scripts |
 | `.devcontainer/node/` | Dev container for Node work |
+| `core/backend/` | Core's Backend (FastAPI): live timeline, sessions and DUTs, Node service and Node client (D-36) |
+| `core/frontend/` | Core's web application (React, Vite): live timeline, Nodes panel, analysis, injection |
 | `AGENTS.local.md.example` | Template for your personal, gitignored agent notes |
 
-Core's code lives on its own branches for now.
+Core talks to each Node agent over HTTP (D-33, D-36). To try both without
+Elasticsearch or a Pi, run `core/backend/tools/dev_with_agents.py` and
+`npm run dev` in `core/frontend`.
 
 ## Terminology
 

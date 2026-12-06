@@ -2,11 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { readNodes, rescanNodes, writeNodeConfig } from '../api.js'
 import { NODE_COLORS, NODE_ROLES, NODE_STATUS, createDefaultConfig } from '../lib/nodeConfig.js'
-
-function titleCase(value) {
-  if (typeof value !== 'string' || !value) return value
-  return value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
-}
+import { fromApiCapture, toApiCapture } from '../lib/captureConfig.js'
 
 function toUiNode(node, index) {
   const id = node.node_id
@@ -14,32 +10,6 @@ function toUiNode(node, index) {
   const defaults = createDefaultConfig({ id, color })
   const apiConfig = node.config ?? {}
   const setup = apiConfig.setup ?? {}
-  const capture = apiConfig.capture ?? {}
-  const uiChannels = (capture.channels ?? []).map((entry) => {
-    const protocolConfig = entry.protocol_config ?? {}
-    return {
-      channel: entry.channel,
-      trigger: entry.trigger?.type === 'rising' ? 'rising_edge'
-        : entry.trigger?.type === 'falling' ? 'falling_edge'
-          : entry.trigger?.type ?? 'immediate',
-      protocol: entry.protocol ? entry.protocol.toUpperCase() : 'UART',
-      channelType: entry.type ?? 'data',
-      protocolType: protocolConfig.electrical_type
-        ?? (entry.protocol === 'uart' ? 'ttl' : entry.protocol_type ?? 'standard'),
-      baudRate: entry.baud ?? 9600,
-      clockHz: entry.clock_hz ?? 1_000_000,
-      dataBits: protocolConfig.data_bits ?? 8,
-      parity: titleCase(protocolConfig.parity) ?? 'None',
-      stopBits: protocolConfig.stop_bits ?? 1,
-      flowControl: protocolConfig.flow_control === 'rts_cts' ? 'RTS/CTS'
-        : protocolConfig.flow_control === 'xon_xoff' ? 'XON/XOFF' : 'None',
-      bitOrder: protocolConfig.bit_order === 'msb_first' ? 'MSB first' : 'LSB first',
-      spiMode: protocolConfig.mode ?? 0,
-      chipSelect: protocolConfig.chip_select ?? 'active_low',
-      addressBits: protocolConfig.address_bits ?? 7,
-    }
-  })
-  const channel = uiChannels[0] ?? defaults.capture.channels[0]
   const state = node.connection !== 'online' || node.state === 'error'
     ? NODE_STATUS.UNREACHABLE
     : node.state === 'recording' ? NODE_STATUS.RUNNING
@@ -64,19 +34,7 @@ function toUiNode(node, index) {
       dmaBufferKb: setup.dma_buffer_size_bytes != null
         ? setup.dma_buffer_size_bytes / 1024 : defaults.dmaBufferKb,
       dmaPeriods: setup.dma_periods ?? defaults.dmaPeriods,
-      capture: {
-        ...defaults.capture,
-        protocol: channel.protocol,
-        samplingRateMHz: capture.sampling_rate_hz != null
-          ? capture.sampling_rate_hz / 1_000_000 : defaults.capture.samplingRateMHz,
-        gapTimeMs: capture.gap_time_ms ?? defaults.capture.gapTimeMs,
-        preTimeMs: capture.pre_time_ms ?? defaults.capture.preTimeMs,
-        postTimeMs: capture.post_time_ms ?? defaults.capture.postTimeMs,
-        maxDurationS: capture.max_duration_ms != null ? capture.max_duration_ms / 1000 : null,
-        silenceTimeoutS: capture.silence_timeout_ms != null ? capture.silence_timeout_ms / 1000 : null,
-        ...channel,
-        channels: uiChannels.length ? uiChannels : defaults.capture.channels,
-      },
+      capture: fromApiCapture(apiConfig.capture),
     },
   }
 }
@@ -86,51 +44,6 @@ function toUiNodes(apiNodes) {
 }
 
 function toApiConfig(config) {
-  const capture = config.capture
-  const allowedTypes = {
-    uart: ['ttl'],
-    spi: ['standard', 'dual', 'quad'],
-    i2c: ['standard', 'smbus'],
-  }
-  const channels = capture.channels?.length ? capture.channels : [{
-    channel: 0, trigger: capture.trigger, protocol: capture.protocol, channelType: capture.channelType,
-    protocolType: capture.protocolType, baudRate: capture.baudRate, clockHz: capture.clockHz,
-    dataBits: capture.dataBits, parity: capture.parity, stopBits: capture.stopBits,
-    flowControl: capture.flowControl, bitOrder: capture.bitOrder, spiMode: capture.spiMode,
-    chipSelect: capture.chipSelect, addressBits: capture.addressBits,
-  }]
-  const serializeChannel = (entry) => {
-    const protocol = entry.protocol.toLowerCase()
-    const protocolType = allowedTypes[protocol].includes(entry.protocolType)
-      ? entry.protocolType : allowedTypes[protocol][0]
-    const protocolConfig = protocol === 'uart'
-      ? {
-          format: `${entry.dataBits}${entry.parity[0]}${entry.stopBits}`,
-          electrical_type: entry.protocolType,
-          data_bits: entry.dataBits,
-          parity: entry.parity.toLowerCase(),
-          stop_bits: entry.stopBits,
-          flow_control: entry.flowControl === 'RTS/CTS' ? 'rts_cts'
-            : entry.flowControl === 'XON/XOFF' ? 'xon_xoff' : 'none',
-          bit_order: entry.bitOrder === 'MSB first' ? 'msb_first' : 'lsb_first',
-        }
-      : protocol === 'spi'
-        ? { mode: entry.spiMode, chip_select: entry.chipSelect,
-          bit_order: entry.bitOrder === 'MSB first' ? 'msb_first' : 'lsb_first' }
-        : { address_bits: entry.addressBits }
-    return {
-      channel: entry.channel,
-      trigger: { type: entry.trigger === 'rising_edge' ? 'rising'
-        : entry.trigger === 'falling_edge' ? 'falling' : entry.trigger },
-      protocol,
-      type: entry.channelType,
-      baud: protocol === 'uart' ? entry.baudRate : null,
-      clock_hz: protocol === 'uart' ? null : entry.clockHz,
-      protocol_type: protocol === 'uart' ? `${entry.dataBits}${entry.parity[0]}${entry.stopBits}` : protocolType,
-      protocol_config: protocolConfig,
-    }
-  }
-
   return {
     name: config.name,
     description: config.description,
@@ -141,15 +54,7 @@ function toApiConfig(config) {
       dma_buffer_size_bytes: Math.round(config.dmaBufferKb * 1024),
       dma_periods: config.dmaPeriods,
     },
-    capture: {
-      sampling_rate_hz: capture.samplingRateMHz * 1_000_000,
-      gap_time_ms: capture.gapTimeMs,
-      pre_time_ms: capture.preTimeMs,
-      post_time_ms: capture.postTimeMs,
-      max_duration_ms: Number.isFinite(capture.maxDurationS) ? Math.round(capture.maxDurationS * 1000) : null,
-      silence_timeout_ms: Number.isFinite(capture.silenceTimeoutS) ? Math.round(capture.silenceTimeoutS * 1000) : null,
-      channels: channels.map(serializeChannel),
-    },
+    capture: toApiCapture(config.capture),
   }
 }
 
@@ -195,7 +100,7 @@ export function useNodes() {
   const saveNodeConfig = useCallback(async (nodeId, config) => {
     const response = await writeNodeConfig(nodeId, toApiConfig(config))
     if (!response.delivery?.ok) {
-      throw new Error(response.delivery?.error || 'The Core did not confirm configuration delivery.')
+      throw new Error(response.delivery?.error || 'The Core did not save the configuration.')
     }
     const updated = toUiNode(response.node, 0)
     setNodes((previous) => previous.map((node) => node.id === nodeId ? updated : node))

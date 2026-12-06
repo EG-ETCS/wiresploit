@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.models.capture import CaptureConfig, default_capture
+
 NODE_INDEX = "wiresploit-node"
 NODE_MAPPINGS = {
     "dynamic": "strict",
@@ -49,33 +51,6 @@ class NodeSetup(BaseModel):
         return self
 
 
-class ChannelTrigger(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    type: Literal["immediate", "rising", "falling", "any_edge"] = "immediate"
-
-
-class ChannelConfiguration(BaseModel):
-    """One decoded channel; protocol_config carries protocol-specific options."""
-
-    model_config = ConfigDict(extra="forbid")
-    channel: int = Field(ge=0, le=7)
-    trigger: ChannelTrigger = Field(default_factory=ChannelTrigger)
-    protocol: Literal["uart", "spi", "i2c"] = "uart"
-    type: str = Field(default="data", min_length=1, max_length=32)
-    baud: int | None = Field(default=9600, ge=1, le=10_000_000)
-    clock_hz: int | None = Field(default=None, ge=1, le=100_000_000)
-    protocol_type: str = Field(default="8N1", min_length=1, max_length=32)
-    protocol_config: dict = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def protocol_timing_is_present(self) -> "ChannelConfiguration":
-        if self.protocol == "uart" and self.baud is None:
-            raise ValueError("UART channel requires baud")
-        if self.protocol in {"spi", "i2c"} and self.clock_hz is None:
-            raise ValueError(f"{self.protocol.upper()} channel requires clock_hz")
-        return self
-
-
 class NodeConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(default="Node", min_length=1, max_length=64)
@@ -85,9 +60,8 @@ class NodeConfig(BaseModel):
         node_name="Node", max_capture_size_bytes=268_435_456,
         dma_buffer_size_bytes=524_288, dma_periods=4,
     ))
-    capture: "CaptureConfiguration" = Field(default_factory=lambda: CaptureConfiguration(
-        channels=[ChannelConfiguration(channel=0)],
-    ))
+    # The per-Node JSON sent at capture start (D-34): channels and buses.
+    capture: CaptureConfig = Field(default_factory=default_capture)
 
     @field_validator("name")
     @classmethod
@@ -108,27 +82,12 @@ class NodeConfig(BaseModel):
     def setup_name_matches_node_name(self) -> "NodeConfig":
         if self.setup.node_name != self.name:
             raise ValueError("setup.node_name must match name")
-        channel_ids = [channel.channel for channel in self.capture.channels]
-        if len(channel_ids) != len(set(channel_ids)):
-            raise ValueError("capture.channels must not contain duplicate channel numbers")
         return self
 
-    def node_agent_payload(self) -> dict:
-        """Only the agreed hardware configuration is sent to the Node Agent."""
-        return {"setup": self.setup.model_dump(mode="json"),
-                "capture": self.capture.model_dump(mode="json")}
-
-
-class CaptureConfiguration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    sampling_rate_hz: Literal[1_000_000, 2_000_000, 3_000_000, 4_000_000,
-                              5_000_000, 6_000_000, 8_000_000, 10_000_000] = 1_000_000
-    gap_time_ms: int = Field(default=10, ge=0, le=60_000)
-    pre_time_ms: int = Field(default=100, ge=0, le=60_000)
-    post_time_ms: int = Field(default=100, ge=0, le=60_000)
-    max_duration_ms: int | None = Field(default=None, ge=1, le=86_400_000)
-    silence_timeout_ms: int | None = Field(default=None, ge=1, le=3_600_000)
-    channels: list[ChannelConfiguration] = Field(min_length=1, max_length=8)
+    def capture_body(self) -> dict:
+        """The per-Node JSON the Node agent gets at capture start. The setup
+        values stay in Core: the agent has no options for them yet."""
+        return self.capture.agent_body()
 
 
 NodeConfig.model_rebuild()
@@ -192,7 +151,7 @@ class SaveNodeConfigurationResponse(BaseModel):
 class NodeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     setup: NodeSetup
-    capture: CaptureConfiguration
+    capture: CaptureConfig
 
 
 class ApplyAllInput(BaseModel):

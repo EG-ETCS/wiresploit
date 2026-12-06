@@ -419,7 +419,9 @@ agent (D-33) has its first step: sessions, Capture start and stop, and the
 status push, tested on a laptop with a fake pi5la and a fake Core. Capture
 start takes channels and buses and writes a capture plan (D-34), and sr2es
 decodes every bus in it (D-35), checked against the real sigrok-cli 0.7.2 with
-generated bursts, not yet on a Pi. Not yet:
+generated bursts, not yet on a Pi. Core's Node client speaks this API and
+takes the status push (D-36); `core/backend/tests/test_node_agent.py` runs
+Core against the real agent. Not yet:
 running it on the Pi as a systemd service, pairing and mDNS, Actions.
 
 ## Using this file as a template

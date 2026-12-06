@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  allowedRates, captureProblems, defaultCapture, fromApiCapture, groupBuses, recordedWidth,
+  toApiCapture,
+} from './captureConfig.js'
+
+/** POC 1's example: a UART console on ch0-1 and an SPI flash on ch2-3. */
+function example() {
+  const capture = defaultCapture()
+  capture.rateMSa = 50
+  capture.channels[0] = { channel: 0, on: true, name: 'console_rx', protocol: 'uart', type: 'rx', bus: 'console' }
+  capture.channels[1] = { channel: 1, on: true, name: 'console_tx', protocol: 'uart', type: 'tx', bus: 'console' }
+  capture.channels[2] = { channel: 2, on: true, name: 'flash_clk', protocol: 'spi', type: 'clk', bus: 'flash' }
+  capture.channels[3] = { channel: 3, on: true, name: 'flash_mosi', protocol: 'spi', type: 'mosi', bus: 'flash' }
+  capture.options = { console: { baud: 9600, data_bits: 8, parity: 'none', stop_bits: 1 } }
+  return capture
+}
+
+test('the default capture is valid and records one channel', () => {
+  const capture = defaultCapture()
+  assert.deepEqual(captureProblems(capture), [])
+  assert.equal(recordedWidth(capture.channels), 1)
+})
+
+test('the highest channel that is on sets the recorded block', () => {
+  const capture = example()
+  assert.equal(recordedWidth(capture.channels), 4)
+  capture.channels[7] = { channel: 7, on: true, name: 'reset', protocol: 'raw', type: 'level', bus: 'reset' }
+  assert.equal(recordedWidth(capture.channels), 8)
+})
+
+test('rates are clean dividers within the limit for the block', () => {
+  assert.deepEqual(allowedRates(8), [1, 2, 4, 5, 8, 10, 20, 25, 40, 50])
+  assert.equal(allowedRates(4).at(-1), 100)
+  assert.equal(allowedRates(2).at(-1), 200)
+  const capture = example()
+  capture.rateMSa = 100
+  capture.channels[7] = { channel: 7, on: true, name: 'reset', protocol: 'raw', type: 'level', bus: 'reset' }
+  assert.match(captureProblems(capture).join(' '), /100 MSa\/s is not allowed with 8/)
+})
+
+test('channels group into buses with their wires', () => {
+  const buses = groupBuses(example())
+  assert.deepEqual(buses.map((bus) => [bus.name, bus.protocol, bus.wires]), [
+    ['console', 'uart', { rx: 0, tx: 1 }],
+    ['flash', 'spi', { clk: 2, mosi: 3 }],
+  ])
+  assert.ok(buses.every((bus) => bus.problems.length === 0))
+})
+
+test('wiring mistakes are reported', () => {
+  const capture = example()
+  capture.channels[3] = { ...capture.channels[3], type: 'clk' }
+  assert.match(captureProblems(capture).join(' '), /ch2 and ch3 are both clk/)
+  assert.match(captureProblems(capture).join(' '), /Needs a mosi or miso channel/)
+
+  const i2c = defaultCapture()
+  i2c.channels[0] = { channel: 0, on: true, name: 'sda', protocol: 'i2c', type: 'sda', bus: 'sensor' }
+  assert.match(captureProblems(i2c).join(' '), /Needs a scl channel/)
+
+  const mixed = example()
+  mixed.channels[2] = { ...mixed.channels[2], bus: 'console' }
+  assert.match(captureProblems(mixed).join(' '), /ch2 is SPI, but bus console is UART/)
+})
+
+test('the API body matches what the Node agent accepts', () => {
+  const body = toApiCapture(example())
+  assert.equal(body.rate, '50M')
+  assert.deepEqual(body.channels[2], { channel: 2, name: 'flash_clk', protocol: 'spi', type: 'clk', bus_name: 'flash' })
+  assert.deepEqual(body.buses[0], {
+    bus_name: 'console', protocol: 'uart', wires: { rx: 0, tx: 1 },
+    options: { baud: 9600, data_bits: 8, parity: 'none', stop_bits: 1 },
+  })
+  assert.deepEqual(body.buses[1].options, { mode: 0, bit_order: 'msb_first', cs_polarity: 'active_low' })
+})
+
+test('reading the API body back gives the same capture', () => {
+  const body = toApiCapture(example())
+  assert.deepEqual(toApiCapture(fromApiCapture(body)), body)
+  assert.equal(fromApiCapture(body).channels[5].on, false)
+})

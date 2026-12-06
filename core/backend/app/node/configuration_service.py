@@ -1,19 +1,26 @@
-"""Node list, configuration delivery, bulk settings and role management."""
+"""Node list, node configurations, bulk settings and role management.
+
+Save keeps a Node's configuration in Core, checked with the same rules the
+agent applies (app/models/capture.py). Nothing is sent to the Node then: its
+capture config goes with Start, its common session config with the session
+setup (D-33, D-34). ``capture_body`` is what NodeService sends at Start.
+"""
 from __future__ import annotations
 
 import asyncio
 from typing import Any
 
-from app.errors import Conflict, NodeCommandFailed, NotFound
+from app.errors import Conflict, NotFound
 from app.models.node import NodeResult, NodeState, NodeStatus, NodeTarget
 from app.models.node_configuration import (
     ApplyAllResult, NodeConfig, NodeConfigurationRecord, NodeConfigurationResponse, NodeSetup,
     NodeDelivery, NodeRole, NodeRoleUpdate, NodeSettings, SaveNodeConfigurationResponse,
 )
-from app.node.client import NodeClient, NodeCommandError, NodeCommandRefused
+from app.node.client import NodeClient, NodeCommandError
 from app.node.configuration_repository import NodeConfigurationRepository
 from app.node.directory import NodeDirectory
 from app.node.service import NodeService
+from app.models.capture import default_capture
 
 
 class NodeConfigurationService:
@@ -42,14 +49,10 @@ class NodeConfigurationService:
     async def save_config(self, node_id: str, config: NodeConfig) -> SaveNodeConfigurationResponse:
         target = await self._target(node_id)
         await self._assert_session_stopped()
-        delivery = await self._deliver(target, config)
-        if delivery.ok:
-            self._configs[node_id] = config
+        self._configs[node_id] = config
         node = (await self._views([target], probe=False))[0]
         node = node.model_copy(update={"config": config})
-        if not delivery.ok:
-            node = node.model_copy(update={"connection": "unreachable", "connection_note": delivery.error})
-        return SaveNodeConfigurationResponse(node=node, delivery=delivery)
+        return SaveNodeConfigurationResponse(node=node, delivery=self._stored(node_id))
 
     async def apply_all(self, settings: NodeSettings) -> list[ApplyAllResult]:
         targets = await self._targets()
@@ -67,29 +70,10 @@ class NodeConfigurationService:
                 "setup": settings.setup.model_copy(update={"node_name": current.name}).model_dump(),
                 "capture": settings.capture.model_dump(),
             })
-            try:
-                delivery = await self._deliver(target, new_config)
-            except NodeCommandFailed as exc:
-                return ApplyAllResult(
-                    node_id=target.node_id, ok=False, skipped=False,
-                    error=exc.results[0].get("error", str(exc)),
-                )
-            if delivery.ok:
-                self._configs[target.node_id] = new_config
-            return ApplyAllResult(
-                node_id=target.node_id, ok=delivery.ok, skipped=False, error=delivery.error
-            )
+            self._configs[target.node_id] = new_config
+            return ApplyAllResult(node_id=target.node_id, ok=True, skipped=False, error=None)
 
-        outcomes = await asyncio.gather(*(apply(target) for target in eligible))
-        skipped = [ApplyAllResult(node_id=t.node_id, ok=True, skipped=True, error="recording") for t in locked]
-        results = list(outcomes) + skipped
-        refused = [r for r in results if not r.ok and r.error and r.error.startswith("refused:")]
-        if refused:
-            raise NodeCommandFailed(
-                "One or more Nodes refused their configuration.", "config",
-                [r.model_dump() for r in results],
-            )
-        return results
+        return list(await asyncio.gather(*(apply(target) for target in eligible)))
 
     async def update_roles(self, updates: list[NodeRoleUpdate]) -> list[NodeConfigurationResponse]:
         await self._assert_session_stopped()
@@ -158,17 +142,14 @@ class NodeConfigurationService:
         else:
             await self._repository.create(record)
 
-    async def _deliver(self, target: NodeTarget, config: NodeConfig) -> NodeDelivery:
-        try:
-            await self._client.put_config(target, config.node_agent_payload())
-        except NodeCommandRefused as exc:
-            raise NodeCommandFailed(
-                f"Node {target.node_id} refused its configuration.", "config",
-                [NodeResult(target.node_id, False, str(exc)).to_dict()],
-            ) from exc
-        except NodeCommandError as exc:
-            return NodeDelivery(node_id=target.node_id, ok=False, error=f"Node unreachable: {exc}")
-        return NodeDelivery(node_id=target.node_id, ok=True)
+    def _stored(self, node_id: str) -> NodeDelivery:
+        """Save keeps the config in Core; the Node gets it at Start."""
+        return NodeDelivery(node_id=node_id, ok=True, error=None)
+
+    def capture_body(self, node_id: str) -> dict[str, Any]:
+        """The capture config a Node gets at Start: its saved one, or the default."""
+        config = self._configs.get(node_id)
+        return config.capture_body() if config else default_capture().agent_body()
 
     async def _state_map(self) -> dict[str, NodeState]:
         return {status.node_id: status.state for status in await self._sessions.statuses()}

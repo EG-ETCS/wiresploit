@@ -65,3 +65,31 @@
   .role-row-desc { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .toggle-track, .toggle-track::after { transition: none; } }
+
+/* Capture tab: channels, rate and decoders (CaptureChannels.jsx). */
+.capture-channels { display: flex; flex-direction: column; gap: 6px; }
+.channel-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+.channel-button { display: flex; flex-direction: column; align-items: center; padding: 6px 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg1); color: var(--text); cursor: pointer; }
+.channel-button .channel-number { font: 600 var(--text-md) var(--mono); }
+.channel-button .channel-gpio { font: var(--text-xs) var(--mono); color: var(--text-faint); }
+.channel-button.is-on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.channel-button.is-on .channel-gpio { color: var(--bg); opacity: 0.8; }
+.channel-button.is-recorded { border-style: dashed; }
+.channel-button:disabled { opacity: 0.55; cursor: not-allowed; }
+.channel-table { border: 1px solid var(--border-soft); border-radius: var(--radius-sm); margin-top: 8px; }
+.channel-row { display: grid; grid-template-columns: 76px minmax(0, 1.3fr) 120px 96px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--border-soft); }
+.channel-row.is-head { border-top: 0; font-size: var(--text-xs); color: var(--text-dim); }
+.channel-row input, .channel-row select, .channel-row [role="cell"] { width: 100%; min-width: 0; }
+.channel-id { display: flex; flex-direction: column; font: 600 var(--text-sm) var(--mono); }
+.channel-id small { font-weight: 400; color: var(--text-faint); }
+.channel-protocol { display: flex; align-items: center; gap: 6px; }
+.lane-mark { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.lane-mark.is-raw { border: 1.5px solid var(--text-dim); }
+.decoder-card { border: 1px solid var(--border-soft); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 8px; }
+.decoder-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.decoder-wires { margin-left: auto; font: var(--text-xs) var(--mono); color: var(--text-dim); }
+@media (max-width: 640px) {
+  .channel-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .channel-row { grid-template-columns: 1fr 1fr; }
+  .channel-row.is-head { display: none; }
+}

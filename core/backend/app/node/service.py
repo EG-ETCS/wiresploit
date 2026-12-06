@@ -1,17 +1,16 @@
-"""Node Service, session part: send the session + DUT info (JSON 2), start, stop,
+"""Node Service, session part: send the common session config, start, stop,
 and keep each node's state (online -> ready -> recording).
 
-Scope: only what a session needs from the nodes. The node configuration
-(JSON 1: capture mode, channels, buses) is NOT handled here; it belongs to
-the Node Service owner, who also replaces EnvNodeDirectory with the real
-list of configured nodes.
+Two JSON objects go to each Node (D-33, D-34): the common session config (the
+same for every Node) when the session is set up, and the Node's own capture
+config at Start. The capture configs come from the Node Configuration Service
+through ``capture_configs``; a Node without a saved one records the default
+(one UART receive line on channel 0).
 
-Commands go to all nodes at once (concurrently). Every command gets its own
-command_id, so a node can recognise a repeat.
-
-Node states live in memory: a Core restart shows every node as online again
-until the next command. Nodes do not report their state yet; record() is
-where their acks and heartbeats will land when they do.
+Commands go to all nodes at once (concurrently). Node states are kept in
+memory: the answers to the Core's own commands set them, and so do the status
+reports the Node agents send (``record_status``, D-33). A Core restart shows
+every node as online until one of the two arrives.
 """
 from __future__ import annotations
 
@@ -19,17 +18,23 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.ids import new_id
+from app.models.capture import default_capture
 from app.models.node import NodeResult, NodeState, NodeStatus, NodeTarget
 from app.node.client import NodeClient, NodeCommandError
 from app.node.directory import NodeDirectory
 
 
 class NodeService:
-    def __init__(self, directory: NodeDirectory, client: NodeClient):
+    def __init__(
+        self,
+        directory: NodeDirectory,
+        client: NodeClient,
+        capture_configs: Callable[[str], dict[str, Any]] | None = None,
+    ):
         self._directory = directory
         self._client = client
         self._states: dict[str, NodeStatus] = {}
+        self.capture_configs = capture_configs or (lambda _node_id: default_capture().agent_body())
 
     async def configured_nodes(self) -> list[NodeTarget]:
         return await self._directory.configured_nodes()
@@ -63,27 +68,72 @@ class NodeService:
             node_id=node_id, state=state, session_id=session_id, error=error
         )
 
+    # Agent states (D-33) -> the Core's node states.
+    AGENT_STATES = {"Online": NodeState.ONLINE, "Ready": NodeState.READY,
+                    "Running": NodeState.RECORDING}
+
+    def record_status(self, node_id: str, status: dict[str, Any]) -> NodeStatus:
+        """Take a status report a Node agent sent (``PUT /api/v1/nodes/{id}/status``).
+
+        A failed Capture shows as error with the Node's reason; otherwise the
+        agent's state is mapped as is.
+        """
+        state = self.AGENT_STATES.get(str(status.get("state")), NodeState.ERROR)
+        capture = status.get("capture") or {}
+        error = status.get("last_error") or None
+        if capture.get("state") == "failed":
+            state = NodeState.ERROR
+        elif state is not NodeState.ERROR:
+            error = None
+        session_id = status.get("session_id") if state is not NodeState.ONLINE else None
+        self.record(node_id, state, session_id, error)
+        return self._states[node_id]
+
     # --- Commands ---------------------------------------------------------------
 
     async def send_session(self, nodes: list[NodeTarget], info: dict[str, Any]) -> list[NodeResult]:
-        """Broadcast JSON 2 ({"session": ..., "dut": ...}). Accepted -> ready."""
-        session_id = info["session"]["session_id"]
-        results = await self._broadcast(nodes, self._client.put_session, lambda: dict(info))
+        """Send the common session config. Accepted -> ready.
+
+        ``info`` is the session and DUT as the Core saved them
+        (``{"session": ..., "dut": ...}``); every Node gets the same object.
+        """
+        session, dut = info["session"], info["dut"]
+        session_id = session["session_id"]
+        config = {
+            "name": session.get("name"),
+            "analyst": session.get("analyst"),
+            "dut_id": dut["dut_id"],
+            "dut": {key: dut.get(key) for key in ("dut_id", "name", "model", "voltage_v", "notes")},
+        }
+
+        async def one(node: NodeTarget) -> None:
+            await self._client.open_session(node, session_id, config)
+
+        results = await self._broadcast(nodes, one)
         self._record_results(results, session_id, NodeState.READY)
         return results
 
     async def start(self, nodes: list[NodeTarget], session_id: str) -> list[NodeResult]:
-        """Accepted -> recording."""
-        results = await self._broadcast(nodes, self._client.start, lambda: {"session_id": session_id})
+        """Send each Node its own capture config and start it. Accepted -> recording."""
+
+        async def one(node: NodeTarget) -> None:
+            await self._client.start_capture(node, session_id, self.capture_configs(node.node_id))
+
+        results = await self._broadcast(nodes, one)
         self._record_results(results, session_id, NodeState.RECORDING)
         return results
 
     async def stop(
         self, nodes: list[NodeTarget], session_id: str, keep_session: bool = False
     ) -> list[NodeResult]:
-        """Accepted -> online (the session is over), or back to ready when
-        keep_session (undoing a Start that failed on another node)."""
-        results = await self._broadcast(nodes, self._client.stop, lambda: {"session_id": session_id})
+        """Accepted -> online (the session is over, and closed on the Node), or
+        back to ready when keep_session (undoing a Start that failed on another
+        node: Capture stops, the session stays open)."""
+
+        async def one(node: NodeTarget) -> None:
+            await self._client.stop_capture(node, session_id, close=not keep_session)
+
+        results = await self._broadcast(nodes, one)
         if keep_session:
             self._record_results(results, session_id, NodeState.READY)
         else:
@@ -105,13 +155,11 @@ class NodeService:
     async def _broadcast(
         self,
         nodes: list[NodeTarget],
-        command: Callable[[NodeTarget, dict[str, Any]], Awaitable[None]],
-        make_body: Callable[[], dict[str, Any]],
+        command: Callable[[NodeTarget], Awaitable[None]],
     ) -> list[NodeResult]:
         async def one(node: NodeTarget) -> NodeResult:
-            body = {"command_id": new_id("cmd"), **make_body()}
             try:
-                await command(node, body)
+                await command(node)
             except NodeCommandError as exc:
                 return NodeResult(node.node_id, ok=False, error=str(exc))
             return NodeResult(node.node_id, ok=True)

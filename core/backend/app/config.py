@@ -7,6 +7,9 @@ ES_API_KEY        Elasticsearch API key, the "encoded" value Elasticsearch shows
 ES_USER, ES_PASS  Elasticsearch basic-auth login   (optional, same names Fluent Bit uses)
 WIRESPLOIT_NODES  Stand-in list of configured nodes until the Node Service
                   provides it: "pi-a=http://10.0.0.11:9000,pi-b=http://10.0.0.12:9000"
+WIRESPLOIT_NODE_TOKEN  Bearer token shared with every Node agent (D-33): sent
+                  with every order, and required on every status report.
+                  Empty: orders are refused by the Nodes and reports with 401.
 NODE_TIMEOUT_S    How long the Core waits for one node to answer (default 5)
 SESSION_SYNC_S    How often the Core sends the saved session to nodes that do
                   not have it yet, e.g. a node that connected later (default 5)
@@ -30,6 +33,7 @@ class Settings:
     es_user: str | None
     es_pass: str | None
     nodes: str
+    node_token: str | None
     node_timeout_s: float
     session_sync_s: float
 
@@ -41,6 +45,7 @@ def load_settings() -> Settings:
         es_user=os.environ.get("ES_USER") or None,
         es_pass=os.environ.get("ES_PASS") or None,
         nodes=os.environ.get("WIRESPLOIT_NODES", ""),
+        node_token=os.environ.get("WIRESPLOIT_NODE_TOKEN", "").strip() or None,
         node_timeout_s=float(os.environ.get("NODE_TIMEOUT_S", "5")),
         session_sync_s=float(os.environ.get("SESSION_SYNC_S", "5")),
     )

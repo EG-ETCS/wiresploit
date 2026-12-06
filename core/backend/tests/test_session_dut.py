@@ -32,10 +32,21 @@ DUT = {"name": "Smart lock", "model": "ESP32-WROOM", "voltage_v": 3.3, "notes": 
 
 
 class FakeNodes:
-    """Simulated Node Agents. refuse = {(node_id, path): (status, body)}."""
+    """Simulated Node agents answering the D-33 routes.
+
+    Each request is recorded under a short name: "/session" (POST
+    /api/v1/sessions, the common session config), "/start" (capture/start,
+    the Node's capture config), "/stop" (capture/stop) and "/close".
+    refuse = {(node_id, short name): (status, body)}. The real agent is
+    exercised in test_node_agent.py.
+    """
+
+    NAMES = (("/api/v1/sessions", "/session"), ("/capture/start", "/start"),
+             ("/capture/stop", "/stop"), ("/close", "/close"))
 
     def __init__(self):
-        self.requests: list[tuple[str, str, str, dict]] = []   # (node, method, path, body)
+        self.requests: list[tuple[str, str, str, dict | None]] = []   # (node, method, name, body)
+        self.headers: list[dict] = []
         self.refuse: dict[tuple[str, str], tuple[int, dict]] = {}
         self.unreachable: set[str] = set()
 
@@ -43,9 +54,12 @@ class FakeNodes:
         node = request.url.host
         if node in self.unreachable:
             raise httpx.ConnectError("no route to host", request=request)
-        body = json.loads(request.content)
-        self.requests.append((node, request.method, request.url.path, body))
-        status, answer = self.refuse.get((node, request.url.path), (202, {"accepted": True}))
+        body = json.loads(request.content) if request.content else None
+        path = request.url.path
+        name = next((short for suffix, short in self.NAMES if path.endswith(suffix)), path)
+        self.requests.append((node, request.method, name, body))
+        self.headers.append(dict(request.headers))
+        status, answer = self.refuse.get((node, name), (200, {"state": "Ready"}))
         return httpx.Response(status, json=answer)
 
     def calls(self, path: str) -> list[str]:
@@ -171,13 +185,17 @@ def test_confirm_sends_session_and_dut_to_every_node(env):
 
     assert fake.calls("/session") == ["pi-a", "pi-b"] and fake.calls("/start") == []
     bodies = [body for _, method, path, body in fake.requests if path == "/session"]
-    assert all(method == "PUT" for _, method, path, _ in fake.requests)
-    for body in bodies:
-        assert body["command_id"].startswith("cmd-")
-        assert body["session"] == {"session_id": session["session_id"], "name": "Lock run 1", "analyst": "Analyst A"}
-        assert body["dut"] == {"dut_id": session["dut_id"], "name": "Smart lock", "model": "ESP32-WROOM",
-                               "voltage_v": 3.3, "notes": "UART near U3"}
-    assert bodies[0]["command_id"] != bodies[1]["command_id"]
+    assert all(method == "POST" for _, method, path, _ in fake.requests)
+    # The common session config: the same object for every Node (D-33).
+    assert bodies[0] == bodies[1]
+    assert bodies[0] == {
+        "session_id": session["session_id"],
+        "config": {
+            "name": "Lock run 1", "analyst": "Analyst A", "dut_id": session["dut_id"],
+            "dut": {"dut_id": session["dut_id"], "name": "Smart lock", "model": "ESP32-WROOM",
+                    "voltage_v": 3.3, "notes": "UART near U3"},
+        },
+    }
 
 
 def test_node_states_online_ready_recording_online(env):
@@ -229,7 +247,7 @@ def test_new_setup_replaces_one_that_never_started(env):
     assert client.post(f"/sessions/{first['session_id']}/start").status_code == 409
     # The nodes now hold the newer session.
     last = [body for _, _, p, body in fake.requests if p == "/session"][-1]
-    assert last["session"]["session_id"] == second["session_id"]
+    assert last["session_id"] == second["session_id"]
 
 
 def test_dut_with_bad_voltage_is_not_sent(env):
@@ -542,7 +560,7 @@ def test_setup_needs_no_nodes_and_reaches_a_node_that_connects_later():
     assert fake.calls("/session") == ["pi-a"]
     assert node_states(client) == {"pi-a": "ready"}
     sent = [body for _, _, p, body in fake.requests if p == "/session"][0]
-    assert sent["session"]["session_id"] == session["session_id"]
+    assert sent["session_id"] == session["session_id"]
 
 
 def test_sync_reaches_a_node_that_was_unreachable_at_confirm(env):
@@ -735,7 +753,8 @@ def test_a_bad_node_address_fails_that_node_not_the_request():
     service = NodeService(EnvNodeDirectory([]), NodeClient(transport=httpx.MockTransport(
         lambda request: httpx.Response(202, json={}))))
     results = asyncio.run(service.send_session(
-        [NodeTarget("bad", "http://h:9000s"), NodeTarget("good", "http://h:9000")], {"session": {"session_id": "S-1"}}))
+        [NodeTarget("bad", "http://h:9000s"), NodeTarget("good", "http://h:9000")],
+        {"session": {"session_id": "S-1"}, "dut": {"dut_id": "DUT-1", "name": "lock"}}))
     assert [(r.node_id, r.ok) for r in results] == [("bad", False), ("good", True)]
     assert "bad node address" in results[0].error
 
