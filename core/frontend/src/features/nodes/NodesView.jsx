@@ -9,11 +9,11 @@ import NodeList from './components/NodeList.jsx'
 import NodeSettingsDialog from './components/NodeSettingsDialog.jsx'
 import NodeConfigureDialog from './components/NodeConfigureDialog.jsx'
 import { useNodes } from './hooks/useNodes.js'
-import { getDmaPeriodKb } from './lib/nodeConfig.js'
+import { getDmaPeriodKb, NODE_STATUS } from './lib/nodeConfig.js'
 import './nodes.css'
 
 export default function NodesView() {
-  const { nodes, isScanning, rescan, applyRoles, saveNodeConfig } = useNodes()
+  const { nodes, isScanning, error, rescan, applyRoles, saveNodeConfig } = useNodes()
   const [selectedId, setSelectedId] = useState(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [configureId, setConfigureId] = useState(null)
@@ -23,6 +23,7 @@ export default function NodesView() {
     setConfigureId(nodeId)
   }
   const nodeToConfigure = nodes.find((node) => node.id === configureId)
+  const isSessionRunning = nodes.some((node) => node.status === NODE_STATUS.RUNNING)
 
   return (
     <div className="view nodes-view">
@@ -32,13 +33,15 @@ export default function NodesView() {
         <div className="view-header">
           <div className="titles">
             <h2>Node configuration</h2>
-            <div className="subtitle">Click a node on the left to change its settings. Sample nodes until the nodes endpoint exists.</div>
+            <div className="subtitle">Nodes loaded from the Core backend. Connection status is checked by the Core.</div>
           </div>
         </div>
+        {error && <p className="hint" role="alert">Could not load nodes: {error}</p>}
+        {!error && isScanning && nodes.length === 0 && <p className="hint">Loading nodes from Core…</p>}
         <div className="nodes-table-wrap">
           <table className="data-table">
             <thead>
-              <tr><th>Node</th><th>Name</th><th>Max capture</th><th>DMA buffer</th><th>DMA periods</th><th>Period size</th><th>Keep-alive</th></tr>
+              <tr><th>Node</th><th>Name</th><th>Max capture</th><th>DMA buffer</th><th>DMA periods</th><th>Period size</th></tr>
             </thead>
             <tbody>
               {nodes.map((node) => {
@@ -52,7 +55,6 @@ export default function NodesView() {
                     <td>{config.dmaBufferKb} KB</td>
                     <td>{config.dmaPeriods}</td>
                     <td>{periodKb === null ? '-' : `${periodKb} KB`}</td>
-                    <td>{config.keepAliveS} s</td>
                   </tr>
                 )
               })}
@@ -62,10 +64,10 @@ export default function NodesView() {
       </main>
 
       {isSettingsOpen && (
-        <NodeSettingsDialog nodes={nodes} isScanning={isScanning} onRescan={rescan} onApply={applyRoles} onClose={() => setIsSettingsOpen(false)} />
+        <NodeSettingsDialog nodes={nodes} isScanning={isScanning} isSessionRunning={isSessionRunning} onRescan={rescan} onApply={applyRoles} onClose={() => setIsSettingsOpen(false)} />
       )}
       {nodeToConfigure && (
-        <NodeConfigureDialog key={nodeToConfigure.id} node={nodeToConfigure} onSave={saveNodeConfig} onClose={() => setConfigureId(null)} />
+        <NodeConfigureDialog key={nodeToConfigure.id} node={nodeToConfigure} isSessionRunning={isSessionRunning} onSave={saveNodeConfig} onClose={() => setConfigureId(null)} />
       )}
     </div>
   )

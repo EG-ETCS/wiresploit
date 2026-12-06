@@ -24,6 +24,20 @@ class NodeDirectory(Protocol):
     async def configured_nodes(self) -> list[NodeTarget]: ...
 
 
+class CompositeNodeDirectory:
+    """Combine Core-managed Nodes with the legacy environment-based list."""
+
+    def __init__(self, *directories: NodeDirectory):
+        self._directories = directories
+
+    async def configured_nodes(self) -> list[NodeTarget]:
+        nodes: dict[str, NodeTarget] = {}
+        for directory in self._directories:
+            for node in await directory.configured_nodes():
+                nodes.setdefault(node.node_id, node)
+        return list(nodes.values())
+
+
 class EnvNodeDirectory:
     """Stand-in until the Node Service exists: a fixed list from the environment."""
 

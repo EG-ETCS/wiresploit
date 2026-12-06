@@ -26,7 +26,10 @@ from app.live_timeline.reorder_buffer import ReorderBuffer
 from app.live_timeline.router import router as live_timeline_router
 from app.live_timeline.service import STOP_GRACE_S, LiveTimelineService
 from app.node.client import NodeClient
-from app.node.directory import EnvNodeDirectory
+from app.node.configuration_repository import ElasticsearchNodeConfigurationRepository
+from app.node.configuration_router import router as node_configuration_router
+from app.node.configuration_service import NodeConfigurationService
+from app.node.directory import CompositeNodeDirectory, EnvNodeDirectory
 from app.node.service import NodeService
 from app.session.repository import (
     ElasticsearchDutRepository,
@@ -44,7 +47,7 @@ REORDER_DELAY_MS = int(os.environ.get("REORDER_DELAY_MS", "0"))
 async def lifespan(app: FastAPI):
     # Parsed first: a typo in WIRESPLOIT_NODES stops startup with a clear error.
     settings = load_settings()
-    node_directory = EnvNodeDirectory.from_string(settings.nodes)
+    environment_nodes = EnvNodeDirectory.from_string(settings.nodes)
 
     buffer = ReorderBuffer(delay_ns=REORDER_DELAY_MS * 1_000_000)
     app.state.live_timeline = LiveTimelineService(buffer)
@@ -53,8 +56,13 @@ async def lifespan(app: FastAPI):
     store = ElasticsearchStore(
         settings.es_url, settings.es_user, settings.es_pass, api_key=settings.es_api_key
     )
+    node_configuration_repository = ElasticsearchNodeConfigurationRepository(store)
+    node_directory = CompositeNodeDirectory(node_configuration_repository, environment_nodes)
     node_client = NodeClient(timeout_s=settings.node_timeout_s)
     node_service = NodeService(node_directory, node_client)
+    app.state.node_configuration_service = NodeConfigurationService(
+        node_configuration_repository, node_directory, node_client, node_service
+    )
     app.state.dut_service = DutService(ElasticsearchDutRepository(store))
     app.state.session_service = SessionService(
         ElasticsearchSessionRepository(store),
@@ -79,3 +87,4 @@ app = FastAPI(title="Wiresploit Core", lifespan=lifespan)
 register_error_handlers(app)
 app.include_router(live_timeline_router)
 app.include_router(session_router)
+app.include_router(node_configuration_router)

@@ -9,6 +9,8 @@ port 9000 like a real node and:
   - POST /start    starts recording, and sends UART events stamped with the
                    session_id, dut_id and node_id it was given
   - POST /stop     stops recording
+  - GET  /node     reports identity/connection details to the Core
+  - PUT  /config   accepts a node config and exposes it in GET /status
   - GET  /status   what it holds now (for curl)
 
 Run it (from backend/):
@@ -63,6 +65,7 @@ class FakePi:
         self.node_id, self.ip = node_id, ip
         self.refuse, self.events, self.rate = refuse, events, rate
         self.info: dict | None = None        # the JSON 2 it was given
+        self.config: dict | None = None      # current Node Configuration API payload
         self.recording = False
         self.sent = 0
         self.app = self._build_app()
@@ -107,10 +110,63 @@ class FakePi:
             self.recording = False
             return {"command_id": body.get("command_id"), "accepted": True}
 
+        @app.get("/node")
+        def describe():
+            return {
+                "node_id": self.node_id,
+                "port": "fake-node",
+                "link": self.ip,
+                "firmware": "fake",
+                "task": "UART capture" if self.recording else None,
+            }
+
+        @app.put("/config", status_code=202)
+        def put_config(body: dict):
+            setup = body.get("setup")
+            capture = body.get("capture")
+            if not isinstance(setup, dict) or not isinstance(capture, dict):
+                raise HTTPException(422, "config must contain setup and capture objects")
+            required_setup = {
+                "node_name", "max_capture_size_bytes", "dma_buffer_size_bytes", "dma_periods",
+            }
+            if not required_setup.issubset(setup):
+                raise HTTPException(422, "setup is missing one or more agreed fields")
+            required_capture = {
+                "sampling_rate_hz", "gap_time_ms", "pre_time_ms", "post_time_ms",
+                "max_duration_ms", "silence_timeout_ms", "channels",
+            }
+            if not required_capture.issubset(capture) or not isinstance(capture["channels"], list):
+                raise HTTPException(422, "capture is missing agreed fields or channels is not a list")
+            if not capture["channels"]:
+                raise HTTPException(422, "capture.channels must contain at least one channel")
+            if len(capture["channels"]) > 8:
+                raise HTTPException(422, "capture.channels supports at most 8 channels")
+            channel_ids = set()
+            for channel in capture["channels"]:
+                if not isinstance(channel, dict) or not {
+                    "channel", "trigger", "protocol", "type", "baud", "clock_hz",
+                    "protocol_type", "protocol_config",
+                }.issubset(channel):
+                    raise HTTPException(422, "each channel must include channel, trigger, protocol, type, protocol_type, and protocol_config")
+                if not isinstance(channel["trigger"], dict) or "type" not in channel["trigger"]:
+                    raise HTTPException(422, "channel trigger must be an object containing type")
+                if not isinstance(channel["channel"], int) or not 0 <= channel["channel"] <= 7:
+                    raise HTTPException(422, "channel ID must be between 0 and 7")
+                if channel["channel"] in channel_ids:
+                    raise HTTPException(422, "capture.channels must not repeat channel IDs")
+                channel_ids.add(channel["channel"])
+                if channel["protocol"] == "uart" and channel["baud"] is None:
+                    raise HTTPException(422, "UART channels require baud")
+                if channel["protocol"] in ("spi", "i2c") and channel["clock_hz"] is None:
+                    raise HTTPException(422, f"{channel['protocol'].upper()} channels require clock_hz")
+            self.config = body
+            self.log(f"accepted config: {setup['node_name']} ({len(capture['channels'])} channel(s))")
+            return {"accepted": True}
+
         @app.get("/status")
         def status():
             return {"node_id": self.node_id, "ip": self.ip, "recording": self.recording,
-                    "events_sent": self.sent, "session": self.info}
+                    "events_sent": self.sent, "session": self.info, "config": self.config}
 
         return app
 

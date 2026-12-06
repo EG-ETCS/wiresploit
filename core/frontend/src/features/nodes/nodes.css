@@ -42,13 +42,13 @@
 
 .configure-pane input[readonly] { color: var(--text-faint); }
 
-.node-summary { color: var(--text-dim); }
-
 /* controls */
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
 .segmented button { font: inherit; font-size: 12px; font-weight: 600; color: var(--text-dim); background: var(--bg1); border: 0; padding: 7px 14px; cursor: pointer; }
 .segmented button + button { border-left: 1px solid var(--border); }
 .segmented button.is-active { background: var(--bg-selected); color: var(--text); }
+.segmented button:disabled, .swatch:disabled { opacity: 0.4; cursor: not-allowed; }
+.configure-pane input:disabled, .configure-pane select:disabled, .role-row-desc input:disabled { opacity: 0.55; cursor: not-allowed; }
 .toggle { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; margin-bottom: 12px; }
 .toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
 .toggle-track { width: 34px; height: 18px; border-radius: 999px; background: var(--bg3); border: 1px solid var(--border); position: relative; transition: background 0.15s; }
@@ -65,11 +65,3 @@
   .role-row-desc { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .toggle-track, .toggle-track::after { transition: none; } }
-
-.node-sub-title { margin: 4px 0 8px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
-.list-count { align-self: end; padding-bottom: 10px; font-size: 12px; color: var(--text-faint); }
-.configure-pane textarea { width: 100%; resize: vertical; font-family: var(--mono); }
-.lock-fieldset { border: 0; margin: 0; min-width: 0; }
-.lock-fieldset:disabled { opacity: 0.6; }
-.lock-fieldset:disabled select, .lock-fieldset:disabled input, .lock-fieldset:disabled .segmented button, .lock-fieldset:disabled .swatch, .lock-fieldset:disabled .toggle { cursor: not-allowed; }
-.lock-note { margin: 12px 16px 0; padding: 8px 12px; font-size: 12px; color: var(--text-dim); background: var(--bg); border: 1px solid var(--border-soft); border-radius: var(--radius-sm); }

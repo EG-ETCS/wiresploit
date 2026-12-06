@@ -78,7 +78,7 @@ def test_ingest_counts_bad_lines():
 
 def test_stream_delivers_ordered_batch():
     async def scenario():
-        svc = recording(LiveTimelineService(ReorderBuffer(delay_ns=1), tick_s=0.001))
+        svc = recording(LiveTimelineService(ReorderBuffer(delay_ns=0), tick_s=0.001))
         await svc.start()
         stream = svc.stream()
         first = asyncio.ensure_future(stream.__anext__())
