@@ -50,7 +50,7 @@ export const CAPTURE_OPTIONS = {
 
 /** Per-protocol choices for the Onboard capture "Protocol" group. Drafts until checked against the node firmware. */
 export const PROTOCOL_OPTIONS = {
-  UART: { types: ['TTL', 'RS-232', 'RS-485'], clocks: CAPTURE_OPTIONS.baudRates, clockLabel: 'Baud rate' },
+  UART: { types: ['TTL'], clocks: CAPTURE_OPTIONS.baudRates, clockLabel: 'Baud rate' },
   SPI: { types: ['Standard', 'Dual', 'Quad'], clocks: [1000000, 2000000, 5000000, 10000000, 20000000], clockLabel: 'Clock' },
   I2C: { types: ['Standard', 'SMBus'], clocks: [100000, 400000, 1000000], clockLabel: 'Clock' },
 }
