@@ -261,10 +261,12 @@ class NodeAgent:
 
         Returns:
             ``(http_status, body)``: 201 when created, 200 when it was
-            already open.
+            already open, or was open on disk when the agent restarted (the
+            session is picked up again with the config it was opened with).
 
         Raises:
-            AgentError: 409 when another session is open or this ID was used.
+            AgentError: 409 when another session is open, or this ID was
+                closed before.
         """
         with self._orders:
             with self._lock:
@@ -277,12 +279,31 @@ class NodeAgent:
                         f"session {self.session.session_id} is open; close it first",
                         session_id=self.session.session_id,
                     )
-                if self._closed_record(session_id) is not None:
+                record = self._closed_record(session_id)
+                if record is not None and record.get("closed") is None:
+                    # Open when the agent stopped: pick it up again, so a
+                    # restart does not strand the session Core set up.
+                    session = Session(
+                        session_id,
+                        self._session_dir(session_id),
+                        record.get("config") or config,
+                        record.get("created") or utc_now(),
+                    )
+                    self.session = session
+                    self.last_error = None
+                    reopened = True
+                elif record is not None:
                     raise AgentError(
                         409,
                         errs.WRONG_STATE,
-                        f"session {session_id} was used before; use a new session ID",
+                        f"session {session_id} was closed; use a new session ID",
                     )
+                else:
+                    reopened = False
+            if reopened:
+                self._changed()
+                return 200, self._create_body(session)
+            with self._lock:
                 folder = self._session_dir(session_id)
                 os.makedirs(folder, exist_ok=True)
                 session = Session(session_id, folder, config, utc_now())

@@ -119,6 +119,33 @@ export function groupBuses(capture) {
   return [...buses.values()]
 }
 
+/**
+ * Where a channel goes when it is turned on or given a protocol: the first
+ * bus of that protocol (among the other channels that are on) that still
+ * lacks a wire type, with that type; otherwise a new bus named
+ * `<protocol><n>` with the protocol's first type. So picking SPI on ch2 and
+ * then on ch3 gives one bus, spi0, with clk = ch2 and mosi = ch3.
+ * @returns {{bus: string, type: string}}
+ */
+export function placeChannel(capture, channel, protocol) {
+  const others = capture.channels.filter((entry) => entry.on && entry.channel !== channel)
+  const buses = new Map()
+  for (const entry of others) {
+    const name = entry.bus.trim()
+    if (!name) continue
+    if (!buses.has(name)) buses.set(name, { protocol: entry.protocol, types: new Set() })
+    buses.get(name).types.add(entry.type)
+  }
+  for (const [name, bus] of buses) {
+    if (bus.protocol !== protocol) continue
+    const free = TYPES[protocol].find((type) => !bus.types.has(type))
+    if (free) return { bus: name, type: free }
+  }
+  let index = 0
+  while (buses.has(`${protocol}${index}`)) index += 1
+  return { bus: `${protocol}${index}`, type: TYPES[protocol][0] }
+}
+
 /** @returns {string[]} Every problem that stops this capture from being saved. */
 export function captureProblems(capture) {
   const problems = []

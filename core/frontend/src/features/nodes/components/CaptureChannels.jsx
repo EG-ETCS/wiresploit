@@ -9,7 +9,7 @@
 import { LANES } from '../../../shared/theme/lanes.js'
 import {
   BASE_GPIO, OPTION_FIELDS, PROTOCOL_LABELS, TYPES, allowedRates, busOptions, groupBuses,
-  recordedWidth,
+  placeChannel, recordedWidth,
 } from '../lib/captureConfig.js'
 
 function readable(value) {
@@ -41,10 +41,13 @@ export default function CaptureChannels({ capture, onChange, disabled = false })
     if (next.rateMSa > limit) next.rateMSa = limit
     onChange(next)
   }
+  // A channel that is turned on, or given a protocol, joins the bus of that
+  // protocol that still lacks a wire (placeChannel), so SPI and I2C wires on
+  // several channels form one decoder without typing bus names.
   const toggle = (entry) => setChannel(entry.channel, entry.on ? { on: false } : {
     on: true,
     name: entry.name || `ch${entry.channel}`,
-    bus: entry.bus || `${entry.protocol}${entry.channel}`,
+    ...placeChannel(capture, entry.channel, entry.protocol),
   })
   const setOption = (bus, key, value) => onChange({
     ...capture,
@@ -83,7 +86,9 @@ export default function CaptureChannels({ capture, onChange, disabled = false })
               <span role="cell" className="channel-protocol">
                 <LaneMark protocol={entry.protocol} />
                 <select value={entry.protocol} disabled={disabled} aria-label={`Channel ${entry.channel} protocol`}
-                  onChange={(event) => setChannel(entry.channel, { protocol: event.target.value, type: TYPES[event.target.value][0] })}>
+                  onChange={(event) => setChannel(entry.channel, {
+                    protocol: event.target.value, ...placeChannel(capture, entry.channel, event.target.value),
+                  })}>
                   {Object.keys(TYPES).map((protocol) => <option key={protocol} value={protocol}>{PROTOCOL_LABELS[protocol]}</option>)}
                 </select>
               </span>

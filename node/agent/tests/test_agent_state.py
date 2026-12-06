@@ -173,6 +173,26 @@ class TestSessions(AgentTestCase):
         self.agent.close_session("S-42")
         self.assertAgentError(409, "wrong_state", self.open_session, "S-42")
 
+    def test_session_open_when_the_agent_restarted_is_picked_up(self):
+        self.open_session()
+        restarted = NodeAgent("pi5la-02", self.captures, self.runner)
+        status, body = restarted.create_session("S-42", {"dut_id": "other"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["state"], READY)
+        # The config it was opened with is kept, not the one sent again.
+        self.assertEqual(restarted.session.config, SESSION_CONFIG)
+        restarted.close_session("S-42")
+        self.assertEqual(restarted.state, ONLINE)
+
+    def test_closed_session_is_refused_after_a_restart(self):
+        self.open_session()
+        self.agent.close_session("S-42")
+        restarted = NodeAgent("pi5la-02", self.captures, self.runner)
+        error = self.assertAgentError(
+            409, "wrong_state", restarted.create_session, "S-42", {}
+        )
+        self.assertIn("was closed", error.detail)
+
     def test_unknown_session_is_404(self):
         self.assertAgentError(404, "no_such_session", self.agent.session_body, "S-1")
         self.assertAgentError(

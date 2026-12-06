@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  allowedRates, captureProblems, defaultCapture, fromApiCapture, groupBuses, recordedWidth,
-  toApiCapture,
+  allowedRates, captureProblems, defaultCapture, fromApiCapture, groupBuses, placeChannel,
+  recordedWidth, toApiCapture,
 } from './captureConfig.js'
 
 /** POC 1's example: a UART console on ch0-1 and an SPI flash on ch2-3. */
@@ -79,4 +79,28 @@ test('reading the API body back gives the same capture', () => {
   const body = toApiCapture(example())
   assert.deepEqual(toApiCapture(fromApiCapture(body)), body)
   assert.equal(fromApiCapture(body).channels[5].on, false)
+})
+
+test('SPI channels picked one after another form one bus', () => {
+  const capture = defaultCapture()
+  const turnOn = (channel, protocol) => {
+    capture.channels[channel] = {
+      ...capture.channels[channel], on: true, name: `ch${channel}`, protocol,
+      ...placeChannel(capture, channel, protocol),
+    }
+  }
+  turnOn(2, 'spi')
+  turnOn(3, 'spi')
+  turnOn(4, 'spi')
+  assert.deepEqual(groupBuses(capture).find((bus) => bus.protocol === 'spi'),
+    { name: 'spi0', protocol: 'spi', wires: { clk: 2, mosi: 3, miso: 4 }, problems: [] })
+  assert.deepEqual(captureProblems(capture), [])
+})
+
+test('a full bus makes the next channel start a new one', () => {
+  const capture = defaultCapture()          // uart0 has rx on ch0
+  assert.deepEqual(placeChannel(capture, 1, 'uart'), { bus: 'uart0', type: 'tx' })
+  capture.channels[1] = { channel: 1, on: true, name: 'tx', protocol: 'uart', type: 'tx', bus: 'uart0' }
+  assert.deepEqual(placeChannel(capture, 2, 'uart'), { bus: 'uart1', type: 'rx' })
+  assert.deepEqual(placeChannel(capture, 6, 'i2c'), { bus: 'i2c0', type: 'scl' })
 })
