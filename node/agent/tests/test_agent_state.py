@@ -31,6 +31,7 @@ from agent_state import (
     NodeAgent,
     read_json,
 )
+from capture_plan import build_plan
 from capture_runner import CaptureRunner, capture_form, load_args_module
 
 ARGS = load_args_module(NODE_ROOT)
@@ -39,18 +40,30 @@ FAKE_PI5LA = os.path.join(HERE, "fake_pi5la.py")
 SESSION_CONFIG = {"dut_id": "router-a", "analyst": "analyst-1"}
 CAPTURE_CONFIG = {
     "rate": "2M",
-    "channels": 8,
-    "base_gpio": 2,
     "mode": "monitor",
     "gap": "100ms",
     "pre": "10ms",
     "post": "50ms",
+    "channels": [
+        {
+            "channel": 0,
+            "name": "console_rx",
+            "protocol": "uart",
+            "type": "rx",
+            "bus_name": "console",
+        }
+    ],
     "buses": [
         {
             "bus_name": "console",
             "protocol": "uart",
-            "channel": 0,
-            "options": {"baud": 115200, "format": "8N1"},
+            "wires": {"rx": 0},
+            "options": {
+                "baud": 115200,
+                "data_bits": 8,
+                "parity": "none",
+                "stop_bits": 1,
+            },
         }
     ],
 }
@@ -96,21 +109,36 @@ class AgentTestCase(unittest.TestCase):
 
 
 class TestCaptureForm(unittest.TestCase):
-    def test_uart_bus_maps_to_forwarding_fields(self):
-        form = capture_form(CAPTURE_CONFIG, "router-a")
+    def test_one_uart_bus_maps_to_forwarding_fields(self):
+        plan, _ = build_plan(CAPTURE_CONFIG)
+        form = capture_form(plan, "router-a")
         self.assertTrue(form["monitor"])
         self.assertTrue(form["ship"])
+        self.assertEqual(form["channels"], 1)
         self.assertEqual(form["ship_protocol"], "uart")
         self.assertEqual(form["decode_channel"], 0)
         self.assertEqual(form["baud"], 115200)
         self.assertEqual(form["dut_id"], "router-a")
 
-    def test_raw_bus_has_no_baud(self):
+    def test_raw_plan_has_no_decode_fields(self):
         config = dict(
-            CAPTURE_CONFIG, buses=[{"bus_name": "b", "protocol": "raw", "channel": 1}]
+            CAPTURE_CONFIG,
+            channels=[
+                {
+                    "channel": 1,
+                    "name": "reset",
+                    "protocol": "raw",
+                    "type": "level",
+                    "bus_name": "reset",
+                }
+            ],
+            buses=[{"bus_name": "reset", "protocol": "raw", "wires": {"level": 1}}],
         )
-        form = capture_form(config, None)
-        self.assertEqual(form["baud"], "")
+        plan, _ = build_plan(config)
+        form = capture_form(plan, None)
+        self.assertEqual(form["ship_protocol"], "raw")
+        self.assertEqual(form["channels"], 2)
+        self.assertNotIn("baud", form)
         self.assertEqual(form["dut_id"], "")
 
 
@@ -176,6 +204,14 @@ class TestCapture(AgentTestCase):
         runs = read_json(os.path.join(folder, "capture.json"))["runs"]
         self.assertEqual(runs[0]["config"], CAPTURE_CONFIG)
 
+    def test_start_writes_the_capture_plan(self):
+        self.open_session()
+        self.agent.capture_start("S-42", CAPTURE_CONFIG)
+        plan = read_json(os.path.join(self.captures, "S-42", "capture_plan.json"))
+        self.assertEqual(plan["width"], 1)
+        self.assertEqual(plan["buses"], CAPTURE_CONFIG["buses"])
+        self.assertEqual(plan["decode"]["protocol"], "uart")
+
     def test_same_start_again_is_the_same_answer(self):
         self.open_session()
         first = self.agent.capture_start("S-42", CAPTURE_CONFIG)
@@ -197,7 +233,11 @@ class TestCapture(AgentTestCase):
             400, "invalid_config", self.agent.capture_start, "S-42", bad
         )
         self.assertIn("rate", error.detail)
+        self.assertEqual(error.extra["field"], "rate")
         self.assertEqual(self.agent.state, READY)
+        self.assertFalse(
+            os.path.exists(os.path.join(self.captures, "S-42", "capture_plan.json"))
+        )
 
     def test_stop_returns_ready_with_bursts(self):
         self.open_session()

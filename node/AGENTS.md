@@ -332,7 +332,11 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   arguments come only from `web_ui/args.py capture_command()`; a capture rule
   changes there, for the agent and the test page together. Request bodies are
   Pydantic models in `agent_models.py` that refuse unknown fields; change
-  them together with the proposal page and tell the Core team. The status
+  them together with the proposal page and tell the Core team. Rules that
+  need several fields of the capture body (channels against buses, rate
+  against the recorded block) live in `capture_plan.py`, the same rules as
+  Core's channel screen (D-34); the plan it builds is written to
+  `capture_plan.json` in the session folder for sr2es. The status
   reporter uses only the standard library. Route functions are plain `def`,
   so a 10 s stop never blocks other requests.
 - New hardware behaviour should be verifiable by loopback (generator → a
@@ -365,7 +369,7 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 | Test page | `capture/tools/web_ui/` | Flask monitor page that runs `pi5la --monitor` as a subprocess; `static/brand/` holds the copied brand assets. Local testing only, no authentication |
 | Exporter | `exporter/sr2es.py` | Decode with sigrok-cli, build stable-ID events, forward to Fluent Bit |
 | Tests | `capture/tests/unit/`, `capture/tests/integration/`, `*/tests/` | C and Python unit tests, sample-based integration tests |
-| Node agent | `agent/node_agent.py`, `agent_api.py`, `agent_state.py`, `agent_models.py`, `agent_errors.py`, `capture_runner.py`, `status_reporter.py` | HTTP API for Core, state machine, pi5la runner, status push (D-33) |
+| Node agent | `agent/node_agent.py`, `agent_api.py`, `agent_state.py`, `agent_models.py`, `agent_errors.py`, `capture_plan.py`, `capture_runner.py`, `status_reporter.py` | HTTP API for Core, state machine, pi5la runner, status push (D-33) |
 | Fake Core | `agent/fake_core.py` | Accepts the status PUT like Core; for tests and the bench, not installed |
 | Actions | `actions/README.md` | Placeholder for the Actions function |
 
@@ -402,7 +406,9 @@ the PulseView visual check (M6), an external target through the 74LVC245
 buffer, M8 (RLE and pre-trigger ring buffer, skipped by agreement), and the
 Core output integration after its ingestion interface is defined. The Node
 agent (D-33) has its first step: sessions, Capture start and stop, and the
-status push, tested on a laptop with a fake pi5la and a fake Core. Not yet:
+status push, tested on a laptop with a fake pi5la and a fake Core. Capture
+start takes channels and buses and writes a capture plan (D-34); pi5la still
+decodes one UART bus until sr2es reads the plan. Not yet:
 running it on the Pi as a systemd service, pairing and mDNS, Actions.
 
 ## Using this file as a template

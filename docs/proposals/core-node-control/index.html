@@ -579,20 +579,31 @@ td.drop { font-weight: 600; white-space: nowrap; color: var(--ws-signal); }
       <div>
         <div class="eyebrow wire-label">Capture config, example</div>
 <pre>{
-  "rate": "2M",
-  "channels": 8,
-  "base_gpio": 2,
+  "rate": "50M",
   "mode": "monitor",
   "gap": "100ms", "pre": "10ms", "post": "50ms",
+  "channels": [
+    {"channel": 0, "name": "console_rx", "protocol": "uart",
+     "type": "rx", "bus_name": "console"},
+    {"channel": 2, "name": "flash_clk", "protocol": "spi",
+     "type": "clk", "bus_name": "flash"},
+    {"channel": 3, "name": "flash_mosi", "protocol": "spi",
+     "type": "mosi", "bus_name": "flash"}
+  ],
   "buses": [
     {"bus_name": "console", "protocol": "uart",
-     "channel": 0,
-     "options": {"baud": 115200, "format": "8N1"}}
+     "wires": {"rx": 0},
+     "options": {"baud": 115200, "data_bits": 8,
+                 "parity": "none", "stop_bits": 1}},
+    {"bus_name": "flash", "protocol": "spi",
+     "wires": {"clk": 2, "mosi": 3},
+     "options": {"mode": 0, "bit_order": "msb_first",
+                 "cs_polarity": "active_low"}}
   ]
 }</pre>
       </div>
     </div>
-    <p class="cap">Today <code>pi5la</code> and <code>sr2es</code> handle one UART or raw bus per session, so the first version accepts one entry in <code>buses</code>. The action config is shown with its endpoint in §09.</p>
+    <p class="cap">Updated by D-34: <code>channels</code> lists every channel that is on; <code>buses</code> groups them into decoders, built by Core's channel screen (<code>docs/proposals/node-channel-config/</code>). The highest channel sets how many channels PIO records (here 4), and the rate must be 200&nbsp;MHz divided by a whole number, within the limit for that count. The agent writes the plan to <code>capture_plan.json</code> in the session folder. Until <code>sr2es</code> reads it, one UART bus is decoded and any other plan is shipped raw. The action config is shown with its endpoint in §09.</p>
   </section>
 
   <!-- 08 -->

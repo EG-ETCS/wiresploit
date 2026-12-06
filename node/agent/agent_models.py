@@ -9,13 +9,14 @@ Owner: node
 The fields follow the examples in the Core-controlled Node proposal
 (docs/proposals/core-node-control/, D-33). They are the first version of the
 schemas: unknown fields are refused, so a typo in Core is reported instead of
-being ignored. Range checks that depend on each other (rate, channels, GPIO)
-stay in ``args.capture_command()``, the same rules the test page uses.
+being ignored. Checks that need several fields (channels against buses, the
+rate against the channel count) are in ``capture_plan.build_plan()``; pi5la's
+own range checks stay in ``args.capture_command()``, as on the test page.
 """
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Becomes a folder name under CAPTURES_DIR and sr2es's session_id, so no dots,
 # slashes or spaces.
@@ -64,34 +65,86 @@ class CreateSession(StrictModel):
     config: SessionConfig = Field(default_factory=SessionConfig)
 
 
+# A channel name or bus name: shown in Core and written into every event.
+NAME_PATTERN = r"^[A-Za-z0-9._-]{1,32}$"
+Protocol = Literal["uart", "spi", "i2c", "raw"]
+
+
 class UartOptions(StrictModel):
-    """Decoder options for a UART bus."""
+    """Decoder settings for a UART bus."""
 
     baud: int = Field(default=115200, ge=50, le=20_000_000)
-    format: Literal["8N1"] = "8N1"
+    data_bits: Literal[5, 6, 7, 8] = 8
+    parity: Literal["none", "even", "odd"] = "none"
+    stop_bits: Literal[1, 2] = 1
+
+
+class SpiOptions(StrictModel):
+    """Decoder settings for an SPI bus."""
+
+    mode: Literal[0, 1, 2, 3] = 0
+    bit_order: Literal["msb_first", "lsb_first"] = "msb_first"
+    cs_polarity: Literal["active_low", "active_high"] = "active_low"
+
+
+class I2cOptions(StrictModel):
+    """Decoder settings for an I2C bus."""
+
+    address_bits: Literal[7, 10] = 7
+
+
+class RawOptions(StrictModel):
+    """A raw bus is not decoded, so it takes no settings."""
+
+
+OPTIONS_MODELS = {
+    "uart": UartOptions,
+    "spi": SpiOptions,
+    "i2c": I2cOptions,
+    "raw": RawOptions,
+}
+
+
+class Channel(StrictModel):
+    """One recorded channel: which wire it is and which bus it belongs to."""
+
+    channel: int = Field(ge=0, le=7)
+    name: str = Field(pattern=NAME_PATTERN)
+    protocol: Protocol
+    type: str = Field(min_length=1, max_length=16)
+    bus_name: str = Field(pattern=NAME_PATTERN)
 
 
 class Bus(StrictModel):
-    """One bus the capture records and decodes."""
+    """One decoder: a protocol, the channel each of its wires is on, and its
+    settings. ``options`` is checked against the protocol's own model."""
 
-    bus_name: str = Field(pattern=r"^[A-Za-z0-9._-]{1,32}$")
-    protocol: Literal["uart", "raw"]
-    channel: int = Field(ge=0, le=7)
-    options: UartOptions | None = None
+    bus_name: str = Field(pattern=NAME_PATTERN)
+    protocol: Protocol
+    wires: dict[str, int] = Field(min_length=1, max_length=4)
+    options: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def options_match_protocol(self):
+        """Check ``options`` with the protocol's model and fill in defaults."""
+        model = OPTIONS_MODELS[self.protocol]
+        self.options = model.model_validate(self.options).model_dump()
+        return self
 
 
 class CaptureConfig(StrictModel):
     """Body of ``POST /api/v1/sessions/{session_id}/capture/start``.
 
-    Today pi5la and sr2es decode one bus per session, so ``buses`` holds
-    exactly one entry.
+    The same body Core's channel screen builds (docs/proposals/
+    node-channel-config/). ``channels`` lists the channels that are on;
+    ``buses`` groups them into decoders. ``capture_plan.build_plan()`` checks
+    that the two agree, and the rate against the recorded channel count.
     """
 
     rate: str = Field(pattern=RATE_PATTERN)
-    channels: Literal[1, 2, 4, 8] = 8
-    base_gpio: int = Field(default=2, ge=0, le=27)
     mode: Literal["monitor"] = "monitor"
     gap: str = Field(default="100ms", pattern=DURATION_PATTERN)
     pre: str = Field(default="10ms", pattern=DURATION_PATTERN)
     post: str = Field(default="50ms", pattern=DURATION_PATTERN)
-    buses: list[Bus] = Field(min_length=1, max_length=1)
+    channels: list[Channel] = Field(min_length=1, max_length=8)
+    buses: list[Bus] = Field(default_factory=list, max_length=8)

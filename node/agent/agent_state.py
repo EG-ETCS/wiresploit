@@ -20,6 +20,8 @@ Each session folder, ``<CAPTURES_DIR>/<session_id>/``, holds:
 
 - ``session.json``: the common session config as received, plus ``created``
   and, once closed, ``closed``.
+- ``capture_plan.json``: the plan of the latest Capture run: recorded
+  channels, buses and what pi5la decodes. sr2es reads it (POC 3).
 - ``capture.json``: one entry per Capture run in ``runs``, each with the
   config as received, the pi5la arguments used, start and stop times.
 - the bursts and ``pi5la.log``.
@@ -35,6 +37,7 @@ import time
 
 import agent_errors as errs
 from agent_errors import AgentError
+from capture_plan import PLAN_FILE_NAME, PlanError
 from capture_runner import StartFailedError, count_bursts
 
 ONLINE = "Online"
@@ -45,7 +48,7 @@ CLOSED = "Closed"
 SESSION_FILE_NAME = "session.json"
 CAPTURE_FILE_NAME = "capture.json"
 AGENT_KIND = "pi5la"
-AGENT_VERSION = "0.1.0"
+AGENT_VERSION = "0.2.0"
 
 
 def utc_now():
@@ -331,12 +334,17 @@ class NodeAgent:
                         f"session {session_id}; stop it first",
                     )
             try:
-                argv, warnings = self.runner.build_argv(
+                argv, warnings, plan = self.runner.build_argv(
                     capture_config, session.dut_id, session.folder
                 )
+            except PlanError as exc:
+                raise AgentError(
+                    400, errs.INVALID_CONFIG, str(exc), field=exc.field
+                ) from exc
             except ValueError as exc:
                 raise AgentError(400, errs.INVALID_CONFIG, str(exc)) from exc
             started = utc_now()
+            write_json(os.path.join(session.folder, PLAN_FILE_NAME), plan)
             self._record_run(
                 session.folder,
                 {

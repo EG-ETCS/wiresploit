@@ -569,3 +569,35 @@ say something new: add a new one that replaces it, and mark the old one
   One owner of pi5la means Capture and, later, Actions cannot fight over
   `/dev/pio0` and the pins.
 - **Date:** 2026-12-05.
+
+### D-34. Capture start takes channels and buses, and the agent writes a capture plan
+
+- **Decision:** the body of `POST /sessions/{id}/capture/start` is the one
+  Core's channel screen builds (POC 1, `docs/proposals/node-channel-config/`),
+  replacing the one-bus body of D-33.
+    - `channels`: every channel that is on, with its `name`, `protocol`
+      (`uart`, `spi`, `i2c` or `raw`), `type` (its wire in the bus: `rx`,
+      `tx`, `clk`, `mosi`, `miso`, `cs`, `scl`, `sda` or `level`) and
+      `bus_name`. `buses`: one decoder per bus, with `wires` (type to
+      channel) and `options` checked against the protocol (baud and framing,
+      SPI mode, bit order and chip select, I2C address bits).
+    - `capture_plan.build_plan()` refuses a body whose channels and buses
+      disagree, a bus without the types its protocol needs, and a rate that
+      is not 200 MHz divided by a whole number or is over the limit for the
+      recorded block (50 MSa/s for 8 channels, 100 for 4, 200 for 1 or 2,
+      D-05). The error names the field, for example `buses.1.wires`.
+    - PIO records channels 0 to N−1 from GPIO 2, where N (1, 2, 4 or 8) is set
+      by the highest channel that is on. The agent passes N as `--channels`.
+    - No per-channel trigger: any edge on any recorded channel opens a burst,
+      as before.
+    - The agent writes `capture_plan.json` into the session folder before
+      pi5la starts. sr2es will read it to decode every bus of a burst (POC 3),
+      so pi5la's C code does not change.
+    - Until then pi5la decodes one UART bus on its rx channel as 8N1, when it
+      is the only bus that needs decoding; any other plan ships raw bursts.
+      The response's `warnings` say what is recorded but not decoded.
+- **Why:** an analyst wires several buses to one Node and expects each to be
+  decoded on its own. Every burst already holds every recorded channel, so
+  decoding several buses is several decoders over the same burst, driven by
+  one plan file. Keeping the plan beside the bursts needs no new pi5la flag.
+- **Date:** 2026-12-06.

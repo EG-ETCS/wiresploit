@@ -66,7 +66,8 @@ a loopback jumper between Pi header pins.
 | `agent_state.py` | State machine and session folders; no HTTP |
 | `agent_models.py` | Pydantic models for the request bodies |
 | `agent_errors.py` | `AgentError` and the error codes |
-| `capture_runner.py` | Builds the pi5la arguments with `web_ui/args.py`, starts and stops pi5la |
+| `capture_plan.py` | Checks channels against buses and the rate against the recorded block; builds `capture_plan.json` (D-34) |
+| `capture_runner.py` | Builds the pi5la arguments from the plan with `web_ui/args.py`, starts and stops pi5la |
 | `status_reporter.py` | Sends the status to Core on change and every 5 s |
 | `fake_core.py` | Stand-in for Core's status endpoint; not installed on the Pi |
 | `tests/` | Unit tests with a fake pi5la and the fake Core |

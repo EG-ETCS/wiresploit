@@ -29,11 +29,20 @@ TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 CAPTURE = {
     "rate": "2M",
+    "channels": [
+        {
+            "channel": 0,
+            "name": "console_rx",
+            "protocol": "uart",
+            "type": "rx",
+            "bus_name": "console",
+        }
+    ],
     "buses": [
         {
             "bus_name": "console",
             "protocol": "uart",
-            "channel": 0,
+            "wires": {"rx": 0},
             "options": {"baud": 115200},
         }
     ],
@@ -144,12 +153,20 @@ class TestApi(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["field"], "session_id")
 
-    def test_two_buses_are_refused(self):
+    def test_options_of_another_protocol_are_refused(self):
         self.post("/sessions", {"session_id": "S-42"})
-        two = dict(CAPTURE, buses=CAPTURE["buses"] * 2)
-        response = self.post("/sessions/S-42/capture/start", two)
+        bus = dict(CAPTURE["buses"][0], options={"mode": 0})
+        response = self.post("/sessions/S-42/capture/start", dict(CAPTURE, buses=[bus]))
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["field"], "buses")
+        self.assertEqual(response.json()["error"], "invalid_config")
+        self.assertIn("buses.0", response.json()["field"])
+
+    def test_plan_error_names_the_field(self):
+        self.post("/sessions", {"session_id": "S-42"})
+        bus = dict(CAPTURE["buses"][0], wires={"rx": 1})
+        response = self.post("/sessions/S-42/capture/start", dict(CAPTURE, buses=[bus]))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["field"], "buses.0.wires")
 
     def test_wrong_state_reports_the_state(self):
         self.post("/sessions", {"session_id": "S-42"})

@@ -1,7 +1,7 @@
 """Start and stop pi5la for the Node agent.
 
 Module: capture_runner
-Purpose: Turn a capture config into pi5la arguments, run pi5la in its own
+Purpose: Turn a capture config into a capture plan and pi5la arguments, run pi5la in its own
     process group, and stop it the way the test page does.
 Owner: node
 
@@ -22,6 +22,8 @@ import signal
 import subprocess
 import threading
 import time
+
+from capture_plan import build_plan
 
 STOP_GRACE_S = 10
 START_CHECK_S = 0.5
@@ -61,32 +63,33 @@ def load_args_module(node_root):
     raise FileNotFoundError(f"args.py not found under {node_root}")
 
 
-def capture_form(capture_config, dut_id):
-    """Map a capture config to the form fields ``capture_command()`` reads.
+def capture_form(plan, dut_id):
+    """Map a capture plan to the form fields ``capture_command()`` reads.
 
     Args:
-        capture_config: A checked capture config as a dict (agent_models).
+        plan: A plan from ``capture_plan.build_plan()``.
         dut_id: The session's DUT ID, or None.
 
     Returns:
         The form dict for ``capture_command()``.
     """
-    bus = capture_config["buses"][0]
-    options = bus.get("options") or {}
-    return {
-        "rate": capture_config["rate"],
-        "channels": capture_config.get("channels", 8),
-        "base_gpio": capture_config.get("base_gpio", 2),
+    decode = plan["decode"]
+    form = {
+        "rate": plan["rate"],
+        "channels": plan["width"],
+        "base_gpio": plan["base_gpio"],
         "monitor": True,
-        "gap": capture_config.get("gap", ""),
-        "pre": capture_config.get("pre", ""),
-        "post": capture_config.get("post", ""),
+        "gap": plan["gap"],
+        "pre": plan["pre"],
+        "post": plan["post"],
         "dut_id": dut_id or "",
         "ship": True,
-        "ship_protocol": bus["protocol"],
-        "decode_channel": bus["channel"],
-        "baud": options.get("baud", 115200) if bus["protocol"] == "uart" else "",
+        "ship_protocol": decode["protocol"],
     }
+    if decode["protocol"] == "uart":
+        form["decode_channel"] = decode["channel"]
+        form["baud"] = decode["baud"]
+    return form
 
 
 def last_line(path):
@@ -138,7 +141,7 @@ class CaptureRunner:
         self._lock = threading.Lock()
 
     def build_argv(self, capture_config, dut_id, session_dir):
-        """Check a capture config and build the pi5la argument list.
+        """Check a capture config, plan it and build the pi5la argument list.
 
         Args:
             capture_config: A capture config as a dict.
@@ -146,14 +149,19 @@ class CaptureRunner:
             session_dir: The session folder pi5la records into.
 
         Returns:
-            ``(argv, warnings)``. ``argv[0]`` is the pi5la binary.
+            ``(argv, warnings, plan)``. ``argv[0]`` is the pi5la binary.
 
         Raises:
+            PlanError: the channels, buses or rate do not fit together.
             ValueError: ``capture_command()`` refused a value (its
                 ``InvalidInput`` is a ValueError).
         """
-        form = capture_form(capture_config, dut_id)
-        return self.build_command(form, pi5la=self.pi5la_bin, out_path=session_dir)
+        plan, warnings = build_plan(capture_config)
+        form = capture_form(plan, dut_id)
+        argv, more = self.build_command(
+            form, pi5la=self.pi5la_bin, out_path=session_dir
+        )
+        return argv, warnings + more, plan
 
     def is_running(self):
         """Return whether pi5la is running."""
