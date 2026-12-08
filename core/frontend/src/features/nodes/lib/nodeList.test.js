@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  draftOf, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
+  draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
 } from './nodeList.js'
 
 const n = (id, status = 'online', role = 'capture', extra = {}) => ({ id, status, role, config: {}, ...extra })
@@ -88,4 +88,21 @@ test('footerNote order', () => {
   assert.equal(footerNote({ ...base, isLocked: true, problem: 'Bad' }), 'Bad')
   assert.equal(footerNote({ ...base, problem: 'Bad', saveError: 'Core said no' }), 'Core said no')
   assert.equal(footerNote({ ...base, isPaired: false, saveError: 'x' }), 'Settings unlock once it is paired.')
+})
+
+test('draftsAfterSave replaces the draft that was sent', () => {
+  const sent = { role: 'none', config: { name: 'a' } }
+  const saved = n('a', 'online', 'capture', { config: { name: 'a' } })
+  const next = draftsAfterSave({ a: sent, b: 'other' }, 'a', sent, saved)
+  assert.deepEqual(next.a, { role: 'capture', config: { name: 'a' } })
+  assert.equal(next.b, 'other')
+})
+
+test('draftsAfterSave keeps edits made while the save was in flight', () => {
+  const sent = { role: 'none', config: { name: 'a' } }
+  const newer = { role: 'none', config: { name: 'a-typed' } }
+  const drafts = { a: newer }
+  const next = draftsAfterSave(drafts, 'a', sent, n('a', 'online', 'capture', { config: { name: 'a' } }))
+  assert.equal(next, drafts)
+  assert.equal(next.a, newer)
 })

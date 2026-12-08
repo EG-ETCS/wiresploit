@@ -92,3 +92,13 @@ export function footerNote({ name, isPaired: paired, saveError, problem, isLocke
   if (dirty) return `Unsaved changes on ${name}`
   return 'Saved in Core. The Node gets it when a session starts.'
 }
+
+/**
+ * The drafts after a successful save of one Node. The draft becomes a copy of
+ * the saved Node only if it is still the object that was sent; edits made while
+ * the save was in flight are kept, and then show as unsaved.
+ */
+export function draftsAfterSave(drafts, nodeId, sent, saved) {
+  if (drafts[nodeId] !== sent) return drafts
+  return { ...drafts, [nodeId]: draftOf(saved) }
+}

@@ -19,7 +19,7 @@ import TabBar from '../../../shared/components/TabBar.jsx'
 import { captureProblems } from '../lib/captureConfig.js'
 import { DESCRIPTION_MAX_CHARS, NODE_ROLES, NODE_STATUS, validateConfig } from '../lib/nodeConfig.js'
 import {
-  draftOf, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
+  draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
 } from '../lib/nodeList.js'
 
 const TABS = [
@@ -133,10 +133,11 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
     const nodeId = node.id
     setIsSaving(true)
     setSaveError(null)
+    const sent = drafts[nodeId] ?? draft
     try {
-      const saved = await onSave(nodeId, drafts[nodeId] ?? draft)
-      const fresh = draftOf(saved)
-      setDrafts((previous) => ({ ...previous, [nodeId]: fresh }))
+      const saved = await onSave(nodeId, sent)
+      // Edits typed while the save was in flight stay in the draft (unsaved).
+      setDrafts((previous) => draftsAfterSave(previous, nodeId, sent, saved))
       setLastSaved((previous) => ({ ...previous, [nodeId]: draftOf(saved) }))
       return true
     } catch (error) {
