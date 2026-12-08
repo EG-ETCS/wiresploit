@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone } from './nodeList.js'
+import {
+  draftOf, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
+} from './nodeList.js'
 
 const n = (id, status = 'online', role = 'capture', extra = {}) => ({ id, status, role, config: {}, ...extra })
 const three = () => [n('pi-a', 'ready'), n('pi-c', 'unreachable'), n('pi-b', 'online')]
@@ -62,4 +64,28 @@ test('isDirty compares role and config', () => {
   assert.equal(isDirty(a, draft), false)
   draft.config.capture.rateMSa = 20
   assert.equal(isDirty(a, draft), true)
+})
+
+test('draftOf copies role and config so edits do not touch the Node', () => {
+  const node = n('a', 'online', 'capture', { config: { name: 'a', capture: { rateMSa: 4 } } })
+  const draft = draftOf(node)
+  assert.deepEqual(draft, { role: 'capture', config: node.config })
+  draft.config.capture.rateMSa = 8
+  assert.equal(node.config.capture.rateMSa, 4)
+})
+
+test('firstProblem puts settings errors before capture problems', () => {
+  assert.equal(firstProblem({ name: 'Node name is required.' }, ['Turn on at least one channel.']), 'Node name is required.')
+  assert.equal(firstProblem({}, ['Turn on at least one channel.']), 'Turn on at least one channel.')
+  assert.equal(firstProblem({}, []), null)
+})
+
+test('footerNote order', () => {
+  const base = { name: 'pi-a', isPaired: true, saveError: null, problem: null, isLocked: false, isDirty: false }
+  assert.equal(footerNote(base), 'Saved in Core. The Node gets it when a session starts.')
+  assert.equal(footerNote({ ...base, isDirty: true }), 'Unsaved changes on pi-a')
+  assert.equal(footerNote({ ...base, isDirty: true, isLocked: true }), 'Stop the session to change node settings')
+  assert.equal(footerNote({ ...base, isLocked: true, problem: 'Bad' }), 'Bad')
+  assert.equal(footerNote({ ...base, problem: 'Bad', saveError: 'Core said no' }), 'Core said no')
+  assert.equal(footerNote({ ...base, isPaired: false, saveError: 'x' }), 'Settings unlock once it is paired.')
 })

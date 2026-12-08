@@ -2,13 +2,13 @@
  * Module: NodesSidebar
  * Purpose: The Nodes side panel on the left of the app. It stays in place
  *          when the analyst switches tabs, can be hidden, and is resized by
- *          dragging its right edge. Owns the node list and its dialogs.
+ *          dragging its right edge. Owns the node list and the Node settings
+ *          dialog, which the gear and a click on a Node open.
  * Owner: Full Stack team
  */
 import { useState } from 'react'
 import NodeList from './NodeList.jsx'
 import NodeSettingsDialog from './NodeSettingsDialog.jsx'
-import NodeConfigureDialog from './NodeConfigureDialog.jsx'
 import { useNodes } from '../hooks/useNodes.js'
 import { useResizable } from '../../../shared/hooks/useResizable.js'
 import { NODE_STATUS } from '../lib/nodeConfig.js'
@@ -30,11 +30,11 @@ function readHidden() {
 }
 
 export default function NodesSidebar() {
-  const { nodes, isScanning, error, rescan, applyRoles, saveNodeConfig } = useNodes()
+  const { nodes, isScanning, error, rescan, saveNode } = useNodes()
   const [isHidden, setIsHidden] = useState(readHidden)
   const [selectedId, setSelectedId] = useState(null)
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const [configureId, setConfigureId] = useState(null)
+  // undefined: closed; null: open on the first Node; an id: open on that Node.
+  const [dialogFor, setDialogFor] = useState(undefined)
   const width = useResizable({ axis: 'x', min: MIN_WIDTH_PX, max: MAX_WIDTH_PX, storageKey: 'wiresploit.nodes.width' })
 
   const setHidden = (hidden) => {
@@ -48,9 +48,8 @@ export default function NodesSidebar() {
 
   const selectNode = (nodeId) => {
     setSelectedId(nodeId)
-    setConfigureId(nodeId)
+    setDialogFor(nodeId)
   }
-  const nodeToConfigure = nodes.find((node) => node.id === configureId)
   const isSessionRunning = nodes.some((node) => node.status === NODE_STATUS.RUNNING)
 
   return (
@@ -70,7 +69,7 @@ export default function NodesSidebar() {
           >
             <div className="nodes-sidebar-head">
               <h3>Nodes</h3>
-              <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setIsSettingsOpen(true)}>⚙</button>
+              <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}>⚙</button>
               <button className="btn btn-icon" aria-label="Hide nodes panel" title="Hide nodes panel" onClick={() => setHidden(true)}>«</button>
             </div>
             <div className="nodes-sidebar-body">
@@ -83,11 +82,16 @@ export default function NodesSidebar() {
         </>
       )}
 
-      {isSettingsOpen && (
-        <NodeSettingsDialog nodes={nodes} isScanning={isScanning} isSessionRunning={isSessionRunning} onRescan={rescan} onApply={applyRoles} onClose={() => setIsSettingsOpen(false)} />
-      )}
-      {nodeToConfigure && (
-        <NodeConfigureDialog key={nodeToConfigure.id} node={nodeToConfigure} isSessionRunning={isSessionRunning} onSave={saveNodeConfig} onClose={() => setConfigureId(null)} />
+      {dialogFor !== undefined && (
+        <NodeSettingsDialog
+          nodes={nodes}
+          initialId={dialogFor}
+          isScanning={isScanning}
+          isSessionRunning={isSessionRunning}
+          onRescan={rescan}
+          onSave={saveNode}
+          onClose={() => setDialogFor(undefined)}
+        />
       )}
     </>
   )

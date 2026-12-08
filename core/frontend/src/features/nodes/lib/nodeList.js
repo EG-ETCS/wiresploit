@@ -68,3 +68,27 @@ export function isDirty(saved, draft) {
   const pick = (v) => JSON.stringify({ role: v.role, config: v.config })
   return pick(saved) !== pick(draft)
 }
+
+/** A fresh, editable copy of a Node's saved role and config. */
+export function draftOf(node) {
+  return structuredClone({ role: node.role, config: node.config })
+}
+
+/** The first settings error (validateConfig), else the first capture problem, else null. */
+export function firstProblem(errors, problems) {
+  return Object.values(errors)[0] ?? problems[0] ?? null
+}
+
+/**
+ * The note in the dialog footer, most important first.
+ * @param {{name: string, isPaired: boolean, saveError?: string | null,
+ *   problem?: string | null, isLocked: boolean, isDirty: boolean}} state
+ */
+export function footerNote({ name, isPaired: paired, saveError, problem, isLocked, isDirty: dirty }) {
+  if (!paired) return 'Settings unlock once it is paired.'
+  if (saveError) return saveError
+  if (problem) return problem
+  if (isLocked) return 'Stop the session to change node settings'
+  if (dirty) return `Unsaved changes on ${name}`
+  return 'Saved in Core. The Node gets it when a session starts.'
+}

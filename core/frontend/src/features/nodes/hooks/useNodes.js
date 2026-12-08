@@ -89,31 +89,10 @@ export function useNodes() {
 
   const rescan = useCallback(() => { void loadNodes(true) }, [loadNodes])
 
-  // Keep the existing local editing behavior while the write endpoints and
-  // Node Agent delivery are connected separately.
-  const applyRoles = useCallback((changes) => {
-    setNodes((previous) => previous.map((node) => {
-      const change = changes[node.id]
-      return change
-        ? { ...node, role: change.role, config: { ...node.config, description: change.description } }
-        : node
-    }))
-  }, [])
-
-  const saveNodeConfig = useCallback(async (nodeId, config) => {
+  const saveNode = useCallback(async (nodeId, { role, config }) => {
     const response = await writeNodeConfig(nodeId, toApiConfig(config))
     if (!response.delivery?.ok) {
       throw new Error(response.delivery?.error || 'The Core did not save the configuration.')
-    }
-    const updated = toUiNode(response.node, 0)
-    setNodes((previous) => previous.map((node) => node.id === nodeId ? updated : node))
-    return updated
-  }, [])
-
-  const saveNode = useCallback(async (nodeId, { role, config }) => {
-    const delivery = await writeNodeConfig(nodeId, toApiConfig(config))
-    if (!delivery.delivery?.ok) {
-      throw new Error(delivery.delivery?.error || 'The Core did not save the configuration.')
     }
     const rolesResponse = await writeNodeRoles([
       { node_id: nodeId, role, description: config.description },
@@ -126,5 +105,5 @@ export function useNodes() {
     return updated
   }, [])
 
-  return { nodes, isScanning, error, rescan, applyRoles, saveNodeConfig, saveNode }
+  return { nodes, isScanning, error, rescan, saveNode }
 }

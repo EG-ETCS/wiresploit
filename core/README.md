@@ -39,8 +39,9 @@ cd core/frontend && npm install && npm run dev
 ```
 
 Core runs on 127.0.0.1:8000 with in-memory storage and two real Node agents
-(pi-a on 8701, pi-b on 8702) using the fake pi5la. Open the Nodes panel,
-configure a Node's channels, then Configure session, Start and Stop.
+(pi-a on 8701, pi-b on 8702) using the fake pi5la. In the Nodes panel, the
+gear or a click on a Node opens Node settings: set the role and channels, Save,
+then Configure session, Start and Stop.
 
 Tests: `cd core/backend && pytest` (`tests/test_node_agent.py` runs Core
 against the real agent) and `cd core/frontend && npm test`.
