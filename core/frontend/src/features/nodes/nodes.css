@@ -47,7 +47,7 @@
 .ns-light { --tone: var(--status-ok); width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--tone); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 22%, transparent); }
 .ns-light.is-run { --tone: var(--lane-network); animation: ns-pulse 1.6s ease-in-out infinite; }
 .ns-light.is-warn { --tone: var(--status-warn); }
-.ns-light.is-err { --tone: var(--signal); }
+.ns-light.is-err { --tone: var(--status-err); }
 @keyframes ns-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--tone) 8%, transparent); } }
 
 .ns-detail { display: flex; flex-direction: column; gap: 18px; padding: 22px 26px 26px; min-width: 0; }
@@ -62,7 +62,7 @@
 .ns-chip.is-unpaired::before { background: transparent; border: 1.5px solid currentColor; }
 .ns-alert { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; align-items: start; padding: 16px 18px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--signal) 9%, var(--bg1)); border: 1px solid var(--signal-line); }
 .ns-alert-icon { grid-row: span 3; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--signal-soft); color: var(--signal); font: 600 var(--text-lg) var(--mono); }
-.ns-alert h5 { margin: 0; font: 600 var(--text-lg) var(--sans); color: var(--text); }
+.ns-alert h4 { margin: 0; font: 600 var(--text-lg) var(--sans); color: var(--text); }
 .ns-alert p { margin: 0; color: var(--text-dim); font-size: var(--text-md); }
 .ns-alert .ns-alert-note { font: 12.5px var(--mono); color: var(--text-faint); overflow-wrap: anywhere; }
 .ns-text { margin: 0; color: var(--text-dim); max-width: 70ch; }

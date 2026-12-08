@@ -11,7 +11,7 @@
  * filled once, the first time its Node is selected, and never reset from the
  * props; only Save (from the saved Node Core returns) and Discard replace it.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import NodeDialog from './NodeDialog.jsx'
 import NodeSettingsTab from './NodeSettingsTab.jsx'
 import CaptureChannels from './CaptureChannels.jsx'
@@ -19,7 +19,7 @@ import TabBar from '../../../shared/components/TabBar.jsx'
 import { captureProblems } from '../lib/captureConfig.js'
 import { DESCRIPTION_MAX_CHARS, NODE_ROLES, NODE_STATUS, validateConfig } from '../lib/nodeConfig.js'
 import {
-  draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
+  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
 } from '../lib/nodeList.js'
 
 const TABS = [
@@ -31,6 +31,11 @@ const ROLE_LABELS = { [NODE_ROLES.CAPTURE]: 'Capture', [NODE_ROLES.SNAPSHOT]: 'S
 const EMPTY_TEXT = "No Nodes have reported to this Core yet. Set CORE_URL and NODE_TOKEN in each Pi's node.conf."
 
 const nameOf = (node) => node.config.name || node.id
+// A Node that left the list is named from its draft.
+const nameOfId = (id, nodes, drafts) => {
+  const node = nodes.find((entry) => entry.id === id)
+  return node ? nameOf(node) : drafts[id]?.config?.name || id
+}
 
 function NodeRow({ node, isSelected, onSelect }) {
   const isGone = node.status === NODE_STATUS.UNREACHABLE
@@ -85,15 +90,20 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
   const [saveError, setSaveError] = useState(null)
   const [isSaving, setIsSaving] = useState(false)
 
+  const pendingRef = useRef(null)
+
+  // selectedId is the user's choice. While that Node is missing from the list
+  // (Core restarting) another one shows, and the choice is kept for its return.
   const activeId = pickSelected(nodes, selectedId)
   const node = nodes.find((entry) => entry.id === activeId) ?? null
-  useEffect(() => {
-    if (activeId !== selectedId) setSelectedId(activeId)
-  }, [activeId, selectedId])
 
   // Fill a Node's draft the first time it is selected; never again from props.
+  // lastSaved also gets the Node's values then, so a draft whose Node later
+  // leaves the list can still be compared with something.
   useEffect(() => {
-    if (node && !drafts[node.id]) setDrafts((previous) => previous[node.id] ? previous : { ...previous, [node.id]: draftOf(node) })
+    if (!node || drafts[node.id]) return
+    setDrafts((previous) => previous[node.id] ? previous : { ...previous, [node.id]: draftOf(node) })
+    setLastSaved((previous) => previous[node.id] ? previous : { ...previous, [node.id]: draftOf(node) })
   }, [node, drafts])
 
   const draft = node ? (drafts[node.id] ?? draftOf(node)) : null
@@ -106,15 +116,47 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
   const name = node ? nameOf(node) : ''
   const canSave = Boolean(node && paired && dirty && !problem && !isLocked && !isSaving)
   const { paired: pairedNodes, notPaired } = groupNodes(nodes)
+  const dirtyIds = dirtyNodeIds(nodes, drafts, lastSaved)
 
-  const updateDraft = (patch) => setDrafts((previous) => {
-    const current = previous[node.id] ?? draftOf(node)
-    return { ...previous, [node.id]: { ...current, ...patch } }
-  })
-  const updateConfig = (patch) => setDrafts((previous) => {
-    const current = previous[node.id] ?? draftOf(node)
-    return { ...previous, [node.id]: { ...current, config: { ...current.config, ...patch } } }
-  })
+  // The Nodes the unsaved bar speaks about: every dirty Node when closing,
+  // only the selected one when switching to another Node.
+  const barIds = pendingSwitch === 'close' ? dirtyIds : pendingSwitch && dirty ? [activeId] : []
+  const barText = barIds.length === 1
+    ? `${nameOfId(barIds[0], nodes, drafts)} has unsaved changes.`
+    : `${barIds.length} Nodes have unsaved changes.`
+  const isBarOpen = barIds.length > 0
+  pendingRef.current = pendingSwitch
+
+  // Drop a pending switch that no longer makes sense: its target left the
+  // list, or nothing is unsaved any more.
+  useEffect(() => {
+    if (pendingSwitch && (!isBarOpen || (pendingSwitch !== 'close' && !nodes.some((entry) => entry.id === pendingSwitch)))) {
+      setPendingSwitch(null)
+    }
+  }, [pendingSwitch, isBarOpen, nodes])
+
+  // Focus the first usable button when the bar appears.
+  const barRef = useRef(null)
+  const wasBarOpen = useRef(false)
+  useEffect(() => {
+    if (isBarOpen && !wasBarOpen.current) barRef.current?.querySelector('button:not(:disabled)')?.focus()
+    wasBarOpen.current = isBarOpen
+  }, [isBarOpen])
+
+  const updateDraft = (patch) => {
+    setSaveError(null)
+    setDrafts((previous) => {
+      const current = previous[node.id] ?? draftOf(node)
+      return { ...previous, [node.id]: { ...current, ...patch } }
+    })
+  }
+  const updateConfig = (patch) => {
+    setSaveError(null)
+    setDrafts((previous) => {
+      const current = previous[node.id] ?? draftOf(node)
+      return { ...previous, [node.id]: { ...current, config: { ...current.config, ...patch } } }
+    })
+  }
 
   const go = (target) => {
     setPendingSwitch(null)
@@ -123,9 +165,15 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
     else setSelectedId(target)
   }
   // Leaving a Node with unsaved changes asks first (the bar above the footer).
-  const leave = (target) => (dirty ? setPendingSwitch(target) : go(target))
-  const requestSwitch = (nodeId) => { if (nodeId !== activeId) leave(nodeId) }
-  const requestClose = () => leave('close')
+  // Closing asks when any Node has edits, including one that left the list.
+  const requestSwitch = (nodeId) => {
+    if (nodeId === activeId) return
+    if (dirty) setPendingSwitch(nodeId)
+    else go(nodeId)
+  }
+  const requestClose = () => (dirtyIds.length > 0 ? setPendingSwitch('close') : go('close'))
+  // While the bar is open, Esc and the backdrop act as "Keep editing".
+  const onDialogClose = () => (pendingRef.current ? setPendingSwitch(null) : requestClose())
 
   /** Save the selected Node. Resolves true when Core stored it. */
   const save = async () => {
@@ -147,16 +195,33 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
       setIsSaving(false)
     }
   }
+  // Saves the selected Node only; a Node that left the list is never saved.
+  // Closing waits while another Node still has edits (the bar names it).
   const saveThenGo = async () => {
     const target = pendingSwitch
-    if (await save()) go(target)
+    if (!(await save())) return
+    if (target === 'close' && dirtyIds.some((id) => id !== activeId)) return
+    go(target)
   }
   const discardThenGo = () => {
     const target = pendingSwitch
-    setDrafts((previous) => ({ ...previous, [node.id]: draftOf(node) }))
+    setDrafts((previous) => {
+      const next = { ...previous }
+      for (const id of barIds) {
+        const listed = nodes.find((entry) => entry.id === id)
+        if (listed) next[id] = draftOf(listed)
+        else delete next[id]
+      }
+      return next
+    })
     setLastSaved((previous) => {
-      const { [node.id]: _dropped, ...rest } = previous
-      return rest
+      const next = { ...previous }
+      for (const id of barIds) {
+        const listed = nodes.find((entry) => entry.id === id)
+        if (listed) next[id] = draftOf(listed)
+        else delete next[id]
+      }
+      return next
     })
     go(target)
   }
@@ -169,10 +234,10 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
     <NodeDialog
       title="Node settings"
       subtitle={listSummary(nodes)}
-      onClose={requestClose}
+      onClose={onDialogClose}
       footer={
         <>
-          <span className="modal-note" role="status">{note}</span>
+          <span className="modal-note">{note}</span>
           <button type="button" className="btn btn-ghost" onClick={requestClose}>Close</button>
           {node && paired && (
             <button type="button" className="btn btn-primary" onClick={save} disabled={!canSave}>
@@ -209,10 +274,10 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
           {node && (
             <>
               <header className="ns-head">
-                <h1 className="ns-title">
+                <h3 className="ns-title">
                   <span className="ns-swatch" style={{ background: paired ? draft.config.color : 'var(--text-faint)' }} aria-hidden="true" />
                   {name}
-                </h1>
+                </h3>
                 <div className="ns-head-line">
                   {paired
                     ? <span className="ns-chip is-paired">Paired</span>
@@ -224,7 +289,7 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
               {node.status === NODE_STATUS.UNREACHABLE && (
                 <div className="ns-alert" role="alert">
                   <span className="ns-alert-icon" aria-hidden="true">!</span>
-                  <h5>Core cannot reach {name}</h5>
+                  <h4>Core cannot reach {name}</h4>
                   <p>Check that the Pi is on, on the network, and that its agent is running.</p>
                   {node.statusNote && <p className="ns-alert-note">{node.statusNote}</p>}
                 </div>
@@ -300,10 +365,10 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
         </section>
       </div>
 
-      {pendingSwitch && node && (
-        <div className="ns-pending" role="alert">
-          <span>{name} has unsaved changes.</span>
-          <button type="button" className="btn" onClick={saveThenGo} disabled={isSaving || Boolean(problem) || isLocked}>
+      {isBarOpen && (
+        <div className="ns-pending" role="alert" ref={barRef}>
+          <span>{barText}</span>
+          <button type="button" className="btn" onClick={saveThenGo} disabled={!canSave}>
             {isSaving ? 'Saving…' : 'Save'}
           </button>
           <button type="button" className="btn" onClick={discardThenGo} disabled={isSaving}>Discard</button>

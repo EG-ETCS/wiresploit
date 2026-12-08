@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
+  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
 } from './nodeList.js'
 
 const n = (id, status = 'online', role = 'capture', extra = {}) => ({ id, status, role, config: {}, ...extra })
@@ -105,4 +105,25 @@ test('draftsAfterSave keeps edits made while the save was in flight', () => {
   const next = draftsAfterSave(drafts, 'a', sent, n('a', 'online', 'capture', { config: { name: 'a' } }))
   assert.equal(next, drafts)
   assert.equal(next.a, newer)
+})
+
+test('dirtyNodeIds lists Nodes whose draft differs, listed or gone', () => {
+  const a = n('a', 'online', 'capture', { config: { name: 'a' } })
+  const b = n('b', 'online', 'capture', { config: { name: 'b' } })
+  const edited = (node, name) => ({ role: node.role, config: { ...node.config, name } })
+  const drafts = { a: draftOf(a), b: edited(b, 'b2'), gone: edited(n('gone', 'online', 'capture', { config: { name: 'g' } }), 'g2') }
+  const lastSaved = { a: draftOf(a), b: draftOf(b), gone: { role: 'capture', config: { name: 'g' } } }
+  assert.deepEqual(dirtyNodeIds([a, b], drafts, lastSaved), ['b', 'gone'])
+})
+
+test('dirtyNodeIds treats a draft equal to the last saved value as clean', () => {
+  const a = n('a', 'online', 'capture', { config: { name: 'old' } })
+  const saved = { role: 'capture', config: { name: 'new' } }
+  assert.deepEqual(dirtyNodeIds([a], { a: saved }, { a: saved }), [])
+})
+
+test('dirtyNodeIds ignores a gone draft with no baseline and not paired Nodes', () => {
+  const unpaired = n('u', 'online', 'none', { pairing: 'none', config: { name: 'u' } })
+  const drafts = { u: { role: 'none', config: { name: 'changed' } }, gone: { role: 'none', config: {} } }
+  assert.deepEqual(dirtyNodeIds([unpaired], drafts, {}), [])
 })

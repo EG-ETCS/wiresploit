@@ -102,3 +102,25 @@ export function draftsAfterSave(drafts, nodeId, sent, saved) {
   if (drafts[nodeId] !== sent) return drafts
   return { ...drafts, [nodeId]: draftOf(saved) }
 }
+
+/**
+ * Ids of Nodes whose draft has unsaved changes. A Node still in the list is
+ * dirty when its draft differs from the Node and from what Save last stored
+ * (a list poll can lag a save by a few seconds). A draft whose Node has left
+ * the list is compared with `lastSaved` alone, which the dialog fills with the
+ * Node's values when the draft is created; with no entry it counts as clean.
+ * Not paired Nodes cannot be edited and are never dirty.
+ * @param {object[]} nodes UI nodes now in the list.
+ * @param {Record<string, {role: string, config: object}>} drafts
+ * @param {Record<string, {role: string, config: object}>} lastSaved
+ * @returns {string[]}
+ */
+export function dirtyNodeIds(nodes, drafts, lastSaved) {
+  return Object.keys(drafts).filter((id) => {
+    const draft = drafts[id]
+    const node = nodes.find((entry) => entry.id === id)
+    const saved = lastSaved[id]
+    if (!node) return Boolean(saved) && isDirty(saved, draft)
+    return isPaired(node) && isDirty(node, draft) && (!saved || isDirty(saved, draft))
+  })
+}
