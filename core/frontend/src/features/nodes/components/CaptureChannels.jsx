@@ -1,6 +1,6 @@
 /**
  * Module: CaptureChannels
- * Purpose: The Capture tab of the Configure dialog: turn on the channels that
+ * Purpose: The Capture tab of the Node settings dialog: turn on the channels that
  *          are wired, say what each one is and which bus it belongs to, set
  *          each bus's decoder settings and the sample rate. Laid out like a
  *          logic analyzer app (prototype: docs/proposals/node-channel-config/).

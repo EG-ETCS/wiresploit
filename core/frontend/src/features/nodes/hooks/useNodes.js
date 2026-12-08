@@ -1,6 +1,6 @@
 /** State for the nodes returned by the Core API. */
-import { useCallback, useEffect, useState } from 'react'
-import { readNodes, rescanNodes, writeNodeConfig } from '../api.js'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { readNodes, rescanNodes, writeNodeConfig, writeNodeRoles } from '../api.js'
 import { NODE_COLORS, NODE_ROLES, NODE_STATUS, createDefaultConfig } from '../lib/nodeConfig.js'
 import { fromApiCapture, toApiCapture } from '../lib/captureConfig.js'
 
@@ -18,6 +18,7 @@ function toUiNode(node, index) {
   return {
     id,
     port: node.port || node.address || '—',
+    address: node.address,
     link: node.link || '',
     firmware: node.firmware || 'unknown',
     task: node.task || undefined,
@@ -62,6 +63,8 @@ export function useNodes() {
   const [nodes, setNodes] = useState([])
   const [isScanning, setIsScanning] = useState(true)
   const [error, setError] = useState(null)
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
 
   const loadNodes = useCallback(async (scan = false, quiet = false) => {
     if (!quiet) setIsScanning(true)
@@ -86,26 +89,21 @@ export function useNodes() {
 
   const rescan = useCallback(() => { void loadNodes(true) }, [loadNodes])
 
-  // Keep the existing local editing behavior while the write endpoints and
-  // Node Agent delivery are connected separately.
-  const applyRoles = useCallback((changes) => {
-    setNodes((previous) => previous.map((node) => {
-      const change = changes[node.id]
-      return change
-        ? { ...node, role: change.role, config: { ...node.config, description: change.description } }
-        : node
-    }))
-  }, [])
-
-  const saveNodeConfig = useCallback(async (nodeId, config) => {
+  const saveNode = useCallback(async (nodeId, { role, config }) => {
     const response = await writeNodeConfig(nodeId, toApiConfig(config))
     if (!response.delivery?.ok) {
       throw new Error(response.delivery?.error || 'The Core did not save the configuration.')
     }
-    const updated = toUiNode(response.node, 0)
+    const rolesResponse = await writeNodeRoles([
+      { node_id: nodeId, role, description: config.description },
+    ])
+    const saved = rolesResponse.nodes?.[0]
+    if (!saved) throw new Error('The Core did not return the saved Node.')
+    const index = Math.max(0, nodesRef.current.findIndex((node) => node.id === nodeId))
+    const updated = toUiNode(saved, index)
     setNodes((previous) => previous.map((node) => node.id === nodeId ? updated : node))
     return updated
   }, [])
 
-  return { nodes, isScanning, error, rescan, applyRoles, saveNodeConfig }
+  return { nodes, isScanning, error, rescan, saveNode }
 }

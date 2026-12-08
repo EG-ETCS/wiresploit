@@ -11,12 +11,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.models.capture import CaptureConfig, default_capture
 
 NODE_INDEX = "wiresploit-node"
+# The team's existing wiresploit-node index, field for field. Core fits its
+# records into it (see configuration_repository.to_document) instead of
+# changing it: address, port, link, firmware and role go inside "config",
+# which is a flattened field and takes any keys.
 NODE_MAPPINGS = {
     "dynamic": "strict",
     "properties": {
-        "node_id": {"type": "keyword"}, "address": {"type": "keyword"},
-        "port": {"type": "keyword"}, "link": {"type": "keyword"},
-        "firmware": {"type": "keyword"}, "role": {"type": "keyword"},
+        "node_id": {"type": "keyword"},
+        "color": {"type": "keyword"},
+        "config": {"type": "flattened"},
+        "description": {"type": "text"},
+        "dut_id": {"type": "keyword"},
+        "keep_alive": {"type": "long"},
+        "session_id": {"type": "keyword"},
+        "status": {"type": "keyword"},
     },
 }
 

@@ -40,3 +40,11 @@ export function writeNodeConfig(nodeId, config) {
     body: JSON.stringify(config),
   })
 }
+
+export function writeNodeRoles(updates) {
+  return request('/nodes/roles', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nodes: updates }),
+  })
+}
