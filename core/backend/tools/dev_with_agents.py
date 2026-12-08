@@ -45,7 +45,7 @@ from app.node.client import NodeClient  # noqa: E402
 from app.node.configuration_repository import InMemoryNodeConfigurationRepository  # noqa: E402
 from app.node.configuration_router import router as configuration_router  # noqa: E402
 from app.node.configuration_service import NodeConfigurationService  # noqa: E402
-from app.node.directory import EnvNodeDirectory  # noqa: E402
+from app.node.directory import AnnouncedNodeDirectory  # noqa: E402
 from app.node.service import NodeService  # noqa: E402
 from app.node.status_router import router as status_router  # noqa: E402
 from app.session.repository import (  # noqa: E402
@@ -86,8 +86,8 @@ def start_agents(captures):
 
 
 def build_core():
-    nodes_env = ",".join(f"{name}=http://{HOST}:{port}" for name, port in AGENTS.items())
-    directory = EnvNodeDirectory.from_string(nodes_env)
+    # No list of Nodes: each agent announces itself with its status (D-37).
+    directory = AnnouncedNodeDirectory()
     client = NodeClient(token=TOKEN)
     nodes = NodeService(directory, client)
     configs = NodeConfigurationService(
@@ -99,6 +99,7 @@ def build_core():
     for router in (live_timeline_router, session_router, configuration_router, status_router):
         app.include_router(router)
     app.state.live_timeline = LiveTimelineService(ReorderBuffer(delay_ns=0))
+    app.state.announced_nodes = directory
     app.state.node_service = nodes
     app.state.node_token = TOKEN
     app.state.node_configuration_service = configs

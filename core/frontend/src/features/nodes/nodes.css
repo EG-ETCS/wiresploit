@@ -69,19 +69,32 @@
 /* Capture tab: channels, rate and decoders (CaptureChannels.jsx). */
 .capture-channels { display: flex; flex-direction: column; gap: 6px; }
 .channel-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
-.channel-button { display: flex; flex-direction: column; align-items: center; padding: 6px 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg1); color: var(--text); cursor: pointer; }
+.channel-button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg1); color: var(--text-dim); font: inherit; cursor: pointer; }
+.channel-button:hover { background: var(--bg-hover); }
+.channel-button:focus-visible { outline: 2px solid var(--text-dim); outline-offset: 2px; }
 .channel-button .channel-number { font: 600 var(--text-md) var(--mono); }
 .channel-button .channel-gpio { font: var(--text-xs) var(--mono); color: var(--text-faint); }
-.channel-button.is-on { background: var(--text); color: var(--bg); border-color: var(--text); }
-.channel-button.is-on .channel-gpio { color: var(--bg); opacity: 0.8; }
+/* A channel that is on takes its probe wire color (WIRE_COLORS in captureConfig.js). */
+.channel-button.is-on { color: var(--text); border-color: var(--wire); box-shadow: inset 0 0 0 1px var(--wire); background: color-mix(in srgb, var(--wire) 18%, var(--bg1)); }
+.channel-button.is-on:hover { background: color-mix(in srgb, var(--wire) 26%, var(--bg1)); }
+/* A black wire disappears on the dark UI: outline it in light ink instead. */
+.channel-button.is-on.is-black-wire { border-color: var(--text-dim); box-shadow: inset 0 0 0 1px var(--text-dim); background: var(--bg3); }
+.wire-mark { width: 18px; height: 4px; border-radius: 2px; flex: none; }
+.wire-mark.is-black { box-shadow: 0 0 0 1px var(--text-faint); }
+.channel-button.is-on .wire-mark.is-black { box-shadow: 0 0 0 1px var(--text-dim); }
 .channel-button.is-recorded { border-style: dashed; }
 .channel-button:disabled { opacity: 0.55; cursor: not-allowed; }
 .channel-table { border: 1px solid var(--border-soft); border-radius: var(--radius-sm); margin-top: 8px; }
-.channel-row { display: grid; grid-template-columns: 76px minmax(0, 1.3fr) 120px 96px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--border-soft); }
+.channel-row { display: grid; grid-template-columns: 120px minmax(0, 1.3fr) 120px 96px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--border-soft); }
 .channel-row.is-head { border-top: 0; font-size: var(--text-xs); color: var(--text-dim); }
-.channel-row input, .channel-row select, .channel-row [role="cell"] { width: 100%; min-width: 0; }
-.channel-id { display: flex; flex-direction: column; font: 600 var(--text-sm) var(--mono); }
-.channel-id small { font-weight: 400; color: var(--text-faint); }
+.channel-row [role="cell"] { min-width: 0; }
+.channel-row .input { width: 100%; min-width: 0; padding: 6px 8px; }
+.channel-row select.input { cursor: pointer; }
+.channel-row .input:disabled { opacity: 0.55; cursor: not-allowed; }
+.channel-id { display: flex; align-items: center; gap: 8px; font: 600 var(--text-sm) var(--mono); }
+.channel-id > span { display: flex; flex-direction: column; min-width: 0; }
+.channel-id small { font-weight: 400; color: var(--text-faint); white-space: nowrap; }
+.channel-id .wire-mark { width: 4px; height: 26px; }
 .channel-protocol { display: flex; align-items: center; gap: 6px; }
 .lane-mark { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .lane-mark.is-raw { border: 1.5px solid var(--text-dim); }

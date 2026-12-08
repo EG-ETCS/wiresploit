@@ -22,7 +22,7 @@ from app.node.client import NodeClient
 from app.node.configuration_repository import InMemoryNodeConfigurationRepository
 from app.node.configuration_router import router as configuration_router
 from app.node.configuration_service import NodeConfigurationService
-from app.node.directory import EnvNodeDirectory
+from app.node.directory import AnnouncedNodeDirectory
 from app.node.service import NodeService
 from app.node.status_router import router as status_router
 from app.session.repository import (
@@ -65,6 +65,15 @@ def failing_pi5la(folder):
     return path
 
 
+def announce(client, agent, address):
+    """Send Core the agent's status as its status reporter does."""
+    body = {**agent.status(), "address": address}
+    response = client.put(f"/api/v1/nodes/{agent.node_id}/status", json=body,
+                          headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 200, response.text
+    return response
+
+
 @pytest.fixture
 def env():
     tmp = tempfile.mkdtemp(prefix="core-agent-")
@@ -78,7 +87,8 @@ def env():
         agents[name] = NodeAgent(name, captures, runners[name])
         apps[name] = agent_api.create_app(agents[name], TOKEN)
 
-    directory = EnvNodeDirectory.from_string("pi-a=http://pi-a:8701,pi-b=http://pi-b:8701")
+    # No list of Nodes: each agent announces itself below (D-37).
+    directory = AnnouncedNodeDirectory()
     client = NodeClient(transport=Agents(apps), token=TOKEN)
     nodes = NodeService(directory, client)
     configs = NodeConfigurationService(InMemoryNodeConfigurationRepository(), directory, client, nodes)
@@ -88,6 +98,7 @@ def env():
     register_error_handlers(app)
     for router in (session_router, configuration_router, status_router):
         app.include_router(router)
+    app.state.announced_nodes = directory
     app.state.node_service = nodes
     app.state.node_token = TOKEN
     app.state.node_configuration_service = configs
@@ -95,7 +106,10 @@ def env():
     app.state.session_service = SessionService(
         InMemorySessionRepository(), app.state.dut_service, nodes, InMemoryEventRepository()
     )
-    yield TestClient(app), agents, runners, tmp
+    client = TestClient(app)
+    for name, agent in agents.items():
+        announce(client, agent, f"http://{name}:8701")
+    yield client, agents, runners, tmp
     for runner in runners.values():
         runner.stop()
 
@@ -192,7 +206,27 @@ def test_status_reports_update_the_node_state(env):
     assert client.put("/api/v1/nodes/pi-a/status", json=report).status_code == 401
     wrong = {"Authorization": "Bearer nope"}
     assert client.put("/api/v1/nodes/pi-a/status", json=report, headers=wrong).status_code == 401
-    assert client.put("/api/v1/nodes/pi-z/status", json=report, headers=auth).status_code == 404
+    assert client.put("/api/v1/nodes/pi-b/status", json=report, headers=auth).status_code == 400
+
+
+def test_nodes_appear_under_the_name_they_announce(env):
+    client, agents, _, _ = env
+    listed = {node["node_id"]: node["address"] for node in client.get("/nodes").json()["nodes"]}
+    assert listed == {"pi-a": "http://pi-a:8701", "pi-b": "http://pi-b:8701"}
+
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    first = {"node_id": "pi-z", "state": "Online"}
+    response = client.put("/api/v1/nodes/pi-z/status", json=first, headers=auth)
+    assert response.status_code == 400 and "address" in response.text
+    bad = {**first, "address": "ftp://pi-z"}
+    assert client.put("/api/v1/nodes/pi-z/status", json=bad, headers=auth).status_code == 400
+    assert client.put("/api/v1/nodes/pi-z/status", json={**first, "address": "http://pi-z:8701"},
+                      headers=auth).status_code == 200
+    # Later reports may leave the address out; a new address moves the Node.
+    assert client.put("/api/v1/nodes/pi-z/status", json=first, headers=auth).status_code == 200
+    announce(client, agents["pi-a"], "http://pi-a2:8701/")
+    nodes = asyncio.run(client.app.state.node_service.configured_nodes())
+    assert {n.node_id: n.address for n in nodes}["pi-a"] == "http://pi-a2:8701"
 
 
 def test_bad_config_is_refused_at_save(env):

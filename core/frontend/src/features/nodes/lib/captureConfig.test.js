@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   allowedRates, captureProblems, defaultCapture, fromApiCapture, groupBuses, placeChannel,
-  recordedWidth, toApiCapture,
+  recordedWidth, toApiCapture, WIRE_COLORS, CHANNEL_COUNT,
 } from './captureConfig.js'
 
 /** POC 1's example: a UART console on ch0-1 and an SPI flash on ch2-3. */
@@ -103,4 +103,10 @@ test('a full bus makes the next channel start a new one', () => {
   capture.channels[1] = { channel: 1, on: true, name: 'tx', protocol: 'uart', type: 'tx', bus: 'uart0' }
   assert.deepEqual(placeChannel(capture, 2, 'uart'), { bus: 'uart1', type: 'rx' })
   assert.deepEqual(placeChannel(capture, 6, 'i2c'), { bus: 'i2c0', type: 'scl' })
+})
+
+test('each channel has its probe wire color in resistor code order', () => {
+  assert.equal(WIRE_COLORS.length, CHANNEL_COUNT)
+  assert.deepEqual(WIRE_COLORS.map((wire) => wire.name),
+    ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'blue', 'violet'])
 })

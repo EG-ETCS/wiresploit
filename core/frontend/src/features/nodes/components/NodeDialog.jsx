@@ -17,15 +17,23 @@ import { useEffect, useRef } from 'react'
  */
 export default function NodeDialog({ title, subtitle, onClose, children, footer }) {
   const dialogRef = useRef(null)
+  // The parent passes a new onClose on every render (the Nodes list reloads
+  // every 3 s), so keep the latest in a ref: the effects below then run once,
+  // and focus is not pulled back to the first field while someone types.
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     dialogRef.current?.querySelector('input:not([readonly]), select')?.focus()
+  }, [])
+
+  useEffect(() => {
     const closeOnEscape = (event) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') onCloseRef.current()
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
+  }, [])
 
   return (
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>

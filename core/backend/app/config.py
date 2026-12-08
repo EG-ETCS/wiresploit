@@ -5,8 +5,9 @@ ES_API_KEY        Elasticsearch API key, the "encoded" value Elasticsearch shows
                   when the key is created (ES_API is accepted too). Used instead
                   of ES_USER / ES_PASS when set.
 ES_USER, ES_PASS  Elasticsearch basic-auth login   (optional, same names Fluent Bit uses)
-WIRESPLOIT_NODES  Stand-in list of configured nodes until the Node Service
-                  provides it: "pi-a=http://10.0.0.11:9000,pi-b=http://10.0.0.12:9000"
+WIRESPLOIT_NODES  Optional. Nodes announce themselves with their status (D-37);
+                  list here only a Node that cannot reach Core:
+                  "pi-a=http://<pi-host>:8701,pi-b=http://<pi-host>:8701"
 WIRESPLOIT_NODE_TOKEN  Bearer token shared with every Node agent (D-33): sent
                   with every order, and required on every status report.
                   Empty: orders are refused by the Nodes and reports with 401.

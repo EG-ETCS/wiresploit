@@ -8,12 +8,19 @@
  */
 import { LANES } from '../../../shared/theme/lanes.js'
 import {
-  BASE_GPIO, OPTION_FIELDS, PROTOCOL_LABELS, TYPES, allowedRates, busOptions, groupBuses,
-  placeChannel, recordedWidth,
+  BASE_GPIO, OPTION_FIELDS, PROTOCOL_LABELS, TYPES, WIRE_COLORS, allowedRates, busOptions,
+  groupBuses, placeChannel, recordedWidth,
 } from '../lib/captureConfig.js'
 
 function readable(value) {
   return String(value).replaceAll('_', ' ')
+}
+
+/** The channel's probe wire color (WIRE_COLORS), so the screen matches the harness. */
+function WireMark({ channel }) {
+  const wire = WIRE_COLORS[channel]
+  return <span className={'wire-mark' + (wire.name === 'black' ? ' is-black' : '')} style={{ background: wire.color }}
+    title={`${wire.name} wire`} aria-hidden="true" />
 }
 
 function LaneMark({ protocol }) {
@@ -57,13 +64,17 @@ export default function CaptureChannels({ capture, onChange, disabled = false })
   return (
     <div className="capture-channels">
       <h4 className="node-section-title">Channels</h4>
-      <p className="hint">Turn on the channels you wired. GPIO = channel + {BASE_GPIO}. Pi GPIO is 3.3 V only: connect a DUT through the 74LVC245 buffer.</p>
+      <p className="hint">Turn on the channels you wired. GPIO = channel + {BASE_GPIO}. Colors follow the probe wire code: ch0 black, ch1 brown, ch2 red, ch3 orange, ch4 yellow, ch5 green, ch6 blue, ch7 violet. Pi GPIO is 3.3 V only: connect a DUT through the 74LVC245 buffer.</p>
       <div className="channel-grid" role="group" aria-label="Turn channels on or off">
         {capture.channels.map((entry) => (
           <button key={entry.channel} type="button" disabled={disabled}
-            className={'channel-button' + (entry.on ? ' is-on' : '') + (!entry.on && entry.channel < width ? ' is-recorded' : '')}
-            aria-pressed={entry.on} aria-label={`Channel ${entry.channel}, GPIO ${BASE_GPIO + entry.channel}, ${entry.on ? 'on' : 'off'}`}
+            className={'channel-button' + (entry.on ? ' is-on' : '') + (!entry.on && entry.channel < width ? ' is-recorded' : '')
+              + (WIRE_COLORS[entry.channel].name === 'black' ? ' is-black-wire' : '')}
+            style={{ '--wire': WIRE_COLORS[entry.channel].color }}
+            aria-pressed={entry.on}
+            aria-label={`Channel ${entry.channel}, ${WIRE_COLORS[entry.channel].name} wire, GPIO ${BASE_GPIO + entry.channel}, ${entry.on ? 'on' : 'off'}`}
             onClick={() => toggle(entry)}>
+            <WireMark channel={entry.channel} />
             <span className="channel-number">{entry.channel}</span>
             <span className="channel-gpio">GPIO{BASE_GPIO + entry.channel}</span>
           </button>
@@ -79,24 +90,25 @@ export default function CaptureChannels({ capture, onChange, disabled = false })
           </div>
           {capture.channels.filter((entry) => entry.on).map((entry) => (
             <div key={entry.channel} className="channel-row" role="row">
-              <span role="cell" className="channel-id">ch{entry.channel}<small>GPIO{BASE_GPIO + entry.channel}</small></span>
-              <span role="cell"><input type="text" maxLength={32} value={entry.name} disabled={disabled}
+              <span role="cell" className="channel-id"><WireMark channel={entry.channel} />
+                <span>ch{entry.channel}<small>GPIO{BASE_GPIO + entry.channel} · {WIRE_COLORS[entry.channel].name}</small></span></span>
+              <span role="cell"><input className="input" type="text" maxLength={32} value={entry.name} disabled={disabled}
                 aria-label={`Channel ${entry.channel} name`} placeholder={`ch${entry.channel}`}
                 onChange={(event) => setChannel(entry.channel, { name: event.target.value })} /></span>
               <span role="cell" className="channel-protocol">
                 <LaneMark protocol={entry.protocol} />
-                <select value={entry.protocol} disabled={disabled} aria-label={`Channel ${entry.channel} protocol`}
+                <select className="input" value={entry.protocol} disabled={disabled} aria-label={`Channel ${entry.channel} protocol`}
                   onChange={(event) => setChannel(entry.channel, {
                     protocol: event.target.value, ...placeChannel(capture, entry.channel, event.target.value),
                   })}>
                   {Object.keys(TYPES).map((protocol) => <option key={protocol} value={protocol}>{PROTOCOL_LABELS[protocol]}</option>)}
                 </select>
               </span>
-              <span role="cell"><select value={entry.type} disabled={disabled} aria-label={`Channel ${entry.channel} type`}
+              <span role="cell"><select className="input" value={entry.type} disabled={disabled} aria-label={`Channel ${entry.channel} type`}
                 onChange={(event) => setChannel(entry.channel, { type: event.target.value })}>
                 {TYPES[entry.protocol].map((type) => <option key={type} value={type}>{type}</option>)}
               </select></span>
-              <span role="cell"><input type="text" maxLength={32} value={entry.bus} disabled={disabled}
+              <span role="cell"><input className="input" type="text" maxLength={32} value={entry.bus} disabled={disabled}
                 aria-label={`Channel ${entry.channel} bus`} placeholder="bus name"
                 onChange={(event) => setChannel(entry.channel, { bus: event.target.value })} /></span>
             </div>

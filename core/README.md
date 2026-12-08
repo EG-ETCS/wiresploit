@@ -15,13 +15,16 @@ under `/api/v1` with a shared bearer token (D-33, D-36 in
 - its **own capture config** at Start: the channels and buses saved for it in
   the Nodes panel (Save keeps it in Core and checks it; nothing is sent then).
 
-The agents report their state to `PUT /api/v1/nodes/{node_id}/status`.
+The agents report their state to `PUT /api/v1/nodes/{node_id}/status`. The
+first report adds the Node under its `NODE_NAME` (D-37), so on a Pi set
+`CORE_URL=http://<core-host>:8000` and `NODE_TOKEN` in `node.conf`; nothing
+needs listing in Core.
 
 Settings in `backend/.env` (copy `backend/.env.example`):
 
 | Setting | Meaning |
 |---|---|
-| `WIRESPLOIT_NODES` | `id=http://<pi-host>:8701,...`; each id must equal that Node's `NODE_NAME` |
+| `WIRESPLOIT_NODES` | Optional. Nodes appear by themselves when their agent sends its status to this Core (D-37). List here, as `id=http://<pi-host>:8701,...`, only a Node that cannot reach Core |
 | `WIRESPLOIT_NODE_TOKEN` | The token every Node has as `NODE_TOKEN` in its `node.conf` |
 | `ES_URL`, `ES_API_KEY` | Elasticsearch for DUTs, sessions and node metadata |
 

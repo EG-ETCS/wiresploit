@@ -670,3 +670,22 @@ say something new: add a new one that replaces it, and mark the old one
   Core until Start means one owner, and the Node always records exactly what
   came with the Start it runs.
 - **Date:** 2026-12-06.
+
+### D-37. Nodes announce themselves to Core under their NODE_NAME
+
+- **Decision:** Core learns its Nodes from their status reports, not from a
+  list. Each Node agent already sends `PUT <CORE_URL>/api/v1/nodes/<NODE_NAME>/status`
+  with its address every 5 s (D-33). The first report with a valid token adds
+  the Node to that Core under its `NODE_NAME`; a report with a new address
+  moves it. Core keeps these Nodes in memory (`AnnouncedNodeDirectory`), so
+  after a restart each Node is back within 5 s.
+    - `WIRESPLOIT_NODES` is optional, for a Node that cannot reach Core.
+    - Saved node records in Elasticsearch (roles) no longer add Nodes to the
+      list: the team shares one Elasticsearch, so they would make every Core
+      call every Node.
+    - A first report without an address, or with a bad one, gets 400.
+- **Why:** a teammate's Core listed `repi` in its `WIRESPLOIT_NODES`, kept
+  calling it and filled the agent's log with 404s. With announcements a Core
+  sees only the Nodes whose `CORE_URL` points at it, and the Node's name has
+  one source: `NODE_NAME` in its `node.conf`.
+- **Date:** 2026-12-08.

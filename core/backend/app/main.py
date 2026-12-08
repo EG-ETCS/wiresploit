@@ -29,7 +29,7 @@ from app.node.client import NodeClient
 from app.node.configuration_repository import ElasticsearchNodeConfigurationRepository
 from app.node.configuration_router import router as node_configuration_router
 from app.node.configuration_service import NodeConfigurationService
-from app.node.directory import CompositeNodeDirectory, EnvNodeDirectory
+from app.node.directory import AnnouncedNodeDirectory, CompositeNodeDirectory, EnvNodeDirectory
 from app.node.service import NodeService
 from app.node.status_router import router as node_status_router
 from app.session.repository import (
@@ -58,7 +58,11 @@ async def lifespan(app: FastAPI):
         settings.es_url, settings.es_user, settings.es_pass, api_key=settings.es_api_key
     )
     node_configuration_repository = ElasticsearchNodeConfigurationRepository(store)
-    node_directory = CompositeNodeDirectory(node_configuration_repository, environment_nodes)
+    # Nodes announce themselves with their status (D-37); WIRESPLOIT_NODES is
+    # optional. Saved node records (roles) do not list Nodes: Elasticsearch
+    # may be shared by several Cores.
+    app.state.announced_nodes = AnnouncedNodeDirectory()
+    node_directory = CompositeNodeDirectory(app.state.announced_nodes, environment_nodes)
     node_client = NodeClient(timeout_s=settings.node_timeout_s, token=settings.node_token)
     node_service = NodeService(node_directory, node_client)
     app.state.node_configuration_service = NodeConfigurationService(

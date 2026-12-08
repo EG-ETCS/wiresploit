@@ -16,6 +16,23 @@
 export const BASE_GPIO = 2
 export const CHANNEL_COUNT = 8
 
+/**
+ * The probe wire color of each channel, in the resistor color code that logic
+ * analyzer harnesses use: ch0 black, ch1 brown, ch2 red, ch3 orange, ch4
+ * yellow, ch5 green, ch6 blue, ch7 violet. Wire the harness to the matching
+ * GPIO and the screen and the bench agree.
+ */
+export const WIRE_COLORS = [
+  { name: 'black', color: '#16181b' },
+  { name: 'brown', color: '#9a6a3f' },
+  { name: 'red', color: '#e5484d' },
+  { name: 'orange', color: '#f0892e' },
+  { name: 'yellow', color: '#f2d22e' },
+  { name: 'green', color: '#3fb85f' },
+  { name: 'blue', color: '#3e8ef7' },
+  { name: 'violet', color: '#a575f0' },
+]
+
 /** The channel types each protocol has; the first is the default. */
 export const TYPES = {
   uart: ['rx', 'tx'],

@@ -22,7 +22,8 @@ Then, on the Pi:
 python3 <install_dir>/agent/node_agent.py
 ```
 
-It listens on `0.0.0.0:8701` (`AGENT_HOST`, `AGENT_PORT`). Needs `fastapi`,
+It listens on `0.0.0.0:8701` (`AGENT_HOST`, `AGENT_PORT`). Its first status
+report adds this Node to the Core at `CORE_URL`, under `NODE_NAME` (D-37). Needs `fastapi`,
 `uvicorn` and `pydantic` (`requirements.txt`; on Debian Trixie,
 `python3-fastapi python3-uvicorn python3-pydantic`).
 

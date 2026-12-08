@@ -1,11 +1,13 @@
-"""Which nodes are configured, and where to reach them.
+"""Which Nodes this Core knows, and where to reach them.
 
-NodeDirectory is the contract the session side needs from the Node Service:
-"give me every node that has its node configuration (JSON 1)". The Node
-Service owner implements it once node registration and node configuration
-exist; until then EnvNodeDirectory reads a fixed list from WIRESPLOIT_NODES:
+NodeDirectory is the contract the session side needs: "give me every Node".
+Nodes announce themselves (D-37): each Node agent sends its status, with its
+NODE_NAME and its address, to the CORE_URL in its node.conf, and
+AnnouncedNodeDirectory keeps the Nodes that did. A Core therefore sees only
+the Nodes pointed at it. EnvNodeDirectory reads an optional fixed list from
+WIRESPLOIT_NODES, for a Node that cannot reach Core:
 
-    WIRESPLOIT_NODES="pi-a=http://10.0.0.11:9000,pi-b=http://10.0.0.12:9000"
+    WIRESPLOIT_NODES="pi-a=http://<pi-host>:8701,pi-b=http://<pi-host>:8701"
 """
 from __future__ import annotations
 
@@ -24,8 +26,38 @@ class NodeDirectory(Protocol):
     async def configured_nodes(self) -> list[NodeTarget]: ...
 
 
+class AnnouncedNodeDirectory:
+    """The Nodes that sent this Core their status, in memory (D-37).
+
+    A Node stays listed until Core restarts; a Node that stops reporting shows
+    as Unreachable. After a restart each Node is back within 5 s, its next
+    status report.
+    """
+
+    def __init__(self):
+        self._nodes: dict[str, NodeTarget] = {}
+
+    def announce(self, node_id: str, address: str) -> NodeTarget:
+        """Add a Node or move it to a new address. Raises ValueError naming
+        what is wrong with the node_id or address."""
+        if not _NODE_ID.match(node_id):
+            raise ValueError(f"node_id {node_id!r} may use only letters, digits, . _ and -")
+        problem = _address_problem(address)
+        if problem:
+            raise ValueError(f"address {address!r}: {problem}")
+        target = NodeTarget(node_id, address.rstrip("/"))
+        self._nodes[node_id] = target
+        return target
+
+    def known(self, node_id: str) -> bool:
+        return node_id in self._nodes
+
+    async def configured_nodes(self) -> list[NodeTarget]:
+        return list(self._nodes.values())
+
+
 class CompositeNodeDirectory:
-    """Combine Core-managed Nodes with the legacy environment-based list."""
+    """Combine directories; the first one that lists a node_id wins."""
 
     def __init__(self, *directories: NodeDirectory):
         self._directories = directories
