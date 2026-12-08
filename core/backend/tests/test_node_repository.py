@@ -85,3 +85,26 @@ def test_repository_saves_and_reads_through_a_strict_index():
     assert saved is not None
     assert saved.role is NodeRole.SNAPSHOT and saved.address == "http://10.0.0.12:8701"
     assert [item.node_id for item in listed] == ["repi"]
+
+
+def test_reads_the_flat_layout_written_earlier():
+    # As stored on the team's Elasticsearch before records moved into "config".
+    flat = {"node_id": "repi", "address": "http://repi:8701", "port": "", "link": "",
+            "firmware": "", "role": "capture"}
+    loaded = from_document(flat)
+    assert loaded is not None
+    assert loaded.address == "http://repi:8701" and loaded.role is NodeRole.CAPTURE
+
+
+def test_a_document_without_an_address_is_skipped_not_an_error():
+    assert from_document({"node_id": "repi"}) is None
+    assert from_document({"node_id": "repi", "status": "online", "keep_alive": 5}) is None
+
+    store = StrictStore()
+    store.docs["repi"] = {"node_id": "repi"}
+    repository = ElasticsearchNodeConfigurationRepository(cast(ElasticsearchStore, store))
+
+    async def run():
+        return await repository.get("repi"), await repository.list_all()
+
+    assert asyncio.run(run()) == (None, [])
