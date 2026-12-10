@@ -1,16 +1,19 @@
 /**
  * Module: FilterBar
  * Purpose: Search box, event-type filter chips, auto-scroll toggle and the
- *          live/search counters above the packet table.
+ *          live/search counters above the packet table. The chips are also
+ *          used above a stored session (EventTypeChips).
  * Owner: Full Stack team
  */
-import { LaneSwatch } from '../../../shared/components/LaneTag.jsx'
+import { formatEventType } from '../lib/eventTypes.js'
+import { EventTypeSwatch } from './EventTypeTag.jsx'
 
 /**
  * @param {object} props
  * @param {string} props.searchTerm
  * @param {(term: string) => void} props.onSearchTermChange
- * @param {string[]} props.eventTypes Event types present in the current data.
+ * @param {string[]} props.eventTypes The session's event types (one chip each).
+ * @param {Map<string, number>} [props.eventTypeCounts] Stored events of each type.
  * @param {Set<string>} props.hiddenEventTypes Event types toggled off.
  * @param {(eventType: string) => void} props.onToggleEventType
  * @param {boolean} props.shouldAutoScroll
@@ -18,12 +21,14 @@ import { LaneSwatch } from '../../../shared/components/LaneTag.jsx'
  * @param {boolean} props.isSearchMode True while showing search results.
  * @param {boolean} props.isSearching True while a search request is running.
  * @param {number} props.matchCount Rows after filtering.
+ * @param {string} [props.countText] Shown instead of the default counter.
  * @param {boolean} props.isConnected Live stream connection state.
  */
 export default function FilterBar({
   searchTerm,
   onSearchTermChange,
   eventTypes,
+  eventTypeCounts,
   hiddenEventTypes,
   onToggleEventType,
   shouldAutoScroll,
@@ -31,6 +36,7 @@ export default function FilterBar({
   isSearchMode,
   isSearching,
   matchCount,
+  countText,
   isConnected,
 }) {
   const matchLabel = matchCount === 1 ? 'match' : 'matches'
@@ -52,20 +58,12 @@ export default function FilterBar({
         )}
       </div>
 
-      {eventTypes.map((eventType) => {
-        const isOn = !hiddenEventTypes.has(eventType)
-        return (
-          <button
-            key={eventType}
-            className={'chip' + (isOn ? ' is-on' : '')}
-            onClick={() => onToggleEventType(eventType)}
-            aria-pressed={isOn}
-          >
-            <LaneSwatch name={eventType} />
-            {eventType}
-          </button>
-        )
-      })}
+      <EventTypeChips
+        eventTypes={eventTypes}
+        counts={eventTypeCounts}
+        hiddenEventTypes={hiddenEventTypes}
+        onToggle={onToggleEventType}
+      />
 
       <label className="checkbox-label">
         <input
@@ -77,9 +75,10 @@ export default function FilterBar({
       </label>
 
       <span className="filterbar-count">
-        {isSearchMode
-          ? `${isSearching ? '…' : matchCount} ${matchLabel} in Elasticsearch`
-          : `${matchCount.toLocaleString()} live`}
+        {countText ??
+          (isSearchMode
+            ? `${isSearching ? '…' : matchCount} ${matchLabel} in Elasticsearch`
+            : `${matchCount.toLocaleString()} live`)}
       </span>
 
       <span className={'stream-state' + (isConnected ? ' is-connected' : '')}>
@@ -88,6 +87,39 @@ export default function FilterBar({
       </span>
     </div>
   )
+}
+
+/**
+ * One chip per event type the session has. Turning a chip off hides that
+ * type; the filtering is done in Elasticsearch (C-18).
+ * @param {object} props
+ * @param {string[]} props.eventTypes
+ * @param {Map<string, number>} [props.counts]
+ * @param {Set<string>} props.hiddenEventTypes
+ * @param {(eventType: string) => void} props.onToggle
+ */
+export function EventTypeChips({ eventTypes, counts, hiddenEventTypes, onToggle }) {
+  return eventTypes.map((eventType) => {
+    const isOn = !hiddenEventTypes.has(eventType)
+    const count = counts?.get(eventType)
+    return (
+      <button
+        key={eventType}
+        type="button"
+        className={'chip' + (isOn ? ' is-on' : '')}
+        onClick={() => onToggle(eventType)}
+        aria-pressed={isOn}
+        title={
+          (isOn ? 'Shown. Click to hide ' : 'Hidden. Click to show ') +
+          formatEventType(eventType) +
+          (Number.isInteger(count) ? ` (${count.toLocaleString()} stored)` : '')
+        }
+      >
+        <EventTypeSwatch eventType={eventType} />
+        {formatEventType(eventType)}
+      </button>
+    )
+  })
 }
 
 function SearchIcon() {

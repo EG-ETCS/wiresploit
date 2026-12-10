@@ -6,6 +6,7 @@
  */
 import { API_BASE_URL, readJson } from '../../shared/api/http.js'
 import { parseEventJson } from '../../shared/lib/eventJson.js'
+import { buildPageQuery } from './lib/storedWindow.js'
 
 // Capture start/stop is a session start/stop: see features/session/api.js.
 
@@ -28,24 +29,51 @@ function addPacketId(packet) {
 }
 
 /**
- * The packets of a session stored in Elasticsearch so far, in time order and
- * in the same form as the stream. Used after a page reload, so the table
- * shows the whole session again and not only what arrives from now on.
+ * One page of a session's packets from the database, in time order. Works
+ * for stored sessions and for the one recording now. No cursor: the first
+ * page. after / before: a cursor an earlier page gave as next / previous.
+ * isNewestPage: the newest page. Cursors are opaque: pass them back unchanged.
  * @param {string} sessionId
- * @returns {Promise<{packets: object[], truncated: boolean}>} truncated: the
- *   session has more packets than the Backend returns (the first ones only).
+ * @param {{after?: string|null, before?: string|null, isNewestPage?: boolean, size?: number,
+ *   eventTypes?: string[]|null, excludeTypes?: string[]|null}} [options]
+ *   eventTypes: only these event types (null: all). excludeTypes: none of these.
+ * @returns {Promise<{packets: object[], previous: string|null, next: string|null, total: number}>}
+ *   total: how many stored packets match.
  */
-export async function readSessionPackets(sessionId) {
+export async function readSessionPacketPage(sessionId, options = {}) {
+  const query = buildPageQuery(options)
   let response
   try {
-    response = await fetch(`${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/events`)
+    response = await fetch(
+      `${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/events/page${query ? `?${query}` : ''}`,
+    )
+  } catch {
+    throw new Error('Backend unreachable')
+  }
+  if (!response.ok) {
+    const error = new Error(response.status === 404 ? 'This session is no longer in the database' : `HTTP ${response.status}`)
+    error.status = response.status
+    throw error
+  }
+  // parseEventJson keeps big integers (e.g. psf.first_edge_time_ns) exact.
+  const data = parseEventJson(await response.text())
+  return { packets: data.events.map(addPacketId), previous: data.previous, next: data.next, total: data.total }
+}
+
+/**
+ * The event types a session has in the database, with how many of each.
+ * @param {string} sessionId
+ * @returns {Promise<{event_type: string, count: number}[]>}
+ */
+export async function readSessionEventTypes(sessionId) {
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/event-types`)
   } catch {
     throw new Error('Backend unreachable')
   }
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  // parseEventJson keeps big integers (e.g. psf.first_edge_time_ns) exact.
-  const data = parseEventJson(await response.text())
-  return { packets: data.events.map(addPacketId), truncated: Boolean(data.truncated) }
+  return (await response.json()).event_types
 }
 
 /**

@@ -16,6 +16,18 @@
 .stream-state.is-connected { color: var(--text-dim); }
 .stream-state.is-connected .stream-dot { background: var(--status-ok); border-color: var(--status-ok); }
 
+/* ---------- Stored session bar (in place of the filter bar) ---------- */
+.stored-bar { min-height: 49px; }
+.stored-badge {
+  font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--text-dim); background: var(--bg3); border: 1px solid var(--border);
+  border-radius: 999px; padding: 2px 9px;
+}
+.stored-name { font-weight: 600; color: var(--text); }
+.stored-id { font-size: var(--text-sm); color: var(--text-faint); }
+.stored-spacer { flex: 1; }
+.stored-error { font-size: var(--text-sm); color: var(--signal); }
+
 /* ---------- Layout: table on top, details + payload below ---------- */
 .timeline-split { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .packet-table-wrap { flex: 1 1 58%; min-height: 80px; overflow: auto; }
@@ -27,6 +39,8 @@
 /* ---------- Packet table ---------- */
 .packet-table thead { position: sticky; top: 0; z-index: 5; }
 .packet-table td { padding: 5px 12px; white-space: nowrap; }
+/* Stands in for rows that are not drawn (only the rows in view are). */
+.packet-table tr.virtual-spacer td { padding: 0; border: 0; }
 .psf-cell { color: var(--text-faint) !important; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .malformed-flag { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 3px; background: var(--signal); color: #1a0703; font-weight: 700; font-size: 10px; margin-right: 6px; }
 
@@ -46,7 +60,7 @@
  * analyst is looking, so they get signal red: held, then faded, longer than
  * a normal arrival. A thin red edge stays afterwards so they remain findable.
  */
-.packet-table tbody tr.is-late:not(.is-selected) { animation: row-late-arrival 6s ease-out; }
+.packet-table tbody tr.is-late.is-fresh:not(.is-selected) { animation: row-late-arrival 6s ease-out; }
 .packet-table tbody tr.is-late > td:first-child { box-shadow: inset 3px 0 0 var(--signal-line); }
 @keyframes row-late-arrival {
   0%, 35% { background: var(--signal-soft); }
@@ -63,6 +77,8 @@
   border: 1px solid var(--signal-line); box-shadow: 0 4px 16px rgb(0 0 0 / 0.45);
 }
 .late-notice:hover { background: var(--bg-hover); }
+/* The Live tab stopped following (the analyst scrolled up): neutral, not a warning. */
+.late-notice.jump-notice { border-color: var(--border); }
 
 @media (prefers-reduced-motion: reduce) {
   .packet-table tbody tr.is-new, .packet-table tbody tr.is-late { animation: none; }

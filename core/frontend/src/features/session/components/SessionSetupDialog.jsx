@@ -36,6 +36,9 @@ import {
 import NodeStateList from './NodeStateList.jsx'
 import '../session.css'
 
+// The saved DUT list shows only the newest ones; every DUT stays stored.
+const RECENT_DUT_COUNT = 5
+
 const FIELD_ORDER = ['dutName', 'dutModel', 'voltage', 'dutNotes', 'sessionName', 'analyst']
 
 // editing: the form is being filled; sending: Confirm is in progress;
@@ -49,7 +52,7 @@ const PHASE = { EDITING: 'editing', SENDING: 'sending', SENT: 'sent' }
  * }} props
  */
 export default function SessionSetupDialog({ session, onClose }) {
-  const [form, setForm] = useState(() => initialForm(session.current))
+  const [form, setForm] = useState(() => initialForm(session.current, session.lastAnalyst))
   const [duts, setDuts] = useState([])
   const [isLoadingDuts, setIsLoadingDuts] = useState(true)
   const [fieldErrors, setFieldErrors] = useState({})
@@ -59,12 +62,12 @@ export default function SessionSetupDialog({ session, onClose }) {
   const dialogRef = useRef(null)
   const isSending = phase === PHASE.SENDING
 
-  // Once, when the dialog opens: load the saved DUTs and pre-select the one
-  // from the current (or last) session, with its latest saved details.
+  // Once, when the dialog opens: load the newest saved DUTs and pre-select the
+  // one from the current (or last) session, with its latest saved details.
   const preferredDutId = useRef(session.current?.dut_id || session.lastDutId)
   useEffect(() => {
     let isActive = true
-    listDuts()
+    listDuts(RECENT_DUT_COUNT)
       .then((saved) => {
         if (!isActive) return
         setDuts(saved)
@@ -132,7 +135,7 @@ export default function SessionSetupDialog({ session, onClose }) {
         const created = await createDut(toDutPayload(form))
         dutId = created.dut_id
         // Saved now: a retry after a later error must not create it twice.
-        setDuts((previous) => [created, ...previous])
+        setDuts((previous) => [created, ...previous].slice(0, RECENT_DUT_COUNT))
         setForm((previous) => ({ ...previous, dutId }))
       }
 
@@ -325,8 +328,9 @@ function Field({ label, required = false, error, hint, field, children }) {
   )
 }
 
-function initialForm(current) {
-  const form = { ...emptyForm(), sessionName: defaultSessionName() }
+function initialForm(current, lastAnalyst) {
+  // A new session: the analyst of the previous one, until someone changes it.
+  const form = { ...emptyForm(), sessionName: defaultSessionName(), analyst: lastAnalyst || '' }
   if (!current) return form
   // Editing a session that is set up but not started: start from it.
   return {

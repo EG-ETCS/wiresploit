@@ -7,7 +7,7 @@
  * Owner: Full Stack team
  */
 import { useState } from 'react'
-import LaneTag from '../../../shared/components/LaneTag.jsx'
+import EventTypeTag from './EventTypeTag.jsx'
 import { EVENT_FIELDS, stringifyEventJson, toSchemaEvent } from '../../../shared/lib/eventJson.js'
 
 const VIEW_MODES = [
@@ -96,7 +96,8 @@ export default function PacketDetails({ packet }) {
     <div className="packet-details">
       <div className="packet-details-head">
         <div className="packet-details-title">
-          <LaneTag name={packet.protocol} />
+          <EventTypeTag eventType={packet.event_type} />
+          {packet.protocol && <span className="mono">{packet.protocol}</span>}
           <span className="faint mono">#{packet.rowNumber ?? packet.id}</span>
           {packet.late && (
             <span
