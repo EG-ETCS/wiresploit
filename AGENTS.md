@@ -49,7 +49,9 @@ It has two kinds of part:
 
 Core talks to each Node agent over HTTP (D-33, D-36). To try both without
 Elasticsearch or a Pi, run `core/backend/tools/dev_with_agents.py` and
-`npm run dev` in `core/frontend`.
+`npm run dev` in `core/frontend`. While it runs,
+`core/backend/tools/fake_devices.py` plugs and unplugs simulated devices on the
+dev Nodes, to try the Capabilities tab without hardware.
 
 ## Terminology
 

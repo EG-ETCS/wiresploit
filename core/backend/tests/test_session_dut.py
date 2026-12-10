@@ -235,7 +235,8 @@ def test_current_session(env):
     current = client.get("/sessions/current").json()
     assert current["session"]["session_id"] == session["session_id"]
     ready = [n for n in current["nodes"] if n["node_id"] == "pi-a"][0]
-    assert ready == {"node_id": "pi-a", "state": "ready", "session_id": session["session_id"], "error": None}
+    assert ready == {"node_id": "pi-a", "state": "ready", "session_id": session["session_id"], "error": None,
+                     "capabilities": None, "capabilities_rev": None}
 
 
 def test_node_refusing_at_confirm_shows_error_but_setup_is_saved(env):
@@ -341,6 +342,60 @@ def test_start_twice_is_harmless(env):
     assert fake.calls("/start") == ["pi-a", "pi-b"]
 
 
+def _store_capabilities(client: TestClient, node_id: str, capabilities: list[dict]) -> None:
+    nodes = client.app.state.session_service._nodes
+    nodes._capabilities[node_id] = (capabilities, "r1")
+
+
+def _onboard(available: bool, reason: str | None = None) -> dict:
+    return {"id": "onboard", "kind": "logic_analyzer", "name": "Onboard", "available": available,
+            "capture_supported": True, "detail": {"reason": reason} if reason else {}}
+
+
+def test_start_refused_when_onboard_unavailable():
+    client, fake, _ = build(nodes="pi5la-01=http://pi5la-01:9000,pi5la-02=http://pi5la-02:9000")
+    session = setup_session(client)
+    _store_capabilities(client, "pi5la-01", [_onboard(True)])
+    _store_capabilities(client, "pi5la-02", [_onboard(False, "/dev/pio0 missing")])
+    fake.requests.clear()
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Node pi5la-02 cannot capture: /dev/pio0 missing"
+    assert fake.requests == []                          # nothing sent to any node
+    assert client.get(f"/sessions/{session['session_id']}").json()["status"] == "configured"
+
+
+def test_start_refused_when_onboard_is_missing_or_has_no_reason():
+    client, fake, _ = build(nodes="pi5la-01=http://pi5la-01:9000,pi5la-02=http://pi5la-02:9000")
+    session = setup_session(client)
+    _store_capabilities(client, "pi5la-01", [])
+    _store_capabilities(client, "pi5la-02", [_onboard(False)])
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Node pi5la-01 cannot capture: no logic analyzer; "
+        "Node pi5la-02 cannot capture: logic analyzer unavailable"
+    )
+
+
+def test_start_allowed_when_capabilities_unknown(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200, response.text
+    assert fake.calls("/start") == ["pi-a", "pi-b"]
+
+
+def test_list_with_null_rev_is_not_stored_and_does_not_block_start(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    nodes = client.app.state.session_service._nodes
+    nodes.record_status("pi-a", {"state": "Online", "capabilities": [], "capabilities_rev": None})
+    assert nodes.capabilities("pi-a") is None
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200, response.text
+
+
 def test_start_refused_without_configured_nodes():
     client, fake, _ = build(nodes="")
     session = setup_session(client)
@@ -361,6 +416,8 @@ def test_unreachable_node_is_reported_and_the_session_starts(env):
         "state": "error",
         "session_id": session["session_id"],
         "error": "unreachable (ConnectError)",
+        "capabilities": None,
+        "capabilities_rev": None,
     }
     assert nodes["pi-b"]["state"] == "recording"
 

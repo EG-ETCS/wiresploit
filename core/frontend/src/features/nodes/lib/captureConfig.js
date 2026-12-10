@@ -97,6 +97,30 @@ export function recordedWidth(channels) {
   return [1, 2, 4, 8].find((size) => size >= highest)
 }
 
+const ALL_WIDTHS = [1, 2, 4, 8]
+
+/**
+ * What the Node's onboard logic analyzer allows, from its reported capabilities.
+ * Null capabilities mean unknown (available: null), which limits nothing.
+ * @returns {{available: boolean|null, reason?: string, widths: number[]}}
+ */
+export function onboardLimits(capabilities) {
+  if (!Array.isArray(capabilities)) return { available: null, widths: ALL_WIDTHS }
+  const item = capabilities.find((entry) => entry.id === 'onboard')
+  if (!item) return { available: false, reason: 'no logic analyzer', widths: [] }
+  const channels = item.detail?.channels
+  const widths = Array.isArray(channels) && channels.length
+    ? ALL_WIDTHS.filter((width) => channels.includes(width)) : ALL_WIDTHS
+  if (!item.available) return { available: false, reason: item.detail?.reason || 'unavailable', widths }
+  return { available: true, widths }
+}
+
+/** @returns {boolean} True when the capture's recorded width is one of the allowed widths (no channel on always fits). */
+export function fitsWidths(capture, widths) {
+  const width = recordedWidth(capture.channels)
+  return width === 0 || widths.includes(width)
+}
+
 /** @returns {number[]} The clean rates allowed for a recorded channel count, in MSa/s. */
 export function allowedRates(width) {
   return CLEAN_RATES_MSA.filter((rate) => rate <= (MAX_RATE_MSA[width] ?? MAX_RATE_MSA[8]))

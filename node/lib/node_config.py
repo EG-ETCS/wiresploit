@@ -45,6 +45,9 @@ DEFAULTS = {
     "NODE_TOKEN": "",
     "AGENT_HOST": "0.0.0.0",
     "AGENT_PORT": "8701",
+    # Test overrides for the capability scan. Empty: /sys and /dev.
+    "SYS_ROOT": "",
+    "DEV_ROOT": "",
 }
 
 # Where pi5la lives: an installed Node first, then a build in the repo.

@@ -24,6 +24,7 @@ function toUiNode(node, index) {
     task: node.task || undefined,
     role: node.role || NODE_ROLES.NONE,
     status: state,
+    capabilities: node.capabilities ?? null,
     statusNote: node.connection_note || node.state === 'error' ? (node.connection_note || 'Node reported an error') : undefined,
     config: {
       ...defaults,

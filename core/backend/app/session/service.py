@@ -288,6 +288,16 @@ class SessionService:
                     "when it connects; start capture once at least one node is ready."
                 )
 
+            # A Node whose logic analyzer is missing cannot capture at all, so
+            # Start is refused before any Node is sent the session (D-38).
+            reasons = [
+                f"Node {t.node_id} cannot capture: {reason}"
+                for t in targets
+                if (reason := self._nodes.missing_capability(t.node_id))
+            ]
+            if reasons:
+                raise Conflict("; ".join(reasons))
+
             # A node that fails here shows as error and is tried again by the
             # sync; it does not hold the others back (C-20).
             await self._send_pending(record, dut, targets)

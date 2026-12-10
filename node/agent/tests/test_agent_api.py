@@ -69,7 +69,20 @@ class TestApi(unittest.TestCase):
             "pi5la-02",
             self.tmp,
             self.runner,
-            {"channels": [1, 2, 4, 8], "base_gpio": 2, "max_rate": "200M"},
+            [
+                {
+                    "id": "onboard",
+                    "kind": "logic_analyzer",
+                    "name": "Onboard logic analyzer",
+                    "available": True,
+                    "capture_supported": True,
+                    "detail": {
+                        "channels": [1, 2, 4, 8],
+                        "base_gpio": 2,
+                        "max_rate": "200M",
+                    },
+                }
+            ],
         )
         self.client = TestClient(agent_api.create_app(agent, TOKEN))
 

@@ -13,9 +13,18 @@ Then start the frontend (core/frontend: npm run dev) and open the Nodes panel.
     Node agents   pi-a http://127.0.0.1:8701, pi-b http://127.0.0.1:8702
     Captures      a temporary folder, printed at start
 
+Each agent also gets a fake sysfs and /dev tree under its captures folder
+(<captures>/<name>/sys and /dev), printed at start. Capabilities are scanned
+from it, so adding or removing files there shows up in the Nodes panel as
+hotplug. pi-a simulates the onboard logic analyzer, eth0, wlan0, Bluetooth
+(hci0 on a UART, hci1 on a USB dongle), a USB-UART cable (ttyUSB0), an
+Ubertooth One, spi0 and i2c-1. pi-b has only eth0 and no /dev/pio0.
+To plug or unplug devices while it runs, use tools/fake_devices.py.
+
 Not for production: everything is lost when it stops.
 """
 import asyncio
+import functools
 import os
 import sys
 import tempfile
@@ -34,6 +43,7 @@ sys.path.insert(0, AGENT_DIR)
 
 import agent_api  # noqa: E402
 from agent_state import NodeAgent, utc_now  # noqa: E402
+from capabilities import CapabilityWatcher, scan  # noqa: E402
 from capture_runner import CaptureRunner, load_args_module  # noqa: E402
 from status_reporter import StatusReporter, status_url  # noqa: E402
 
@@ -63,6 +73,78 @@ TOKEN = "dev-node-token"
 FAKE_PI5LA = os.path.join(AGENT_DIR, "tests", "fake_pi5la.py")
 
 
+def _write(path, text=""):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def _usb(tree, path, vid, pid, product):
+    """Make a USB device folder and its /sys/bus/usb/devices link."""
+    folder = os.path.join(tree, "sys", "devices", "pci0", path)
+    for name, text in (("idVendor", vid), ("idProduct", pid),
+                       ("bDeviceClass", "00"), ("product", product)):
+        _write(os.path.join(folder, name), text + "\n")
+    links = os.path.join(tree, "sys", "bus", "usb", "devices")
+    os.makedirs(links, exist_ok=True)
+    os.symlink(folder, os.path.join(links, os.path.basename(path)))
+    return folder
+
+
+def _net_class(tree, cls, name, parent=None, wireless=False, link_dir=None):
+    """Make /sys/class/<cls>/<name>, a link into its parent device folder.
+
+    link_dir puts the link elsewhere under /sys, such as bus/i2c/devices.
+    """
+    parent = parent or os.path.join(tree, "sys", "devices", "platform", "dev0")
+    target = os.path.join(parent, cls, name)
+    os.makedirs(target, exist_ok=True)
+    if cls == "net":
+        _write(os.path.join(target, "operstate"), "up\n")
+        if wireless:
+            os.makedirs(os.path.join(target, "wireless"), exist_ok=True)
+    links = os.path.join(tree, "sys", link_dir or os.path.join("class", cls))
+    os.makedirs(links, exist_ok=True)
+    os.symlink(target, os.path.join(links, name))
+    os.symlink(parent, os.path.join(target, "device"))
+
+
+def _driver(tree, device, bus, name):
+    """Bind a fake driver: device/driver links to /sys/bus/<bus>/drivers/<name>."""
+    target = os.path.join(tree, "sys", "bus", bus, "drivers", name)
+    os.makedirs(target, exist_ok=True)
+    os.makedirs(device, exist_ok=True)
+    os.symlink(target, os.path.join(device, "driver"))
+
+
+def make_fake_tree(folder, onboard):
+    """Build a fake sysfs and /dev tree in folder, laid out like the kernel's."""
+    os.makedirs(os.path.join(folder, "dev"), exist_ok=True)
+    if onboard:
+        _write(os.path.join(folder, "dev", "pio0"))
+    _net_class(folder, "net", "eth0")
+    if onboard:
+        _net_class(folder, "net", "wlan0", wireless=True)
+        _usb(folder, "usb1/1-1.3", "1d50", "6002", "Ubertooth One")
+        serial = _usb(folder, "usb1/1-1.4", "0403", "6001", "FT232R USB UART")
+        _net_class(folder, "tty", "ttyUSB0", parent=os.path.join(serial, "1-1.4:1.0"))
+        # The Pi's own Bluetooth, on a UART, and a USB Bluetooth dongle.
+        platform = os.path.join(folder, "sys", "devices", "platform")
+        uart_bt = os.path.join(platform, "serial0", "serial0-0")
+        _driver(folder, uart_bt, "serial", "hci_uart_bcm")
+        _net_class(folder, "bluetooth", "hci0", parent=uart_bt)
+        dongle = _usb(folder, "usb1/1-1.2", "0a12", "0001", "CSR8510 A10")
+        dongle_if = os.path.join(dongle, "1-1.2:1.0")
+        _driver(folder, dongle_if, "usb", "btusb")
+        _net_class(folder, "bluetooth", "hci1", parent=dongle_if)
+        # An open connection on hci0; the scan skips it.
+        _net_class(folder, "bluetooth", "hci0:256", parent=uart_bt)
+        # SPI and I2C controllers on the Pi's header.
+        _net_class(folder, "spi_master", "spi0", parent=os.path.join(platform, "spi0"))
+        _net_class(folder, "i2c", "i2c-1", parent=os.path.join(platform, "i2c1"),
+                   link_dir="bus/i2c/devices")
+
+
 def start_agents(captures):
     """Start each Node agent's API and status reporter in its own thread."""
     args = load_args_module(NODE_ROOT)
@@ -75,13 +157,29 @@ def start_agents(captures):
         reporter = StatusReporter(
             agent.status, status_url(f"http://{HOST}:{CORE_PORT}", name), TOKEN,
             f"http://{HOST}:{port}", utc_now,
+            get_capabilities=lambda agent=agent: agent.capabilities,
         )
         agent.on_change = reporter.notify
+        make_fake_tree(folder, onboard=(name == "pi-a"))
+        print(f"{name} fake hardware: {folder}/sys and {folder}/dev")
+
+        def on_capabilities(records, rev, agent=agent, reporter=reporter):
+            agent.set_capabilities(records, rev)
+            reporter.notify()
+
+        watcher = CapabilityWatcher(functools.partial(
+            scan, sys_root=os.path.join(folder, "sys"), dev_root=os.path.join(folder, "dev"),
+            pi5la_bin=FAKE_PI5LA, channels=list(args.VALID_CHANNELS),
+            max_rate=f"{int(args.PIO_CLOCK_HZ / 1e6)}M", uplink_ifname="eth0",
+        ), on_capabilities)
         server = uvicorn.Server(uvicorn.Config(
             agent_api.create_app(agent, TOKEN), host=HOST, port=port, log_level="warning"))
         threading.Thread(target=server.run, name=f"agent-{name}", daemon=True).start()
+        watcher.scan_now()
         reporter.start()
-        agents.append((agent, reporter))
+        watcher.start()
+        agents.append((agent, reporter, watcher))
+    print("add or remove devices in those folders to try hotplug (rescanned every few seconds)")
     return agents
 
 
@@ -128,7 +226,8 @@ def main():
         uvicorn.run(build_core(), host=HOST, port=CORE_PORT, log_level="info",
                     timeout_graceful_shutdown=3)
     finally:
-        for agent, reporter in agents:
+        for agent, reporter, watcher in agents:
+            watcher.stop()
             reporter.stop()
             agent.shutdown()
 
