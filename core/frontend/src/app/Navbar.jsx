@@ -1,28 +1,32 @@
 /**
  * Module: Navbar
- * Purpose: Top bar: logo, packet count, the session button, capture status
- *          and clock, the capture controls, and a bar under it for errors.
+ * Purpose: Top bar: logo, the File menu, packet count, the session button,
+ *          capture status and clock, the capture controls, and a bar under it
+ *          for errors.
  * Owner: Full Stack team
  *
  * Start capture needs a session. Until one is configured, the session button
  * is a calm "Configure session" button. Pressing Start without a session only
  * turns that button red, with a short soft glow (again on every press).
+ * File > New session opens the same session setup as that button.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { useAppContext } from './AppContext.jsx'
 import { formatSessionClock } from '../shared/lib/format.js'
 import BrandMark from '../shared/components/BrandMark.jsx'
 import SessionSetupDialog from '../features/session/components/SessionSetupDialog.jsx'
+import OpenSessionDialog from '../features/session/components/OpenSessionDialog.jsx'
 import { summarizeNodes } from '../features/session/components/NodeStateList.jsx'
 import NoticeBar from './NoticeBar.jsx'
+import FileMenu from './FileMenu.jsx'
 import './Navbar.css'
 
 export default function Navbar() {
-  const { capture, session } = useAppContext()
-  const { isCapturing, elapsedMs, packets, captureError, startCapture, stopCapture, clearPackets } =
+  const { capture, session, sessionTabs } = useAppContext()
+  const { isCapturing, elapsedMs, packetCount, captureError, startCapture, stopCapture, clearPackets } =
     capture
-  const packetCount = packets.length
   const [isDialogOpen, setIsDialogOpen] = useState(false)
+  const [isOpenSessionShown, setIsOpenSessionShown] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
   // Start was pressed with no session: the session button turns red until one
   // is configured. highlightCount replays its glow on each press.
@@ -53,7 +57,10 @@ export default function Navbar() {
     setIsStarting(true)
     try {
       // 'configured' starts it; 'running' (started meanwhile in another tab) resumes it.
-      await startCapture(latest.session.session_id)
+      const startError = await startCapture(latest.session.session_id)
+      // The analyst started a recording: show the Live tab. Stored tabs stay
+      // open. (A recording found after a page reload does not switch tabs.)
+      if (!startError) sessionTabs.selectLive()
       await session.refresh()
     } finally {
       setIsStarting(false)
@@ -67,6 +74,8 @@ export default function Navbar() {
 
   const openSetup = useCallback(() => setIsDialogOpen(true), [])
   const closeDialog = useCallback(() => setIsDialogOpen(false), [])
+  const showOpenSession = useCallback(() => setIsOpenSessionShown(true), [])
+  const closeOpenSession = useCallback(() => setIsOpenSessionShown(false), [])
 
   const notice = pickNotice({
     captureError,
@@ -82,6 +91,8 @@ export default function Navbar() {
           <BrandMark />
           <span className="navbar-product">bus analyzer</span>
         </div>
+
+        <FileMenu onNewSession={openSetup} isNewSessionLocked={isCapturing} onOpenSession={showOpenSession} />
 
         <div className="navbar-spacer" />
 
@@ -129,6 +140,7 @@ export default function Navbar() {
       {notice && <NoticeBar {...notice} />}
 
       {isDialogOpen && <SessionSetupDialog session={session} onClose={closeDialog} />}
+      {isOpenSessionShown && <OpenSessionDialog onClose={closeOpenSession} />}
     </>
   )
 }

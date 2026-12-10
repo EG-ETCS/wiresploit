@@ -50,3 +50,24 @@
   70% { box-shadow: 0 0 0 7px transparent; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
+
+/* File menu, next to the logo */
+.file-menu { position: relative; }
+/* Flat, part of the navbar: no box, only a soft shade under the pointer or while open. */
+.file-menu-button {
+  padding: 6px 10px; border: none; border-radius: var(--radius-md); background: transparent;
+  color: var(--text-dim); font: 500 13px var(--sans); cursor: pointer; transition: background 0.12s, color 0.12s;
+}
+.file-menu-button:hover, .file-menu-button.is-open { background: var(--bg2); color: var(--text); }
+.file-menu-button:focus-visible { outline: 1px solid var(--text-faint); outline-offset: 1px; }
+.file-menu-list {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; min-width: 190px; padding: 4px;
+  display: grid; gap: 2px; background: var(--bg1); border: 1px solid var(--border);
+  border-radius: var(--radius-md); box-shadow: var(--shadow);
+}
+.file-menu-item {
+  display: block; width: 100%; text-align: left; padding: 7px 10px; border: none; border-radius: 4px;
+  background: transparent; color: var(--text-dim); font: 500 12.5px var(--sans); cursor: pointer;
+}
+.file-menu-item:hover:not(:disabled), .file-menu-item:focus-visible { background: var(--bg-hover); color: var(--text); outline: none; }
+.file-menu-item:disabled { opacity: 0.4; cursor: not-allowed; }

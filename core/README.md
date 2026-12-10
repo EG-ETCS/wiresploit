@@ -4,6 +4,27 @@
 - **GUI**: the interface analysts use to see and work with the data.
 - **Analysis engines**: the logic that analyzes the captured data.
 
+## What works today
+
+- **Sessions:** DUTs, setup, Start and Stop on every Node, the event count.
+  A Node that fails at Start doesn't stop the others, and Core tries it again
+  every 5 s.
+- **Live timeline:** the recording session's events as they are captured,
+  with the event-type filter and "Jump to newest".
+- **Stored sessions:** File › Open session, one tab per session read page by
+  page, summary, delete.
+- **Nodes:** found from their status reports, with per-Node capture configs.
+
+Not done yet: a run with a real Pi through Fluent Bit, the payload search,
+and Unreachable / "Retry connection" for a Node.
+
+More in the Core pages under `docs/03_Documentation/Core/`:
+[overview](../docs/03_Documentation/Core/index.md),
+[sessions](../docs/03_Documentation/Core/sessions.md),
+[live timeline](../docs/03_Documentation/Core/live_timeline.md),
+[API](../docs/03_Documentation/Core/api.md) and
+[decisions](../docs/03_Documentation/Core/decisions.md).
+
 ## Core and the Node agents
 
 Core controls each Node through its Node agent (`node/agent/`), over plain HTTP

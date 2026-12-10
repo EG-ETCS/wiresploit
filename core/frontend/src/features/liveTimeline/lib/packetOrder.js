@@ -56,15 +56,18 @@ function findInsertIndex(packets, packet) {
 }
 
 /**
- * The No. column is the packet's position in time order (1-based).
+ * The No. column is the packet's position in the session, in time order
+ * (1-based). The list may start after the session's first packets (older
+ * ones are dropped, C-19), so the first row's number is given.
  * Renumbers from `startIndex` to the end, copying only rows whose number
  * changed. Mutates the given array (not the packet objects).
  * @param {object[]} packets
  * @param {number} startIndex
+ * @param {number} [firstNumber=1] The number of packets[0].
  */
-function renumberFrom(packets, startIndex) {
+function renumberFrom(packets, startIndex, firstNumber = 1) {
   for (let index = startIndex; index < packets.length; index += 1) {
-    const rowNumber = index + 1
+    const rowNumber = firstNumber + index
     if (packets[index].rowNumber !== rowNumber) {
       packets[index] = { ...packets[index], rowNumber }
     }
@@ -77,15 +80,24 @@ function renumberFrom(packets, startIndex) {
  * - Otherwise it is inserted at its place and marked late=true (the table
  *   highlights it). This check is done HERE, not trusted from the Backend,
  *   so ordering holds even for packets the Backend did not flag.
+ * - When older packets were dropped from the list (its first row is not
+ *   No. 1), a packet that sorts before the first row belongs with them: it is
+ *   not added (it is in Elasticsearch), and the rows' numbers move up by one.
  * @param {object[]} previous Sorted packets currently shown (not mutated).
  * @param {object[]} incoming New packets, any order.
  * @returns {object[]} A new sorted, renumbered list.
  */
 export function mergePackets(previous, incoming) {
   if (incoming.length === 0) return previous
+  let firstNumber = previous[0]?.rowNumber ?? 1
+  let sortedIncoming = [...incoming].sort(comparePackets)
+  if (firstNumber > 1) {
+    const kept = sortedIncoming.filter((packet) => comparePackets(packet, previous[0]) >= 0)
+    firstNumber += sortedIncoming.length - kept.length
+    sortedIncoming = kept
+  }
   const nextPackets = [...previous]
-  let firstChangedIndex = nextPackets.length
-  const sortedIncoming = [...incoming].sort(comparePackets)
+  let firstChangedIndex = firstNumber === (previous[0]?.rowNumber ?? 1) ? nextPackets.length : 0
 
   sortedIncoming.forEach((packet) => {
     const last = nextPackets[nextPackets.length - 1]
@@ -98,26 +110,68 @@ export function mergePackets(previous, incoming) {
     firstChangedIndex = Math.min(firstChangedIndex, insertIndex)
   })
 
-  renumberFrom(nextPackets, Math.min(firstChangedIndex, previous.length))
+  renumberFrom(nextPackets, Math.min(firstChangedIndex, previous.length), firstNumber)
   return nextPackets
 }
 
 /**
- * Add packets that were already stored (loaded again after a page reload).
+ * Add the newest page of stored packets (read again after a page reload).
  * They were captured before this page opened, so they are neither late nor
  * new (no highlight). Packets already shown (same id) are kept as they are.
+ * Rows are numbered from what Elasticsearch counts: `total` packets up to
+ * the page's last one.
  * @param {object[]} previous Sorted packets currently shown (not mutated).
- * @param {object[]} stored Stored packets, any order.
+ * @param {object[]} page The newest stored packets, in time order.
+ * @param {number} total How many packets of the session are stored.
  * @returns {object[]} A new sorted, renumbered list.
  */
-export function restorePackets(previous, stored) {
+export function restoreNewestPage(previous, page, total) {
+  if (page.length === 0) return previous
   const shownIds = new Set(previous.map((packet) => String(packet.id)))
-  const missing = stored.filter((packet) => !shownIds.has(String(packet.id)))
-  if (missing.length === 0) return previous
+  const missing = page.filter((packet) => !shownIds.has(String(packet.id)))
   const nextPackets = [...previous, ...missing.map((packet) => ({ ...packet, late: false, isLive: false }))]
   nextPackets.sort(comparePackets) // stable: ties keep their order
-  renumberFrom(nextPackets, 0)
+  // Rows before the page's first packet are older than it: count them back.
+  const before = nextPackets.findIndex((packet) => comparePackets(packet, page[0]) >= 0)
+  const firstNumber = Math.max(1, total - page.length - Math.max(0, before) + 1)
+  renumberFrom(nextPackets, 0, firstNumber)
   return nextPackets
+}
+
+/**
+ * Add stored packets read after the ones shown (the second load after a page
+ * reload: packets that were on their way to Elasticsearch during the reload).
+ * Like restoreNewestPage, they are neither late nor new. Packets already
+ * shown are kept as they are; one that sorts before the first row, when
+ * older rows were dropped, is left out. Rows are numbered on from the first.
+ * @param {object[]} previous Sorted packets currently shown (not mutated).
+ * @param {object[]} page Stored packets, in time order.
+ * @returns {object[]} A new sorted, renumbered list.
+ */
+export function addStoredPackets(previous, page) {
+  const shownIds = new Set(previous.map((packet) => String(packet.id)))
+  const first = previous[0]
+  const firstNumber = first?.rowNumber ?? 1
+  const missing = page.filter(
+    (packet) =>
+      !shownIds.has(String(packet.id)) && (!first || firstNumber === 1 || comparePackets(packet, first) >= 0),
+  )
+  if (missing.length === 0) return previous
+  const nextPackets = [...previous, ...missing.map((packet) => ({ ...packet, late: false, isLive: false }))]
+  nextPackets.sort(comparePackets)
+  renumberFrom(nextPackets, 0, firstNumber)
+  return nextPackets
+}
+
+/**
+ * Keep only the newest `limit` packets: older ones are dropped from the top
+ * (they stay in Elasticsearch). Row numbers do not change.
+ * @param {object[]} packets Sorted packets (not mutated).
+ * @param {number} limit
+ * @returns {object[]}
+ */
+export function keepNewest(packets, limit) {
+  return packets.length > limit ? packets.slice(packets.length - limit) : packets
 }
 
 /**
@@ -131,6 +185,6 @@ export function removePacketById(previous, packetId) {
   const removedIndex = previous.findIndex((packet) => String(packet.id) === key)
   if (removedIndex === -1) return previous
   const nextPackets = previous.filter((_, index) => index !== removedIndex)
-  renumberFrom(nextPackets, removedIndex)
+  renumberFrom(nextPackets, removedIndex, previous[0].rowNumber ?? 1)
   return nextPackets
 }

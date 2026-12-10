@@ -1,18 +1,29 @@
 /**
  * Module: PacketTable
- * Purpose: The scrolling packet table of the Live timeline.
+ * Purpose: The scrolling packet table of the Live timeline and of stored
+ *          sessions. Only the rows in view (and a margin) are drawn, so it
+ *          stays smooth at any number of rows (lib/virtualRows.js).
  * Owner: Full Stack team
  */
-import { useEffect, useRef, useState } from 'react'
-import LaneTag from '../../../shared/components/LaneTag.jsx'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import EventTypeTag from './EventTypeTag.jsx'
 import { stringifyEventJson } from '../../../shared/lib/eventJson.js'
 import { buildPsfPreview, formatClockTime } from '../../../shared/lib/format.js'
+import { DEFAULT_ROW_HEIGHT_PX, topShift, visibleRange } from '../lib/virtualRows.js'
 
 const COLUMNS = ['No.', 'Timestamp', 'Node', 'Event', 'Protocol', 'Duration', 'Length', 'PSF']
 // Within this distance of the bottom, the table counts as "following" the feed.
 const FOLLOW_THRESHOLD_PX = 40
 // How long the "late packet inserted" notice stays if not clicked.
 const LATE_NOTICE_TIMEOUT_MS = 10000
+// Within this many rows of the first or last row, more rows are asked for.
+const REACH_ROWS = 40
+const DEFAULT_HEAD_HEIGHT_PX = 33
+// How long a row keeps its arrival highlight (liveTimeline.css: row-arrival,
+// row-late-arrival), and how many first-drawn times are remembered.
+const ARRIVAL_MS = 2500
+const LATE_ARRIVAL_MS = 6000
+const MAX_REMEMBERED_ROWS = 20000
 
 /**
  * @param {object} props
@@ -21,28 +32,138 @@ const LATE_NOTICE_TIMEOUT_MS = 10000
  * @param {(packetId: string) => void} props.onSelectPacket
  * @param {boolean} props.shouldAutoScroll Keep the newest row in view.
  * @param {string} props.emptyMessage Shown when there are no rows.
+ * @param {boolean} [props.keepScrollAnchor] Stay on the same rows when rows are
+ *   added above or dropped from above (a stored session read page by page).
+ * @param {() => void} [props.onReachStart] Called when the analyst scrolls
+ *   near the first row.
+ * @param {() => void} [props.onReachEnd] Called when the analyst scrolls near
+ *   the last row.
+ * @param {string | null} [props.initialRowId] Open with this row at the top
+ *   (a stored tab shown again).
+ * @param {(rowId: string | null) => void} [props.onTopRowChange] The row at the
+ *   top, as the analyst scrolls.
+ * @param {(isFollowing: boolean) => void} [props.onFollowChange] The analyst
+ *   scrolled away from the last row (false) or back to it (true).
+ * @param {import('react').ReactNode} [props.bottomNotice] Pinned to the bottom
+ *   of the table (the Live tab's "Jump to newest").
+ * @param {boolean} [props.shouldRecheckFollowOnAppend] Rows added below the analyst
+ *   (no auto-scroll) can leave them above the last row: report that with
+ *   onFollowChange(false), though they did not scroll.
  */
-export default function PacketTable({ rows, selectedPacketId, onSelectPacket, shouldAutoScroll, emptyMessage }) {
+export default function PacketTable({
+  rows,
+  selectedPacketId,
+  onSelectPacket,
+  shouldAutoScroll,
+  emptyMessage,
+  keepScrollAnchor = false,
+  onReachStart,
+  onReachEnd,
+  initialRowId = null,
+  onTopRowChange,
+  onFollowChange,
+  bottomNotice = null,
+  shouldRecheckFollowOnAppend = false,
+}) {
   const scrollContainer = useRef(null)
+  const headRef = useRef(null)
+  const firstDrawnRow = useRef(null)
   // True while the analyst is at the bottom. Scrolling up stops auto-scroll,
   // so looking at an older (or late) row is not interrupted by new arrivals.
   const isFollowingFeed = useRef(true)
   // Late packets already counted, so each one is announced only once.
   const announcedLateIds = useRef(new Set())
+  // When each row was first drawn: its arrival highlight runs once, and is
+  // not replayed when it scrolls out of view and back in.
+  const firstDrawnAt = useRef(new Map())
+  const previousRows = useRef(rows)
   const [lateNotice, setLateNotice] = useState({ count: 0, lastLateId: null })
+  const [view, setView] = useState({ scrollTop: 0, viewportHeight: 600 })
+  const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT_PX)
+  const [headHeight, setHeadHeight] = useState(DEFAULT_HEAD_HEIGHT_PX)
+  // The row to open at, until the rows are drawn and measured.
+  const pendingRowId = useRef(initialRowId)
 
   const handleScroll = () => {
     const element = scrollContainer.current
     if (!element) return
     const distanceFromBottomPx = element.scrollHeight - element.scrollTop - element.clientHeight
-    isFollowingFeed.current = distanceFromBottomPx < FOLLOW_THRESHOLD_PX
+    const isFollowing = distanceFromBottomPx < FOLLOW_THRESHOLD_PX
+    if (isFollowing !== isFollowingFeed.current) onFollowChange?.(isFollowing)
+    isFollowingFeed.current = isFollowing
+    setView({ scrollTop: element.scrollTop, viewportHeight: element.clientHeight })
+    if (onTopRowChange) {
+      const topIndex = Math.min(rows.length - 1, Math.max(0, Math.floor(element.scrollTop / rowHeight)))
+      onTopRowChange(rows[topIndex]?.id ?? null)
+    }
+    const reachPx = REACH_ROWS * rowHeight
+    if (onReachEnd && distanceFromBottomPx < reachPx) onReachEnd()
+    if (onReachStart && element.scrollTop < reachPx) onReachStart()
   }
+
+  // Follow the table's height as the panes are resized.
+  useEffect(() => {
+    const element = scrollContainer.current
+    if (!element || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(() => {
+      setView((previous) => ({ ...previous, viewportHeight: element.clientHeight }))
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  // Every row has the same height: measure one drawn row and the header.
+  useLayoutEffect(() => {
+    const measured = firstDrawnRow.current?.offsetHeight
+    if (measured && Math.abs(measured - rowHeight) > 0.5) setRowHeight(measured)
+    const head = headRef.current?.offsetHeight
+    if (head && Math.abs(head - headHeight) > 0.5) setHeadHeight(head)
+  })
+
+  // Open at the row the analyst left (once the row height is measured).
+  useLayoutEffect(() => {
+    const element = scrollContainer.current
+    const rowId = pendingRowId.current
+    if (rowId == null || !element || rows.length === 0) return
+    const measured = firstDrawnRow.current?.offsetHeight
+    // Measured next render
+    if (measured && Math.abs(measured - rowHeight) > 0.5) return
+    pendingRowId.current = null
+    const index = rows.findIndex((packet) => String(packet.id) === String(rowId))
+    if (index <= 0) return
+    isFollowingFeed.current = false
+    element.scrollTop = index * rowHeight
+    setView({ scrollTop: element.scrollTop, viewportHeight: element.clientHeight })
+  }, [rows, rowHeight])
+
+  // A stored session gained or lost a page at the top: stay on the same rows.
+  useLayoutEffect(() => {
+    const shift = keepScrollAnchor ? topShift(previousRows.current, rows) : 0
+    previousRows.current = rows
+    const element = scrollContainer.current
+    if (shift !== 0 && element) {
+      element.scrollTop += shift * rowHeight
+      setView({ scrollTop: element.scrollTop, viewportHeight: element.clientHeight })
+    }
+  }, [rows, keepScrollAnchor, rowHeight])
+
+  // Rows added below: still at the last row?
+  useLayoutEffect(() => {
+    const element = scrollContainer.current
+    if (!shouldRecheckFollowOnAppend || !isFollowingFeed.current || !element) return
+    if (element.scrollHeight - element.scrollTop - element.clientHeight >= FOLLOW_THRESHOLD_PX) {
+      isFollowingFeed.current = false
+      onFollowChange?.(false)
+    }
+  }, [rows, shouldRecheckFollowOnAppend, onFollowChange])
 
   useEffect(() => {
     if (shouldAutoScroll && isFollowingFeed.current && scrollContainer.current) {
       scrollContainer.current.scrollTop = scrollContainer.current.scrollHeight
     }
-  }, [rows.length, shouldAutoScroll])
+    // The newest row, not the count: once the Live tab holds its most, a new
+    // packet replaces the oldest and the count stays the same.
+  }, [rows.length, rows[rows.length - 1]?.id, shouldAutoScroll])
 
   // A late packet lands ABOVE the bottom, where the analyst is not looking:
   // count it so the notice can point to it.
@@ -64,21 +185,47 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
     return () => clearTimeout(timer)
   }, [lateNotice])
 
+  const { start, end } = visibleRange({
+    scrollTop: view.scrollTop - headHeight,
+    viewportHeight: view.viewportHeight,
+    rowHeight,
+    rowCount: rows.length,
+  })
+  const drawnRows = rows.slice(start, end)
+  const renderedAt = Date.now()
+
+  // After drawing: remember when each row was first drawn.
+  useEffect(() => {
+    const drawnAt = firstDrawnAt.current
+    const now = Date.now()
+    drawnRows.forEach((packet) => {
+      if (!drawnAt.has(String(packet.id))) drawnAt.set(String(packet.id), now)
+    })
+    if (drawnAt.size > MAX_REMEMBERED_ROWS) {
+      // Forget the oldest (a Map keeps insertion order).
+      const excess = drawnAt.size - MAX_REMEMBERED_ROWS
+      Array.from(drawnAt.keys()).slice(0, excess).forEach((id) => drawnAt.delete(id))
+    }
+  })
+
   const showLatestLatePacket = () => {
     const packetId = lateNotice.lastLateId
     setLateNotice({ count: 0, lastLateId: null })
-    if (packetId == null || !scrollContainer.current) return
-    const row = scrollContainer.current.querySelector(`[data-packet-id="${CSS.escape(String(packetId))}"]`)
+    const element = scrollContainer.current
+    if (packetId == null || !element) return
+    const index = rows.findIndex((packet) => String(packet.id) === String(packetId))
     // Stop following first, so the next arrival does not scroll away from it.
     isFollowingFeed.current = false
-    row?.scrollIntoView({ block: 'center' })
+    if (index >= 0) {
+      element.scrollTop = headHeight + index * rowHeight - element.clientHeight / 2 + rowHeight / 2
+    }
     onSelectPacket(packetId)
   }
 
   return (
     <div className="packet-table-wrap" ref={scrollContainer} onScroll={handleScroll}>
       <table className="data-table is-mono packet-table">
-        <thead>
+        <thead ref={headRef}>
           <tr>
             {COLUMNS.map((column) => (
               <th key={column}>{column}</th>
@@ -86,16 +233,23 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
           </tr>
         </thead>
         <tbody>
-          {rows.map((packet) => {
+          {start > 0 && <SpacerRow height={start * rowHeight} />}
+          {drawnRows.map((packet, index) => {
             const isSelected = String(packet.id) === String(selectedPacketId)
+            // Highlighted only while its arrival animation runs.
+            const drawnAt = firstDrawnAt.current.get(String(packet.id))
+            const isFresh =
+              drawnAt === undefined || renderedAt - drawnAt < (packet.late ? LATE_ARRIVAL_MS : ARRIVAL_MS)
             const rowClass =
               'is-clickable' +
               (isSelected ? ' is-selected' : '') +
-              (packet.isLive ? ' is-new' : '') +
-              (packet.late ? ' is-late' : '')
+              (packet.isLive && isFresh ? ' is-new' : '') +
+              (packet.late ? ' is-late' : '') +
+              (packet.late && isFresh ? ' is-fresh' : '')
             return (
               <tr
                 key={packet.id}
+                ref={index === 0 ? firstDrawnRow : undefined}
                 data-packet-id={String(packet.id)}
                 className={rowClass}
                 onClick={() => onSelectPacket(packet.id)}
@@ -111,11 +265,9 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
                       !
                     </span>
                   )}
-                  {packet.event_type}
+                  <EventTypeTag eventType={packet.event_type} />
                 </td>
-                <td>
-                  <LaneTag name={packet.protocol} />
-                </td>
+                <td>{packet.protocol ?? ''}</td>
                 <td>{packet.duration ?? ''}</td>
                 <td>{packet.length_bytes ?? ''}</td>
                 <td className="psf-cell" title={stringifyEventJson(packet.psf ?? {})}>
@@ -124,6 +276,7 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
               </tr>
             )
           })}
+          {end < rows.length && <SpacerRow height={(rows.length - end) * rowHeight} />}
           {rows.length === 0 && (
             <tr>
               <td colSpan={COLUMNS.length}>
@@ -134,7 +287,9 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
         </tbody>
       </table>
 
-      {lateNotice.count > 0 && (
+      {bottomNotice && <div className="late-notice-anchor">{bottomNotice}</div>}
+
+      {lateNotice.count > 0 && !bottomNotice && (
         <div className="late-notice-anchor">
           <button className="late-notice" onClick={showLatestLatePacket}>
             ↑ {lateNotice.count} late {lateNotice.count === 1 ? 'packet' : 'packets'} inserted above · Show
@@ -142,5 +297,14 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
         </div>
       )}
     </div>
+  )
+}
+
+/** Stands in for the rows that are not drawn, so the scrollbar is right. */
+function SpacerRow({ height }) {
+  return (
+    <tr className="virtual-spacer" aria-hidden="true" style={{ height }}>
+      <td colSpan={COLUMNS.length} />
+    </tr>
   )
 }

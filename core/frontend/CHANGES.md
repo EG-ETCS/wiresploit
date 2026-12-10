@@ -1,3 +1,162 @@
+# Fixes from a code review of the session list, filter and packet limits
+
+- The event-type filter asks Elasticsearch to leave out the types turned off
+  (`exclude_event_type`), instead of asking for the types still on. Before,
+  just after a tab switch the query could use the other tab's chip list.
+  A chip turned off now stays shown, so it can be turned on again, even
+  when the session has no packets of its type.
+- Clear with a chip off on the Live tab now reloads the matches, so the
+  cleared packets are not shown again.
+- After a page reload, the second load (5 s later) reads the packets stored
+  after the first load, up to 5 pages, instead of the newest page again; at
+  a high packet rate the newest page could leave a gap.
+- A cursor built from a packet with no event ID sends `null`, as the Backend
+  does.
+- The row numbers of the filtered Live tab after Clear start at the right
+  number.
+- A failed "load more" waits 3 s before it is tried again, instead of on
+  every scroll event.
+- The Live tab is selected when the analyst presses Start, not whenever a
+  recording is found (for example, one started in another browser tab).
+- Scrolled up on the Live tab: the stream's packets (not shown meanwhile)
+  are cut to the newest 2,000, so the tab holds at most 10,000 + 2,000, not
+  20,000 (C-19).
+- Scrolled up on the Live tab: back at the bottom, it follows new packets
+  again also when the last read from the database brought nothing new, or
+  added rows below you. Before, only "Jump to newest" did then.
+- Clear, a filter or a tab switch while scrolled up no longer shows the old
+  rows for a moment.
+- Backend: Delete no longer holds the session lock during the delete by
+  query (C-16).
+- Changed: `App.jsx`, `app/AppContext.jsx`, `app/Navbar.jsx`, `LiveTimelineView.jsx`,
+  `components/PacketTable.jsx`, `api.js`,
+  `hooks/useCapture.js`, `hooks/useEventTypes.js`, `hooks/useStoredSession.js`,
+  `lib/eventFilter.js`, `lib/packetOrder.js`, `lib/storedWindow.js` (with tests).
+
+Checks: `vite build` passes, `npm test` 63/63 pass, Backend `pytest` 123 pass.
+The hooks were run against a fake Backend (21 checks: the filter's request,
+Clear, the retry wait, chips after a tab switch, the reload catch-up, the
+smaller hold while scrolled up). The `exclude_event_type` query was checked
+against the real Elasticsearch (read only). Not yet tried in a browser.
+
+---
+
+# Bounded packets in every tab; the Live tab reads older packets on scroll
+
+- Every tab holds at most 10,000 packets, read 2,000 at a time (C-19).
+- A stored tab behind another keeps one page (2,000): the one around the row
+  the analyst was on. Selected again, it opens at once at that row, with the
+  same packet selected; nothing is asked from the Backend.
+- The Live tab holds the newest 10,000 packets (2,000 while another tab is
+  selected); older ones drop off the top and stay in Elasticsearch. The No.
+  column and the navbar count still count the whole session.
+- Scrolling up on the Live tab stops following new packets: the table keeps
+  what it showed, reads older packets from Elasticsearch as you go up, and
+  shows "↓ N new packets · Jump to newest". The button, or scrolling back to
+  the bottom, follows the newest packets again.
+- After a page reload the Live tab loads only the newest 2,000 packets, not
+  up to 100,000.
+- After Clear, scrolling up does not bring the cleared packets back.
+- The table follows new rows even when the row count stays at 10,000.
+- Changed: `App.jsx`, `app/Navbar.jsx`, `LiveTimelineView.jsx`,
+  `components/PacketTable.jsx`, `hooks/useCapture.js`, `hooks/useStoredSession.js`,
+  `lib/packetOrder.js`, `lib/storedWindow.js` (with tests), `liveTimeline.css`,
+  `api.js` (`readSessionPackets` removed: not used any more).
+
+Checks: `vite build` passes, `npm test` 62/62 pass. The hooks were run against
+a fake Backend (tab switching, the 10,000 cap, reload, Clear); not yet tried
+in a browser.
+
+---
+
+# Event-type filter in Elasticsearch (onboard, network, injection)
+
+- The chips show only the event types the session has, read from
+  Elasticsearch (`GET /sessions/{id}/event-types`); on the Live tab a new
+  type from the stream adds its chip. Hovering a chip shows how many events
+  of that type are stored.
+- Stored tab: the chips are back, next to the session name. Turning one off
+  asks Elasticsearch for the matching packets only, 2,000 per page, over the
+  whole session. The bar shows "Matches X–Y of N".
+- Live tab: with a chip off, Elasticsearch gives the newest matching page
+  (older ones load as you scroll up), and matching packets that arrived from
+  the stream since are added, each once. The counter shows the number of
+  matches. If Elasticsearch cannot be reached, it filters the packets the
+  browser holds and says so ("N matches held here").
+- Each tab keeps its own chips. All chips off: an empty table that says so.
+- With a filter on, the No. column numbers the matches (1, 2, 3, …).
+- Not changed yet: the search box (next, C-18).
+- New: `features/liveTimeline/lib/eventFilter.js` (with tests),
+  `features/liveTimeline/hooks/useEventTypes.js`. Changed: `LiveTimelineView.jsx`,
+  `components/FilterBar.jsx` (chips as `EventTypeChips`), `hooks/useStoredSession.js`,
+  `api.js`.
+
+Checks: `vite build` passes, `npm test` 58/58 pass.
+
+---
+
+# Session setup remembers the analyst
+
+- A new session's setup starts with the analyst of the previous session filled
+  in (the session name and DUT were already filled in). The analyst can change
+  it; the new name is then used for the sessions after.
+- The name is kept in this browser, so it survives a page reload.
+- Changed: `features/session/hooks/useSession.js`,
+  `features/session/components/SessionSetupDialog.jsx`.
+
+Checks: `vite build` passes, `npm test` 52/52 pass.
+
+---
+
+# Stored sessions: File menu, Open session, session tabs
+
+- File menu next to the logo, flat like the rest of the navbar (no box; a soft
+  shade under the pointer and while open). **New session** opens the same session setup as
+  the Configure session button (the same `openSetup`); it is locked while
+  recording, like that button. **Open session…** opens the new dialog.
+- Open session dialog: the completed sessions stored on this Core (the whole
+  team's), newest first, with Load and Delete on each row and the selected
+  session's details on the right (DUT, hardware ID, operator, recorded,
+  duration, packets, bus errors, capture Nodes). Values Core does not have yet
+  are a dash: serial, firmware, DUT profile, Blocks, integrity, clock domain,
+  active recon, storage. Export is shown disabled. Footer: "N sessions on this
+  Core · M packets".
+- Delete asks first ("Delete <name> and its N packets? This removes them from
+  the database for good. The DUT is kept.", Cancel has focus). It deletes the
+  session and its packets, never the DUT, and closes the session's tab if open.
+- Session tabs along the bottom of the Live timeline: Live first (its dot is
+  red while recording), then one closable tab per stored session. The table,
+  details and payload show only the selected tab's packets; live and stored
+  packets never mix. A stored tab shows "Stored session · read-only", its name,
+  ID and which packets are held, in place of the filter bar (filters for
+  stored sessions come later, paged the same way, C-17).
+- A stored tab reads 2,000 packets per page from the Backend as the analyst
+  scrolls, both ways, and holds at most 5 pages (10,000 packets). Only the
+  selected tab holds packets, so several open tabs cost no memory. A tab shown
+  again reopens at the page it was left on.
+- Starting a recording selects the Live tab; stored tabs stay open. Open tabs
+  and the selected tab are kept in the browser across a page reload. A tab
+  whose session was deleted elsewhere says so.
+- The packet table draws only the rows in view (plus a margin), for live and
+  stored tabs. Arrival highlights play once per row, not again when a row
+  scrolls back into view.
+- The navbar's packet count and clock always describe the live recording.
+- New: `app/FileMenu.jsx`, `features/session/components/OpenSessionDialog.jsx`,
+  `features/session/components/SessionTabStrip.jsx`,
+  `features/session/hooks/useSessionTabs.js`, `features/session/lib/sessionTabs.js`,
+  `features/session/lib/storedSessions.js`,
+  `features/liveTimeline/hooks/useStoredSession.js`,
+  `features/liveTimeline/lib/storedWindow.js`, `features/liveTimeline/lib/virtualRows.js`
+  (each lib with tests). Changed: `App.jsx`, `app/AppContext.jsx`, `app/Navbar.jsx`,
+  `app/Navbar.css`, `features/session/api.js`, `features/session/session.css`,
+  `features/liveTimeline/api.js`, `LiveTimelineView.jsx`, `PacketTable.jsx`,
+  `liveTimeline.css`.
+
+Checks: `vite build` passes, `npm test` 52/52 pass. Not yet run in a browser
+against a Backend with stored sessions.
+
+---
+
 # Nodes tab: configure each node
 
 - New Nodes tab: the detected nodes on the left (state, port, firmware); click one to

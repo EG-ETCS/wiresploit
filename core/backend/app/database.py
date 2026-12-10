@@ -3,13 +3,15 @@
 Shared by every module that stores data; each module's repository uses it.
 
 Only what the repositories need: make sure an index exists, create / replace /
-get one document, and search. Every network or unexpected-status problem
+get / delete one document, search (whole result, page by page, aggregations),
+count, and delete by query. Every network or unexpected-status problem
 becomes StorageUnavailable, so the API answers 503 instead of crashing.
 
 Indexes are created lazily, on first use, not at startup: if Elasticsearch is
 down when the Core starts, the live timeline still runs and only the session
 and DUT endpoints answer 503 until it is back.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -18,6 +20,9 @@ from typing import Any
 import httpx
 
 from app.errors import StorageUnavailable
+
+# Deleting a long session's events can take longer than one ordinary request.
+DELETE_TIMEOUT_S = 120.0
 
 
 class ElasticsearchStore:
@@ -143,6 +148,127 @@ class ElasticsearchStore:
             except StorageUnavailable:
                 pass    # it expires by itself after keep_alive
         return sources[:limit], len(sources) > limit
+
+    async def search_hits(
+        self,
+        index: str,
+        query: dict[str, Any],
+        sort: list[dict[str, Any]],
+        size: int,
+        search_after: list[Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search one page of hits, continuing after a sort position.
+
+        Args:
+            index: The index to search.
+            query: The Elasticsearch query.
+            sort: The sort, which must give every document one position.
+            size: The most hits to return.
+            search_after: The sort position to continue after; None from the start.
+
+        Returns:
+            Hits, each with "_source" and "sort"; [] if the index does not exist.
+
+        Raises:
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        body: dict[str, Any] = {
+            "query": query,
+            "sort": sort,
+            "size": size,
+            "track_total_hits": False,
+        }
+        if search_after is not None:
+            body["search_after"] = search_after
+        response = await self._request("POST", f"/{index}/_search", json=body)
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return []
+        if response.status_code != httpx.codes.OK:
+            raise _unexpected(response, f"read {index}")
+        return response.json()["hits"]["hits"]
+
+    async def aggregate(
+        self, index: str, query: dict[str, Any], aggs: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Run aggregations over the matching documents.
+
+        Args:
+            index: The index to search.
+            query: Which documents to aggregate.
+            aggs: The aggregations, as Elasticsearch takes them.
+
+        Returns:
+            The aggregation results; None if the index does not exist.
+
+        Raises:
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        body = {"query": query, "aggs": aggs, "size": 0, "track_total_hits": False}
+        response = await self._request("POST", f"/{index}/_search", json=body)
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return None
+        if response.status_code != httpx.codes.OK:
+            raise _unexpected(response, f"read {index}")
+        return response.json().get("aggregations", {})
+
+    async def delete(self, index: str, doc_id: str) -> bool:
+        """Delete one document and wait until searches no longer see it.
+
+        Args:
+            index: The index holding it.
+            doc_id: The document ID.
+
+        Returns:
+            False if it was not there.
+
+        Raises:
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        response = await self._request(
+            "DELETE", f"/{index}/_doc/{doc_id}", params={"refresh": "wait_for"}
+        )
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return False
+        if response.status_code != httpx.codes.OK:
+            raise _unexpected(response, f"delete {index}/{doc_id}")
+        return True
+
+    async def delete_by_query(
+        self, index: str, query: dict[str, Any], timeout_s: float = DELETE_TIMEOUT_S
+    ) -> int:
+        """Delete every matching document.
+
+        Args:
+            index: The index to delete from.
+            query: Which documents to delete.
+            timeout_s: How long to wait; a long session takes longer than one
+                ordinary request.
+
+        Returns:
+            How many were deleted; 0 if the index does not exist.
+
+        Raises:
+            StorageUnavailable: If Elasticsearch cannot answer, or any
+                document could not be deleted (the caller can try again).
+        """
+        response = await self._request(
+            "POST",
+            f"/{index}/_delete_by_query",
+            params={"refresh": "true", "conflicts": "proceed"},
+            json={"query": query},
+            timeout=timeout_s,
+        )
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return 0
+        if response.status_code != httpx.codes.OK:
+            raise _unexpected(response, f"delete from {index}")
+        data = response.json()
+        if data.get("failures") or data.get("timed_out"):
+            raise StorageUnavailable(
+                f"Elasticsearch deleted {data.get('deleted', 0)} documents from {index} "
+                "but not all of them; try again"
+            )
+        return int(data.get("deleted", 0))
 
     async def count(self, index: str, query: dict[str, Any]) -> int:
         """How many documents match. 0 if the index does not exist yet."""

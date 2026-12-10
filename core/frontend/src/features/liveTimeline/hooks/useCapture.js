@@ -14,27 +14,41 @@
  *
  * The Backend decides what is recording. This follows the current session it
  * reports (useSession), so after a page reload the recording session is shown
- * again (clock, Stop button, and its packets stored so far, loaded from
+ * again (clock, Stop button, and its newest stored packets, loaded from
  * Elasticsearch), and a Stop pressed in another tab ends capture here too. Each new session starts with an empty table and its own
  * clock; the last session's packets stay visible after Stop until the next
  * Start (or Clear).
+ *
+ * Only the newest packets are held (C-19): `keep` of them, 10,000 while the
+ * Live tab is selected and 2,000 behind another tab. Older ones drop off and
+ * stay in Elasticsearch; the Live tab reads them again when the analyst
+ * scrolls up. packetCount still counts the whole session.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { readSessionPackets, startPacketStream } from '../api.js'
+import { readSessionPacketPage, startPacketStream } from '../api.js'
 import { startSession, stopSession } from '../../session/api.js'
-import { mergePackets, restorePackets } from '../lib/packetOrder.js'
+import { addStoredPackets, keepNewest, mergePackets, restoreNewestPage } from '../lib/packetOrder.js'
+import { PAGE_SIZE, cursorFor } from '../lib/storedWindow.js'
 
 const CLOCK_TICK_MS = 1000
-// After a page reload the stored packets are loaded twice: at once, and again
-// after this, for the last ones that were still on their way to
-// Elasticsearch (Fluent Bit flushes every second) during the reload.
+// After a page reload the stored packets are loaded twice: the newest page at
+// once, and after this, the ones stored after that page, for the packets
+// that were still on their way to Elasticsearch (Fluent Bit flushes every
+// second) during the reload. At most CATCH_UP_PAGES pages.
 const RELOAD_AGAIN_MS = 5000
+const CATCH_UP_PAGES = 5
+// Packet IDs remembered to drop repeats; beyond this, only the held ones.
+const SEEN_ID_LIMIT = 30000
+export const LIVE_KEEP_SHOWN = 10000
+export const LIVE_KEEP_BEHIND = 2000
 
 /**
  * @param {object | null} currentSession The Backend's current session
  *   (useSession().current): a session set up or recording, or null.
+ * @param {{keep?: number}} [options] keep: the most packets held (the newest).
  * @returns {{
- *   packets: object[], isCapturing: boolean, isConnected: boolean,
+ *   packets: object[], packetCount: number, hasOlder: boolean,
+ *   clearedThrough: object | null, isCapturing: boolean, isConnected: boolean,
  *   captureError: string | null, selectedPacketId: string | null,
  *   selectPacket: (packetId: string | null) => void, elapsedMs: number,
  *   startCapture: (sessionId: string) => Promise<string | null>,
@@ -42,8 +56,14 @@ const RELOAD_AGAIN_MS = 5000
  *   clearPackets: () => void
  * }}
  */
-export function useCapture(currentSession) {
+export function useCapture(currentSession, { keep = LIVE_KEEP_SHOWN } = {}) {
   const [packets, setPackets] = useState([])
+  // The newest packet when Clear was pressed: older ones are not shown again.
+  const [clearedThrough, setClearedThrough] = useState(null)
+  const keepRef = useRef(keep)
+  keepRef.current = keep
+  const packetsRef = useRef(packets)
+  packetsRef.current = packets
   const [isCapturing, setIsCapturing] = useState(false)
   const [isConnected, setIsConnected] = useState(false)
   const [captureError, setCaptureError] = useState(null)
@@ -77,12 +97,25 @@ export function useCapture(currentSession) {
       (packet) => !seenPacketIds.current.has(String(packet.id)),
     )
     if (freshPackets.length === 0) return
-    freshPackets.forEach((packet) => seenPacketIds.current.add(String(packet.id)))
+    rememberSeen(freshPackets)
     // isLive makes the table flash newly arrived rows. mergePackets keeps the
     // list sorted and marks late=true on any packet it had to insert above.
     const taggedPackets = freshPackets.map((packet) => ({ ...packet, isLive: true }))
-    setPackets((previous) => mergePackets(previous, taggedPackets))
+    setPackets((previous) => keepNewest(mergePackets(previous, taggedPackets), keepRef.current))
   }, [])
+
+  // Repeats come close together: past the limit, only the held IDs are kept.
+  function rememberSeen(newPackets) {
+    if (seenPacketIds.current.size + newPackets.length > SEEN_ID_LIMIT) {
+      seenPacketIds.current = new Set(packetsRef.current.map((packet) => String(packet.id)))
+    }
+    newPackets.forEach((packet) => seenPacketIds.current.add(String(packet.id)))
+  }
+
+  // Fewer kept (the Live tab is behind another tab): drop the oldest now.
+  useEffect(() => {
+    setPackets((previous) => keepNewest(previous, keep))
+  }, [keep])
 
   // Open the stream once. The Backend only pushes while capturing, so nothing
   // arrives until the user presses Start capture.
@@ -116,6 +149,7 @@ export function useCapture(currentSession) {
   const beginSession = useCallback((sessionId, startedAtMs) => {
     if (shownSessionId.current !== sessionId) {
       setPackets([])
+      setClearedThrough(null)
       setSelectedPacketId(null)
       seenPacketIds.current.clear()
       loadGeneration.current += 1
@@ -137,23 +171,53 @@ export function useCapture(currentSession) {
     setIsCapturing(false)
   }, [])
 
-  // A session recording since before this page opened: load the packets it
-  // has stored so far, so the table and the count cover the whole session.
+  // A session recording since before this page opened: load its newest
+  // stored packets (one page), so the table continues from them and the
+  // count covers the whole session. Older ones load as the analyst scrolls up.
+  // Returns {after}: the cursor after that page (null: nothing was stored
+  // yet), or null when the load failed or is no longer wanted.
   const loadStoredPackets = useCallback(async (sessionId) => {
     const generation = loadGeneration.current
+    // Cleared, or another session shown, meanwhile: these are not wanted now.
+    const isWanted = () => generation === loadGeneration.current && shownSessionId.current === sessionId
     try {
-      const { packets: stored, truncated } = await readSessionPackets(sessionId)
-      // Cleared, or another session shown, meanwhile: these are not wanted now.
-      if (generation !== loadGeneration.current || shownSessionId.current !== sessionId) return
-      const missing = stored.filter((packet) => !seenPacketIds.current.has(String(packet.id)))
-      missing.forEach((packet) => seenPacketIds.current.add(String(packet.id)))
-      if (missing.length > 0) setPackets((previous) => restorePackets(previous, missing))
-      if (truncated) {
-        setCaptureError(`Only the first ${stored.length.toLocaleString()} stored packets of this session are shown.`)
+      const { packets: stored, total } = await readSessionPacketPage(sessionId, { isNewestPage: true, size: PAGE_SIZE })
+      if (!isWanted()) return null
+      rememberSeen(stored.filter((packet) => !seenPacketIds.current.has(String(packet.id))))
+      setPackets((previous) => keepNewest(restoreNewestPage(previous, stored, total), keepRef.current))
+      return { after: stored.length > 0 ? cursorFor(stored[stored.length - 1]) : null }
+    } catch (error) {
+      if (isWanted()) {
+        setCaptureError(`Could not load the packets recorded before this page opened: ${error.message || error}`)
+      }
+      return null
+    }
+  }, [])
+
+  // The second load: the packets stored after the first load's page (from
+  // the start if it had none), page by page, until a page brings nothing new
+  // (the stream has them) or the end.
+  const loadMissedPackets = useCallback(async (sessionId, after) => {
+    const generation = loadGeneration.current
+    const isWanted = () => generation === loadGeneration.current && shownSessionId.current === sessionId
+    let cursor = after
+    try {
+      for (let pageNumber = 0; (pageNumber === 0 || cursor) && pageNumber < CATCH_UP_PAGES; pageNumber += 1) {
+        const request = cursor ? { after: cursor } : {}
+        const answer = await readSessionPacketPage(sessionId, { ...request, size: PAGE_SIZE })
+        if (!isWanted()) return
+        const missing = answer.packets.filter((packet) => !seenPacketIds.current.has(String(packet.id)))
+        if (missing.length > 0) {
+          rememberSeen(missing)
+          setPackets((previous) => keepNewest(addStoredPackets(previous, missing), keepRef.current))
+        }
+        if (missing.length === 0) return
+        cursor = answer.next
       }
     } catch (error) {
-      if (generation !== loadGeneration.current) return
-      setCaptureError(`Could not load the packets recorded before this page opened: ${error.message || error}`)
+      if (isWanted()) {
+        setCaptureError(`Could not load the packets recorded during the page reload: ${error.message || error}`)
+      }
     }
   }, [])
 
@@ -168,13 +232,14 @@ export function useCapture(currentSession) {
     if (currentStatus === 'running') {
       if (currentId !== activeId && !stoppedSessionIds.current.has(currentId)) {
         beginSession(currentId, Date.parse(currentStartedAt) || Date.now())
-        loadStoredPackets(currentId)
-        setTimeout(() => loadStoredPackets(currentId), RELOAD_AGAIN_MS)
+        loadStoredPackets(currentId).then((loaded) => {
+          if (loaded) setTimeout(() => loadMissedPackets(currentId, loaded.after), RELOAD_AGAIN_MS)
+        })
       }
     } else if (activeId && currentId !== activeId) {
       endSession()
     }
-  }, [currentId, currentStatus, currentStartedAt, beginSession, endSession, loadStoredPackets])
+  }, [currentId, currentStatus, currentStartedAt, beginSession, endSession, loadStoredPackets, loadMissedPackets])
 
   // Start = the Backend sends the session + DUT info to every configured node
   // and starts them. Returns an error message, or null once capturing.
@@ -217,6 +282,8 @@ export function useCapture(currentSession) {
   // Clear empties the table. While capturing, the clock keeps running.
   const clearPackets = useCallback(() => {
     loadGeneration.current += 1
+    const newest = packetsRef.current[packetsRef.current.length - 1]
+    if (newest) setClearedThrough(newest)
     setPackets([])
     setSelectedPacketId(null)
     seenPacketIds.current.clear()
@@ -228,6 +295,11 @@ export function useCapture(currentSession) {
 
   return {
     packets,
+    // Rows are numbered by their place in the session, so the last one's
+    // number is the session's count.
+    packetCount: packets[packets.length - 1]?.rowNumber ?? 0,
+    hasOlder: (packets[0]?.rowNumber ?? 1) > 1,
+    clearedThrough,
     isCapturing,
     isConnected,
     captureError,
