@@ -34,6 +34,8 @@ class NodeService:
         self._directory = directory
         self._client = client
         self._states: dict[str, NodeStatus] = {}
+        # Per node: (capability list, rev) the Node reported. In memory only.
+        self._capabilities: dict[str, tuple[list[dict[str, Any]], str | None]] = {}
         self.capture_configs = capture_configs or (lambda _node_id: default_capture().agent_body())
 
     async def configured_nodes(self) -> list[NodeTarget]:
@@ -44,9 +46,21 @@ class NodeService:
     async def statuses(self) -> list[NodeStatus]:
         """The state of every configured node; online if nothing happened yet."""
         return [
-            self._states.get(node.node_id) or NodeStatus(node_id=node.node_id, state=NodeState.ONLINE)
+            self._states.get(node.node_id)
+            or self._with_capabilities(NodeStatus(node_id=node.node_id, state=NodeState.ONLINE))
             for node in await self.configured_nodes()
         ]
+
+    def _with_capabilities(self, status: NodeStatus) -> NodeStatus:
+        stored = self._capabilities.get(status.node_id)
+        if stored:
+            status.capabilities, status.capabilities_rev = stored[0], stored[1]
+        return status
+
+    def capabilities(self, node_id: str) -> list[dict[str, Any]] | None:
+        """The capability list a Node last reported, or None if it sent none."""
+        stored = self._capabilities.get(node_id)
+        return stored[0] if stored else None
 
     def is_ready_for(self, node_id: str, session_id: str) -> bool:
         status = self._states.get(node_id)
@@ -64,8 +78,8 @@ class NodeService:
         error: str | None = None,
     ) -> None:
         """Set a node's state. Called by the commands below today; by the Node Router later."""
-        self._states[node_id] = NodeStatus(
-            node_id=node_id, state=state, session_id=session_id, error=error
+        self._states[node_id] = self._with_capabilities(
+            NodeStatus(node_id=node_id, state=state, session_id=session_id, error=error)
         )
 
     # Agent states (D-33) -> the Core's node states.
@@ -76,8 +90,17 @@ class NodeService:
         """Take a status report a Node agent sent (``PUT /api/v1/nodes/{id}/status``).
 
         A failed Capture shows as error with the Node's reason; otherwise the
-        agent's state is mapped as is.
+        agent's state is mapped as is. A body with a ``capabilities`` list
+        replaces the stored list and rev; a body without one keeps them, so the
+        Node resends when the rev Core echoes differs from its own.
         """
+        capabilities = status.get("capabilities")
+        if isinstance(capabilities, list):
+            rev = status.get("capabilities_rev")
+            self._capabilities[node_id] = (
+                [c for c in capabilities if isinstance(c, dict)],
+                rev if isinstance(rev, str) else None,
+            )
         state = self.AGENT_STATES.get(str(status.get("state")), NodeState.ERROR)
         capture = status.get("capture") or {}
         error = status.get("last_error") or None

@@ -216,7 +216,8 @@ def test_current_session(env):
     current = client.get("/sessions/current").json()
     assert current["session"]["session_id"] == session["session_id"]
     ready = [n for n in current["nodes"] if n["node_id"] == "pi-a"][0]
-    assert ready == {"node_id": "pi-a", "state": "ready", "session_id": session["session_id"], "error": None}
+    assert ready == {"node_id": "pi-a", "state": "ready", "session_id": session["session_id"], "error": None,
+                     "capabilities": None, "capabilities_rev": None}
 
 
 def test_node_refusing_at_confirm_shows_error_but_setup_is_saved(env):

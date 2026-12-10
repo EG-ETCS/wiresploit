@@ -282,3 +282,61 @@ def test_an_order_without_the_token_is_refused(env):
         asyncio.run(open_without_token())
     assert caught.value.status == 401
     assert agents["pi-a"].state == "Online"
+
+
+# --- Capabilities (the Node sends the list; Core stores it and echoes the rev) ---
+
+CAPS = [{"id": "usb-1", "kind": "usb", "name": "Adapter", "available": True,
+         "capture_supported": False, "detail": "1-1"}]
+
+
+def put_status(client, node_id, **extra):
+    body = {"node_id": node_id, "state": "Online", **extra}
+    return client.put(f"/api/v1/nodes/{node_id}/status", json=body,
+                      headers={"Authorization": f"Bearer {TOKEN}"})
+
+
+def node_entry(client, node_id):
+    nodes = client.get("/sessions/current").json()["nodes"]
+    return next(n for n in nodes if n["node_id"] == node_id)
+
+
+def test_status_with_list_is_stored(env):
+    client, *_ = env
+    response = put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    assert response.status_code == 200
+    assert response.json()["capabilities_rev"] == "r1"
+    entry = node_entry(client, "pi-a")
+    assert entry["capabilities"] == CAPS and entry["capabilities_rev"] == "r1"
+
+
+def test_rev_only_keeps_list(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    response = put_status(client, "pi-a", capabilities_rev="r1")
+    assert response.json()["capabilities_rev"] == "r1"
+    assert node_entry(client, "pi-a")["capabilities"] == CAPS
+
+
+def test_rev_only_without_list_keeps_none(env):
+    client, *_ = env
+    response = put_status(client, "pi-a", capabilities_rev="r1")
+    assert response.json()["capabilities_rev"] is None
+    entry = node_entry(client, "pi-a")
+    assert entry["capabilities"] is None and entry["capabilities_rev"] is None
+
+
+def test_state_change_keeps_capabilities(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    confirm(client)
+    entry = node_entry(client, "pi-a")
+    assert entry["state"] == "ready"
+    assert entry["capabilities"] == CAPS and entry["capabilities_rev"] == "r1"
+
+
+def test_bad_capabilities_are_ignored(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    response = put_status(client, "pi-a", capabilities="nope", capabilities_rev="r2")
+    assert response.status_code == 200 and response.json()["capabilities_rev"] == "r1"
