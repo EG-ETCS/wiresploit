@@ -6,7 +6,7 @@ would change what every past session recorded. A different device (or the
 same one at another voltage) is a new DUT."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 
 from app.ids import ID_PATTERN
 from app.models.dut import Dut, DutInput
@@ -79,6 +79,21 @@ async def read_session_events(session_id: ResourceId, service: SessionService = 
     """The session's events stored so far (Fluent Bit -> Elasticsearch), in
     time order. The live timeline loads them after a page reload."""
     return await service.events(session_id)
+
+
+@sessions.get("/{session_id}/search")
+async def search_session_events(
+    session_id: ResourceId,
+    q: str = Query(min_length=1, max_length=256),
+    service: SessionService = Depends(get_session_service),
+):
+    results, truncated = await service.search_events(session_id, q.strip())
+    return {"session_id": session_id, "results": results, "truncated": truncated}
+
+
+@sessions.get("/{session_id}/psf-keys")
+async def read_session_psf_keys(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+    return {"session_id": session_id, "keys": await service.psf_keys(session_id)}
 
 
 @sessions.post("/{session_id}/start", response_model=Session)

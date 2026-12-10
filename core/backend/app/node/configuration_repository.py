@@ -1,9 +1,4 @@
-"""Elasticsearch persistence for node identity, role and display metadata.
 
-The wiresploit-node index has a strict mapping owned by the team
-(NODE_MAPPINGS). A record is stored as ``{"node_id", "config": {address,
-port, link, firmware, role}}`` so it uses only fields that index has.
-"""
 from __future__ import annotations
 
 from typing import Any, Protocol
@@ -50,33 +45,6 @@ class NodeConfigurationRepository(Protocol):
     async def save(self, record: NodeConfigurationRecord) -> None: ...
     async def get(self, node_id: str) -> NodeConfigurationRecord | None: ...
     async def list_all(self) -> list[NodeConfigurationRecord]: ...
-
-
-class ElasticsearchNodeConfigurationRepository:
-    def __init__(self, store: ElasticsearchStore):
-        self._store = store
-
-    async def create(self, record: NodeConfigurationRecord) -> bool:
-        await self._store.ensure_index(NODE_INDEX, NODE_MAPPINGS)
-        return await self._store.create(NODE_INDEX, record.node_id, to_document(record))
-
-    async def save(self, record: NodeConfigurationRecord) -> None:
-        await self._store.ensure_index(NODE_INDEX, NODE_MAPPINGS)
-        await self._store.put(NODE_INDEX, record.node_id, to_document(record))
-
-    async def get(self, node_id: str) -> NodeConfigurationRecord | None:
-        await self._store.ensure_index(NODE_INDEX, NODE_MAPPINGS)
-        source = await self._store.get(NODE_INDEX, node_id)
-        return from_document(source) if source else None
-
-    async def list_all(self) -> list[NodeConfigurationRecord]:
-        await self._store.ensure_index(NODE_INDEX, NODE_MAPPINGS)
-        sources = await self._store.search(NODE_INDEX, {"match_all": {}}, None, 1000)
-        return [record for record in map(from_document, sources) if record is not None]
-
-    async def configured_nodes(self) -> list[NodeTarget]:
-        return [NodeTarget(item.node_id, item.address) for item in await self.list_all()]
-
 
 class InMemoryNodeConfigurationRepository:
     """Node identity and role kept in memory: for tests and the dev run

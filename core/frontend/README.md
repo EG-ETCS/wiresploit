@@ -50,7 +50,7 @@ src/
     lib/                format, eventJson
     theme/              tokens.css, lanes.js, base.css, components.css
   features/
-    liveTimeline/       <-> backend app/live_timeline   (/stream, /packets, /search)
+    liveTimeline/       <-> backend app/live_timeline (/stream) and app/session (/sessions/{id}/events, /search, /psf-keys)
       LiveTimelineView.jsx, api.js, components/, hooks/useCapture.js, lib/packetOrder.js
     analysis/           <-> backend analysis module     (/findings, /context-analysis)
       AnalysisView.jsx, api.js, engineRegistry.js, findings/, context/

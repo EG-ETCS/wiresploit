@@ -1,7 +1,6 @@
 /**
  * Module: LiveTimelineView
- * Purpose: Live timeline view: filter bar, packet table, and the details
- *          and payload panes for the selected packet.
+ * Purpose: Live timeline filters, packet and lane views, and selected event details.
  * Owner: Full Stack team
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -12,6 +11,8 @@ import FilterBar from './components/FilterBar.jsx'
 import PacketTable from './components/PacketTable.jsx'
 import PacketDetails from './components/PacketDetails.jsx'
 import PayloadView from './components/PayloadView.jsx'
+import TimelineLanes from './components/TimelineLanes.jsx'
+import { readTimelinePreferences, writeTimelinePreferences } from './lib/timelinePreferences.js'
 import { useResizable } from '../../shared/hooks/useResizable.js'
 import './liveTimeline.css'
 
@@ -19,25 +20,25 @@ const MAX_VISIBLE_ROWS = 1500
 const SEARCH_DEBOUNCE_MS = 200
 const MIN_TABLE_HEIGHT_PX = 120
 const MIN_PANE_WIDTH_PX = 220
+const PRESENTATION_FIELDS = new Set(['id', 'isLive', 'late', 'rowNumber'])
 
 function isSamePacketId(left, right) {
   return String(left) === String(right)
 }
 
 export default function LiveTimelineView() {
-  const { capture } = useAppContext()
+  const { capture, session } = useAppContext()
   const { packets, isConnected, selectedPacketId, selectPacket } = capture
+  const [preferences, setPreferences] = useState(readTimelinePreferences)
+  const { searchTerm, selectedPsfColumns, shouldAutoScroll, viewMode } = preferences
+  const hiddenEventTypes = useMemo(() => new Set(preferences.hiddenEventTypes), [preferences.hiddenEventTypes])
 
-  const [searchTerm, setSearchTerm] = useState('')
-  const [hiddenEventTypes, setHiddenEventTypes] = useState(() => new Set())
-  const [shouldAutoScroll, setShouldAutoScroll] = useState(true)
   // Elasticsearch results while a search term is set; null means live view.
   const [searchResults, setSearchResults] = useState(null)
+  const [searchTruncated, setSearchTruncated] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const [searchError, setSearchError] = useState(null)
 
-  // Drag the bar above the details to change their height, and the bar between
-  // Packet details and Payload to change how the width is shared.
   const splitRef = useRef(null)
   const detailHeight = useResizable({
     axis: 'y', min: 100, invert: true, storageKey: 'wiresploit.timeline.detailHeight',
@@ -48,87 +49,138 @@ export default function LiveTimelineView() {
     max: () => (detailHeight.targetRef.current?.clientWidth ?? 800) - MIN_PANE_WIDTH_PX,
   })
 
-  // A search term switches to a debounced substring search in Elasticsearch
-  // (payload / protocol / event_type).
+  const sessionId = packets[0]?.session_id || session.current?.session_id || null
+
+  useEffect(() => {
+    writeTimelinePreferences(preferences)
+  }, [preferences])
+
+  // Search the current session in Elasticsearch so older stored events and
+  // fields not present in the visible table can also match.
   useEffect(() => {
     const trimmedTerm = searchTerm.trim()
     if (!trimmedTerm) {
       setSearchResults(null)
+      setSearchTruncated(false)
       setSearchError(null)
+      setIsSearching(false)
       return undefined
     }
+    if (!sessionId) {
+      setSearchResults([])
+      setSearchTruncated(false)
+      setSearchError(null)
+      setIsSearching(false)
+      return undefined
+    }
+
+    const controller = new AbortController()
     setIsSearching(true)
+    setSearchResults([])
+    setSearchTruncated(false)
+    setSearchError(null)
     const debounceTimer = setTimeout(async () => {
       try {
-        setSearchResults(await readMatchingPackets(trimmedTerm))
+        const result = await readMatchingPackets(trimmedTerm, sessionId, controller.signal)
+        setSearchResults(result.packets)
+        setSearchTruncated(result.truncated)
         setSearchError(null)
       } catch (error) {
+        if (error.name === 'AbortError') return
         setSearchResults([])
+        setSearchTruncated(false)
         setSearchError(String(error.message || error))
       } finally {
-        setIsSearching(false)
+        if (!controller.signal.aborted) setIsSearching(false)
       }
     }, SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(debounceTimer)
-  }, [searchTerm, packets.length])
+    return () => {
+      clearTimeout(debounceTimer)
+      controller.abort()
+    }
+  }, [searchTerm, sessionId])
 
   const isSearchMode = searchResults !== null
-  const sourcePackets = isSearchMode ? searchResults : packets
-
-  // event_type values present, for the filter chips (dynamic, not a fixed list).
+  const sourcePackets = useMemo(() => {
+    if (!isSearchMode) return packets
+    const matches = new Map(searchResults.map((packet) => [String(packet.id), packet]))
+    const needle = searchTerm.trim().toLocaleLowerCase()
+    if (needle) {
+      packets.filter((packet) => containsEventValue(packet, needle)).forEach((packet) => {
+        matches.set(String(packet.id), packet)
+      })
+    }
+    return [...matches.values()]
+  }, [isSearchMode, packets, searchResults, searchTerm])
   const eventTypes = useMemo(
     () => [...new Set(sourcePackets.map((packet) => packet.event_type).filter(Boolean))].sort(),
     [sourcePackets],
   )
-
-  // Live view is already sorted by timestamp (useCapture inserts late packets
-  // at their place). Search results are sorted here, because the database
-  // stays the timestamp authority.
   const visiblePackets = useMemo(() => {
     const filtered = sourcePackets.filter((packet) => !hiddenEventTypes.has(packet.event_type))
     if (!isSearchMode) return filtered
     return [...filtered].sort((left, right) => getTimestampMs(left) - getTimestampMs(right))
   }, [sourcePackets, hiddenEventTypes, isSearchMode])
 
-  const tableRows = visiblePackets.slice(-MAX_VISIBLE_ROWS)
+  const tableRows = useMemo(() => visiblePackets.slice(-MAX_VISIBLE_ROWS), [visiblePackets])
   const selectedPacket =
     sourcePackets.find((packet) => isSamePacketId(packet.id, selectedPacketId)) ||
     packets.find((packet) => isSamePacketId(packet.id, selectedPacketId)) ||
     null
 
+  const updatePreference = (key, value) => {
+    setPreferences((previous) => ({ ...previous, [key]: value }))
+  }
+
   const toggleEventType = (eventType) => {
-    setHiddenEventTypes((previous) => {
-      const next = new Set(previous)
-      if (next.has(eventType)) next.delete(eventType)
-      else next.add(eventType)
-      return next
-    })
+    const next = new Set(preferences.hiddenEventTypes)
+    if (next.has(eventType)) next.delete(eventType)
+    else next.add(eventType)
+    updatePreference('hiddenEventTypes', [...next])
   }
 
   return (
     <div className="view">
       <FilterBar
         searchTerm={searchTerm}
-        onSearchTermChange={setSearchTerm}
+        onSearchTermChange={(value) => updatePreference('searchTerm', value)}
         eventTypes={eventTypes}
         hiddenEventTypes={hiddenEventTypes}
         onToggleEventType={toggleEventType}
         shouldAutoScroll={shouldAutoScroll}
-        onAutoScrollChange={setShouldAutoScroll}
+        onAutoScrollChange={(value) => updatePreference('shouldAutoScroll', value)}
         isSearchMode={isSearchMode}
         isSearching={isSearching}
         matchCount={visiblePackets.length}
         isConnected={isConnected}
+        viewMode={viewMode}
+        onViewModeChange={(value) => updatePreference('viewMode', value)}
+        searchTruncated={searchTruncated}
       />
 
       <div className="timeline-split" ref={splitRef}>
-        <PacketTable
-          rows={tableRows}
-          selectedPacketId={selectedPacketId}
-          onSelectPacket={selectPacket}
-          shouldAutoScroll={shouldAutoScroll && !isSearchMode}
-          emptyMessage={buildEmptyMessage(isSearchMode, isSearching, searchError)}
-        />
+        <div className="timeline-events-view">
+          {viewMode === 'lanes' ? (
+            <TimelineLanes
+              rows={tableRows}
+              selectedPacketId={selectedPacketId}
+              onSelectPacket={selectPacket}
+              shouldAutoScroll={shouldAutoScroll && !isSearchMode}
+              emptyMessage={buildEmptyMessage(isSearchMode, isSearching, searchError)}
+            />
+          ) : (
+            <PacketTable
+              rows={tableRows}
+              selectedPacketId={selectedPacketId}
+              onSelectPacket={selectPacket}
+              shouldAutoScroll={shouldAutoScroll && !isSearchMode}
+              emptyMessage={buildEmptyMessage(isSearchMode, isSearching, searchError)}
+              sessionId={sessionId}
+              selectedPsfColumns={selectedPsfColumns}
+              onSelectedPsfColumnsChange={(columns) => updatePreference('selectedPsfColumns', columns)}
+            />
+          )}
+        </div>
 
         <div {...detailHeight.handleProps} aria-label="Resize packet details height" />
         <div
@@ -156,10 +208,19 @@ export default function LiveTimelineView() {
 }
 
 function buildEmptyMessage(isSearchMode, isSearching, searchError) {
-  if (!isSearchMode) {
-    return 'Press Start capture to begin listening. New events stored in the database appear here as they arrive.'
-  }
-  if (searchError) return `Search failed: ${searchError}`
   if (isSearching) return 'Searching Elasticsearch…'
-  return 'No packets match. Try another substring.'
+  if (searchError) return `Search failed: ${searchError}`
+  if (isSearchMode) return 'No packets match this search and the current filters.'
+  return 'No packets yet. Configure a session and start capture to see events here.'
+}
+
+function containsEventValue(value, needle, isRoot = true) {
+  if (Array.isArray(value)) return value.some((item) => containsEventValue(item, needle, false))
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(([key, child]) => {
+      if (isRoot && PRESENTATION_FIELDS.has(key)) return false
+      return containsEventValue(child, needle, false)
+    })
+  }
+  return value !== null && value !== undefined && String(value).toLocaleLowerCase().includes(needle)
 }

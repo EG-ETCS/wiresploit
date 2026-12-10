@@ -13,6 +13,7 @@ and DUT endpoints answer 503 until it is back.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -143,6 +144,52 @@ class ElasticsearchStore:
             except StorageUnavailable:
                 pass    # it expires by itself after keep_alive
         return sources[:limit], len(sources) > limit
+
+    async def scan_all(
+        self,
+        index: str,
+        query: dict[str, Any],
+        sort: list[dict[str, Any]],
+        page_size: int = 5_000,
+        source_includes: list[str] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield every matching source in sort order using point-in-time pages."""
+        response = await self._request("POST", f"/{index}/_pit", params={"keep_alive": "1m"})
+        if response.status_code == 404:
+            return
+        if response.status_code != 200:
+            raise _unexpected(response, f"read {index}")
+        pit_id = response.json()["id"]
+        search_after: list[Any] | None = None
+        try:
+            while True:
+                body: dict[str, Any] = {
+                    "query": query,
+                    "sort": sort,
+                    "size": page_size,
+                    "track_total_hits": False,
+                    "pit": {"id": pit_id, "keep_alive": "1m"},
+                }
+                if search_after is not None:
+                    body["search_after"] = search_after
+                if source_includes is not None:
+                    body["_source"] = source_includes
+                response = await self._request("POST", "/_search", json=body)
+                if response.status_code != 200:
+                    raise _unexpected(response, f"read {index}")
+                data = response.json()
+                pit_id = data.get("pit_id", pit_id)
+                hits = data["hits"]["hits"]
+                for hit in hits:
+                    yield hit["_source"]
+                if len(hits) < page_size:
+                    break
+                search_after = hits[-1]["sort"]
+        finally:
+            try:
+                await self._request("DELETE", "/_pit", json={"id": pit_id})
+            except StorageUnavailable:
+                pass
 
     async def count(self, index: str, query: dict[str, Any]) -> int:
         """How many documents match. 0 if the index does not exist yet."""

@@ -3,12 +3,13 @@
  * Purpose: The scrolling packet table of the Live timeline.
  * Owner: Full Stack team
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import LaneTag from '../../../shared/components/LaneTag.jsx'
 import { stringifyEventJson } from '../../../shared/lib/eventJson.js'
 import { buildPsfPreview, formatClockTime } from '../../../shared/lib/format.js'
+import PsfColumnPicker from './PsfColumnPicker.jsx'
 
-const COLUMNS = ['No.', 'Timestamp', 'Node', 'Event', 'Protocol', 'Duration', 'Length', 'PSF']
+const BASE_COLUMNS = ['No.', 'Timestamp', 'Node', 'Event', 'Protocol', 'Duration', 'Length', 'PSF']
 // Within this distance of the bottom, the table counts as "following" the feed.
 const FOLLOW_THRESHOLD_PX = 40
 // How long the "late packet inserted" notice stays if not clicked.
@@ -21,8 +22,20 @@ const LATE_NOTICE_TIMEOUT_MS = 10000
  * @param {(packetId: string) => void} props.onSelectPacket
  * @param {boolean} props.shouldAutoScroll Keep the newest row in view.
  * @param {string} props.emptyMessage Shown when there are no rows.
+ * @param {string | null} props.sessionId Session whose PSF keys are available.
+ * @param {string[]} props.selectedPsfColumns Selected PSF field paths.
+ * @param {(columns: string[]) => void} props.onSelectedPsfColumnsChange
  */
-export default function PacketTable({ rows, selectedPacketId, onSelectPacket, shouldAutoScroll, emptyMessage }) {
+export default function PacketTable({
+  rows,
+  selectedPacketId,
+  onSelectPacket,
+  shouldAutoScroll,
+  emptyMessage,
+  sessionId,
+  selectedPsfColumns,
+  onSelectedPsfColumnsChange,
+}) {
   const scrollContainer = useRef(null)
   // True while the analyst is at the bottom. Scrolling up stops auto-scroll,
   // so looking at an older (or late) row is not interrupted by new arrivals.
@@ -30,6 +43,7 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
   // Late packets already counted, so each one is announced only once.
   const announcedLateIds = useRef(new Set())
   const [lateNotice, setLateNotice] = useState({ count: 0, lastLateId: null })
+  const fallbackPsfKeys = useMemo(() => psfKeysFromRows(rows), [rows])
 
   const handleScroll = () => {
     const element = scrollContainer.current
@@ -80,9 +94,31 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
       <table className="data-table is-mono packet-table">
         <thead>
           <tr>
-            {COLUMNS.map((column) => (
+            {BASE_COLUMNS.map((column) => (
               <th key={column}>{column}</th>
             ))}
+            {selectedPsfColumns.map((path) => (
+              <th className="psf-dynamic-column" key={path} title={`psf.${path}`}>
+                <span>{path}</span>
+                <button
+                  type="button"
+                  className="psf-column-remove"
+                  aria-label={`Remove PSF column ${path}`}
+                  title={`Remove psf.${path}`}
+                  onClick={() => onSelectedPsfColumnsChange(selectedPsfColumns.filter((item) => item !== path))}
+                >
+                  ×
+                </button>
+              </th>
+            ))}
+            <th className="psf-column-picker-cell">
+              <PsfColumnPicker
+                sessionId={sessionId}
+                selectedColumns={selectedPsfColumns}
+                fallbackKeys={fallbackPsfKeys}
+                onSelectedColumnsChange={onSelectedPsfColumnsChange}
+              />
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -121,12 +157,18 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
                 <td className="psf-cell" title={stringifyEventJson(packet.psf ?? {})}>
                   {buildPsfPreview(packet.psf)}
                 </td>
+                {selectedPsfColumns.map((path) => (
+                  <td className="psf-dynamic-cell" key={path} title={formatPsfValue(packet.psf, path)}>
+                    {formatPsfValue(packet.psf, path)}
+                  </td>
+                ))}
+                <td className="psf-column-picker-cell" />
               </tr>
             )
           })}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={COLUMNS.length}>
+              <td colSpan={BASE_COLUMNS.length + selectedPsfColumns.length + 1}>
                 <div className="empty-hint">{emptyMessage}</div>
               </td>
             </tr>
@@ -143,4 +185,29 @@ export default function PacketTable({ rows, selectedPacketId, onSelectPacket, sh
       )}
     </div>
   )
+}
+
+function formatPsfValue(psf, path) {
+  const value = path.split('.').reduce((current, key) => current?.[key], psf)
+  if (value === undefined || value === null || value === '') return '—'
+  if (typeof value === 'object') return stringifyEventJson(value)
+  return String(value)
+}
+
+function psfKeysFromRows(rows) {
+  const keys = new Set()
+  rows.forEach((packet) => collectPsfKeys(packet.psf, keys))
+  return [...keys].sort()
+}
+
+function collectPsfKeys(value, keys, prefix = '') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  Object.entries(value).forEach(([key, child]) => {
+    const path = prefix ? `${prefix}.${key}` : key
+    if (child && typeof child === 'object' && !Array.isArray(child) && Object.keys(child).length > 0) {
+      collectPsfKeys(child, keys, path)
+    } else {
+      keys.add(path)
+    }
+  })
 }
