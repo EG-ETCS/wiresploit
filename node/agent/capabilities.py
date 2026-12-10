@@ -43,10 +43,17 @@ def _driver(path):
 
 
 def _usb_detail(folder):
-    """Return the USB fields of a USB device folder."""
+    """Return the USB fields of a USB device folder.
+
+    Returns None when ``idVendor`` or ``idProduct`` cannot be read, for
+    example because the device was unplugged during the scan.
+    """
+    vendor = _read(os.path.join(folder, "idVendor"))
+    product_id = _read(os.path.join(folder, "idProduct"))
+    if not vendor or not product_id:
+        return None
     detail = {
-        "usb_id": f"{_read(os.path.join(folder, 'idVendor'))}:"
-        f"{_read(os.path.join(folder, 'idProduct'))}",
+        "usb_id": f"{vendor}:{product_id}",
         "usb_path": os.path.basename(folder),
     }
     for key, name in (
@@ -70,7 +77,10 @@ def _usb_parent(path):
     folder = os.path.realpath(path)
     while folder and folder != os.path.dirname(folder):
         if os.path.exists(os.path.join(folder, "idVendor")):
-            return folder, _usb_detail(folder)
+            detail = _usb_detail(folder)
+            if detail is None:
+                return None, {}
+            return folder, detail
         folder = os.path.dirname(folder)
     return None, {}
 
@@ -100,18 +110,22 @@ def _detect_onboard(dev_root, pi5la_bin, channels, max_rate):
 
 
 def _is_network(name):
+    """Keep every network interface except loopback."""
     return name != "lo"
 
 
 def _is_bluetooth(name):
+    """Keep adapters such as ``hci0``; drop ``hci0:256`` connection entries."""
     return ":" not in name
 
 
 def _is_serial(name):
+    """Keep USB, ACM and AMA serial ports; drop virtual consoles and ttyS."""
     return name.startswith(SERIAL_PREFIXES)
 
 
 def _any(_name):
+    """Keep every entry."""
     return True
 
 
@@ -119,8 +133,8 @@ CLASS_TABLE = (
     ("net", "network", _is_network),
     ("bluetooth", "bluetooth", _is_bluetooth),
     ("tty", "serial", _is_serial),
-    ("spidev", "spi", _any),
-    ("i2c-dev", "i2c", _any),
+    ("spi_master", "spi", _any),
+    ("i2c-adapter", "i2c", _any),
 )
 
 
@@ -161,12 +175,9 @@ def _detect_classes(sys_root, uplink_ifname):
         for name in names:
             if not name_filter(name):
                 continue
-            try:
-                record, usb_folder = _class_record(
-                    sys_root, folder, kind, name, uplink_ifname
-                )
-            except OSError:
-                continue
+            record, usb_folder = _class_record(
+                sys_root, folder, kind, name, uplink_ifname
+            )
             records.append(record)
             if usb_folder:
                 claimed.add(usb_folder)
@@ -182,16 +193,16 @@ def _detect_unclaimed_usb(sys_root, claimed):
     except OSError:
         return records
     for name in names:
-        try:
-            folder = os.path.realpath(os.path.join(usb_dir, name))
-            if name.startswith("usb") or folder in claimed:
-                continue
-            if not os.path.exists(os.path.join(folder, "idVendor")):
-                continue
-            if _read(os.path.join(folder, "bDeviceClass")) == USB_HUB_CLASS:
-                continue
-            detail = _usb_detail(folder)
-        except OSError:
+        folder = os.path.realpath(os.path.join(usb_dir, name))
+        if name.startswith("usb") or folder in claimed:
+            continue
+        if not os.path.exists(os.path.join(folder, "idVendor")):
+            continue
+        device_class = _read(os.path.join(folder, "bDeviceClass"))
+        if device_class is None or device_class == USB_HUB_CLASS:
+            continue
+        detail = _usb_detail(folder)
+        if detail is None:
             continue
         driver = _driver(folder)
         if driver:

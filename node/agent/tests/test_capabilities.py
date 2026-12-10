@@ -174,18 +174,35 @@ class CapabilitiesTest(unittest.TestCase):
     def test_vanishing_file_is_skipped(self):
         make_usb(self.tree, "usb1/1-1.3", "1d50", "6002", product="Ubertooth One")
         make_usb(self.tree, "usb1/1-1.4", "dead", "beef", product="Other")
-        real_read = capabilities._read
+        real_open = open
 
-        def flaky(path):
-            if os.path.join("1-1.3", "idVendor") in path:
+        def flaky(path, *args, **kwargs):
+            if str(path).endswith(os.path.join("1-1.3", "idVendor")):
                 raise FileNotFoundError(path)
-            return real_read(path)
+            return real_open(path, *args, **kwargs)
 
-        with mock.patch.object(capabilities, "_read", flaky):
+        with mock.patch("builtins.open", flaky):
             records, _ = self.scan()
         self.assertNotIn("usb-1-1.3", records)
         self.assertIn("usb-1-1.4", records)
         self.assertIn("onboard", records)
+        for record in records.values():
+            self.assertNotIn("None", record["detail"].get("usb_id", ""))
+
+    def test_spi_and_i2c_classes(self):
+        make_class(self.tree, "spi_master", "spi0")
+        make_class(self.tree, "i2c-adapter", "i2c-1")
+        records, _ = self.scan()
+        self.assertEqual(records["spi-spi0"]["kind"], "spi")
+        self.assertEqual(records["i2c-i2c-1"]["kind"], "i2c")
+
+    def test_serial_usb_is_claimed(self):
+        dev = make_usb(self.tree, "usb1/1-1.5", "0403", "6001", product="FT232R")
+        iface = os.path.join(dev, "1-1.5:1.0")
+        make_class(self.tree, "tty", "ttyUSB0", parent=iface)
+        records, _ = self.scan()
+        self.assertEqual(records["serial-ttyUSB0"]["detail"]["usb_id"], "0403:6001")
+        self.assertNotIn("usb-1-1.5", records)
 
     def test_rev_stable_and_changes(self):
         make_usb(self.tree, "usb1/1-1.3", "1d50", "6002", product="Ubertooth One")
