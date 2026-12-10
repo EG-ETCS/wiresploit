@@ -252,6 +252,26 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(changes, [])
         self.assertFalse(watcher._thread.is_alive())
 
+    def test_watcher_survives_raising_callback(self):
+        calls = []
+        twice = threading.Event()
+
+        def scan_fn():
+            return [], str(len(calls))
+
+        def on_change(recs, rev):
+            calls.append(rev)
+            if len(calls) >= 2:
+                twice.set()
+            raise RuntimeError("callback broke")
+
+        watcher = capabilities.CapabilityWatcher(scan_fn, on_change, poll_s=0.01)
+        watcher.start()
+        self.assertTrue(twice.wait(5))
+        self.assertTrue(watcher._thread.is_alive())
+        watcher.stop()
+        self.assertGreaterEqual(len(calls), 2)
+
     def test_scan_now_survives_value_error(self):
         changes = []
 

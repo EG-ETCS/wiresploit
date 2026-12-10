@@ -325,7 +325,10 @@ class CapabilityWatcher:
         if rev == self._rev:
             return False
         self._rev = rev
-        self.on_change(records, rev)
+        try:
+            self.on_change(records, rev)
+        except Exception:  # a failing callback must not stop the watcher
+            LOG.exception("capability change callback failed")
         return True
 
     def start(self):
