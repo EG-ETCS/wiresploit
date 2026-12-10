@@ -16,7 +16,9 @@ Then start the frontend (core/frontend: npm run dev) and open the Nodes panel.
 Each agent also gets a fake sysfs and /dev tree under its captures folder
 (<captures>/<name>/sys and /dev), printed at start. Capabilities are scanned
 from it, so adding or removing files there shows up in the Nodes panel as
-hotplug.
+hotplug. pi-a simulates the onboard logic analyzer, eth0, wlan0, Bluetooth
+(hci0 on a UART, hci1 on a USB dongle), a USB-UART cable (ttyUSB0), an
+Ubertooth One, spi0 and i2c-1. pi-b has only eth0 and no /dev/pio0.
 
 Not for production: everything is lost when it stops.
 """
@@ -102,6 +104,14 @@ def _net_class(tree, cls, name, parent=None, wireless=False):
     os.symlink(parent, os.path.join(target, "device"))
 
 
+def _driver(tree, device, bus, name):
+    """Bind a fake driver: device/driver links to /sys/bus/<bus>/drivers/<name>."""
+    target = os.path.join(tree, "sys", "bus", bus, "drivers", name)
+    os.makedirs(target, exist_ok=True)
+    os.makedirs(device, exist_ok=True)
+    os.symlink(target, os.path.join(device, "driver"))
+
+
 def make_fake_tree(folder, onboard):
     """Build a fake sysfs and /dev tree in folder, laid out like the kernel's."""
     os.makedirs(os.path.join(folder, "dev"), exist_ok=True)
@@ -113,6 +123,20 @@ def make_fake_tree(folder, onboard):
         _usb(folder, "usb1/1-1.3", "1d50", "6002", "Ubertooth One")
         serial = _usb(folder, "usb1/1-1.4", "0403", "6001", "FT232R USB UART")
         _net_class(folder, "tty", "ttyUSB0", parent=os.path.join(serial, "1-1.4:1.0"))
+        # The Pi's own Bluetooth, on a UART, and a USB Bluetooth dongle.
+        platform = os.path.join(folder, "sys", "devices", "platform")
+        uart_bt = os.path.join(platform, "serial0", "serial0-0")
+        _driver(folder, uart_bt, "serial", "hci_uart_bcm")
+        _net_class(folder, "bluetooth", "hci0", parent=uart_bt)
+        dongle = _usb(folder, "usb1/1-1.2", "0a12", "0001", "CSR8510 A10")
+        dongle_if = os.path.join(dongle, "1-1.2:1.0")
+        _driver(folder, dongle_if, "usb", "btusb")
+        _net_class(folder, "bluetooth", "hci1", parent=dongle_if)
+        # An open connection on hci0; the scan skips it.
+        _net_class(folder, "bluetooth", "hci0:256", parent=uart_bt)
+        # SPI and I2C controllers on the Pi's header.
+        _net_class(folder, "spi_master", "spi0", parent=os.path.join(platform, "spi0"))
+        _net_class(folder, "i2c-adapter", "i2c-1", parent=os.path.join(platform, "i2c1"))
 
 
 def start_agents(captures):
