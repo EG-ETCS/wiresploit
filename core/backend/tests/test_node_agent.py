@@ -340,3 +340,13 @@ def test_bad_capabilities_are_ignored(env):
     put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
     response = put_status(client, "pi-a", capabilities="nope", capabilities_rev="r2")
     assert response.status_code == 200 and response.json()["capabilities_rev"] == "r1"
+
+
+def test_node_list_carries_capabilities_and_rev(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    nodes = {n["node_id"]: n for n in client.get("/nodes").json()["nodes"]}
+    assert nodes["pi-a"]["capabilities"] == CAPS
+    assert nodes["pi-a"]["capabilities_rev"] == "r1"
+    assert nodes["pi-b"]["capabilities"] is None
+    assert nodes["pi-b"]["capabilities_rev"] is None

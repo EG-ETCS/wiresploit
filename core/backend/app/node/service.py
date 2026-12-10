@@ -62,6 +62,11 @@ class NodeService:
         stored = self._capabilities.get(node_id)
         return stored[0] if stored else None
 
+    def capabilities_rev(self, node_id: str) -> str | None:
+        """The revision that came with the Node's last capability list."""
+        stored = self._capabilities.get(node_id)
+        return stored[1] if stored else None
+
     def missing_capability(self, node_id: str) -> str | None:
         """Why this Node cannot capture, or None if it can or its capabilities
         are unknown (an older agent, or nothing reported yet)."""
