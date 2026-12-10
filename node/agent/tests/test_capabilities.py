@@ -48,8 +48,12 @@ def make_usb(tree, path, vid, pid, product=None, serial=None, cls="00"):
     return folder
 
 
-def make_class(tree, cls, name, parent=None, files=None):
-    """Make /sys/class/<cls>/<name>, a link into the parent device folder."""
+def make_class(tree, cls, name, parent=None, files=None, link_dir=None):
+    """Make /sys/class/<cls>/<name>, a link into the parent device folder.
+
+    link_dir puts the link somewhere else under /sys, for example
+    "bus/i2c/devices", where the kernel lists I2C adapters.
+    """
     parent = parent or os.path.join(tree, "sys", "devices", "platform", "dev0")
     target = os.path.join(parent, cls, name)
     os.makedirs(target, exist_ok=True)
@@ -58,8 +62,9 @@ def make_class(tree, cls, name, parent=None, files=None):
             os.makedirs(os.path.join(target, fname), exist_ok=True)
         else:
             write(os.path.join(target, fname), text)
-    os.makedirs(os.path.join(tree, "sys", "class", cls), exist_ok=True)
-    os.symlink(target, os.path.join(tree, "sys", "class", cls, name))
+    links = os.path.join(tree, "sys", link_dir or os.path.join("class", cls))
+    os.makedirs(links, exist_ok=True)
+    os.symlink(target, os.path.join(links, name))
     os.symlink(parent, os.path.join(target, "device"))
     return target
 
@@ -192,10 +197,19 @@ class CapabilitiesTest(unittest.TestCase):
 
     def test_spi_and_i2c_classes(self):
         make_class(self.tree, "spi_master", "spi0")
-        make_class(self.tree, "i2c-adapter", "i2c-1")
+        # Kernels without CONFIG_I2C_COMPAT (Pi OS Trixie) have no
+        # /sys/class/i2c-adapter; adapters are listed in /sys/bus/i2c/devices.
+        make_class(self.tree, "i2c", "i2c-1", link_dir="bus/i2c/devices")
         records, _ = self.scan()
         self.assertEqual(records["spi-spi0"]["kind"], "spi")
         self.assertEqual(records["i2c-i2c-1"]["kind"], "i2c")
+
+    def test_i2c_client_devices_skipped(self):
+        # 1-0050 is a chip on bus 1, not an adapter.
+        make_class(self.tree, "i2c", "i2c-1", link_dir="bus/i2c/devices")
+        make_class(self.tree, "i2c", "1-0050", link_dir="bus/i2c/devices")
+        records, _ = self.scan()
+        self.assertEqual([r for r in records if r.startswith("i2c-")], ["i2c-i2c-1"])
 
     def test_serial_usb_is_claimed(self):
         dev = make_usb(self.tree, "usb1/1-1.5", "0403", "6001", product="FT232R")

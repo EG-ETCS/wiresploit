@@ -1,7 +1,7 @@
 """Detect the hardware attached to the Node.
 
 Module: capabilities
-Purpose: Scan the Linux ``/sys`` device classes and report what the Node can
+Purpose: Scan the Linux ``/sys`` device classes (and the I2C bus) and report what the Node can
     use: the onboard logic analyzer, network interfaces, Bluetooth adapters,
     serial ports, SPI and I2C devices, and USB devices no class claims.
 Owner: node
@@ -140,18 +140,26 @@ def _any(_name):
     return True
 
 
+def _is_i2c_adapter(name):
+    """Keep adapters such as ``i2c-1``; drop chips on a bus such as ``1-0050``."""
+    return name.startswith("i2c-") and name[4:].isdigit()
+
+
+# (folder under /sys, kind, name filter). I2C adapters are read from
+# bus/i2c/devices because class/i2c-adapter only exists on kernels built with
+# CONFIG_I2C_COMPAT, which Raspberry Pi OS Trixie is not.
 CLASS_TABLE = (
-    ("net", "network", _is_network),
-    ("bluetooth", "bluetooth", _is_bluetooth),
-    ("tty", "serial", _is_serial),
-    ("spi_master", "spi", _any),
-    ("i2c-adapter", "i2c", _any),
+    ("class/net", "network", _is_network),
+    ("class/bluetooth", "bluetooth", _is_bluetooth),
+    ("class/tty", "serial", _is_serial),
+    ("class/spi_master", "spi", _any),
+    ("bus/i2c/devices", "i2c", _is_i2c_adapter),
 )
 
 
 def _class_record(sys_root, folder, kind, name, uplink_ifname):
     """Build one class record and return it with its USB parent folder."""
-    path = os.path.join(sys_root, "class", folder, name)
+    path = os.path.join(sys_root, folder, name)
     detail = {}
     usb_folder, usb = _usb_parent(path)
     detail.update(usb)
@@ -178,7 +186,7 @@ def _detect_classes(sys_root, uplink_ifname):
     records = []
     claimed = set()
     for folder, kind, name_filter in CLASS_TABLE:
-        class_dir = os.path.join(sys_root, "class", folder)
+        class_dir = os.path.join(sys_root, folder)
         try:
             names = sorted(os.listdir(class_dir))
         except OSError:

@@ -33,7 +33,7 @@ sys.path.insert(0, AGENT_DIR)
 from capabilities import CLASS_TABLE, scan  # noqa: E402
 
 FAKE_PI5LA = os.path.join(AGENT_DIR, "tests", "fake_pi5la.py")
-# kind -> sysfs class folder, from the scan's own table, so both always agree.
+# kind -> folder under /sys, from the scan's own table, so both always agree.
 CLASS_FOLDERS = {kind: folder for folder, kind, _ in CLASS_TABLE}
 CLASS_FILTERS = {kind: name_filter for _, kind, name_filter in CLASS_TABLE}
 KINDS = sorted(CLASS_FOLDERS) + ["usb", "logic_analyzer"]
@@ -74,7 +74,7 @@ def entry_path(folder, kind, name):
         raise DeviceError(f"Give a device name without '/', for example: {example(kind)}")
     if kind == "usb":
         return os.path.join(folder, "sys", "bus", "usb", "devices", name)
-    return os.path.join(folder, "sys", "class", CLASS_FOLDERS[kind], name)
+    return os.path.join(folder, "sys", CLASS_FOLDERS[kind], name)
 
 
 def example(kind):

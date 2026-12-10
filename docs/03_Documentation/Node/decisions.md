@@ -695,8 +695,10 @@ say something new: add a new one that replaces it, and mark the old one
 - **Decision:** each Node agent scans the hardware attached to it and reports
   the result to Core.
     - Detection is universal. The agent reads the Linux device classes in
-      `/sys` (`net`, `bluetooth`, `tty`, `spi_master`, `i2c-adapter`) and adds
-      each USB device no class claims, by name only. There is no device
+      `/sys` (`net`, `bluetooth`, `tty`, `spi_master`), the I2C adapters in
+      `/sys/bus/i2c/devices`, and adds each USB device no class claims, by
+      name only. I2C is read from the bus folder because
+      `/sys/class/i2c-adapter` does not exist on Raspberry Pi OS Trixie. There is no device
       table, so an Ubertooth or a UART cable shows up without a code change.
     - The onboard logic analyzer is available when the `pi5la` binary exists
       and `/dev/pio0` is present. Its record has `id: onboard`.

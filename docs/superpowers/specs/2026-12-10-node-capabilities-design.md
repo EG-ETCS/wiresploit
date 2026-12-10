@@ -23,7 +23,7 @@ Decisions with the user:
 | `/sys/class/net/<if>` (not `lo`); `wireless/` gives Wi-Fi | `network` |
 | `/sys/class/bluetooth/hciN` (skip names with `:`) | `bluetooth` |
 | `/sys/class/tty/ttyUSB*`, `ttyACM*`, `ttyAMA*` | `serial` |
-| `/sys/class/spi_master/*`, `/sys/class/i2c-adapter/*` | `spi`, `i2c` |
+| `/sys/class/spi_master/*`, `/sys/bus/i2c/devices/i2c-N` (adapters only; `/sys/class/i2c-adapter` is missing on Pi OS Trixie) | `spi`, `i2c` |
 | `/sys/bus/usb/devices/*` not claimed above, hubs skipped | `usb` (name only) |
 | pi5la binary plus `/dev/pio0` | `logic_analyzer`, `id: onboard` |
 

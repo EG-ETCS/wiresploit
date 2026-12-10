@@ -91,8 +91,11 @@ def _usb(tree, path, vid, pid, product):
     return folder
 
 
-def _net_class(tree, cls, name, parent=None, wireless=False):
-    """Make /sys/class/<cls>/<name>, a link into its parent device folder."""
+def _net_class(tree, cls, name, parent=None, wireless=False, link_dir=None):
+    """Make /sys/class/<cls>/<name>, a link into its parent device folder.
+
+    link_dir puts the link elsewhere under /sys, such as bus/i2c/devices.
+    """
     parent = parent or os.path.join(tree, "sys", "devices", "platform", "dev0")
     target = os.path.join(parent, cls, name)
     os.makedirs(target, exist_ok=True)
@@ -100,8 +103,9 @@ def _net_class(tree, cls, name, parent=None, wireless=False):
         _write(os.path.join(target, "operstate"), "up\n")
         if wireless:
             os.makedirs(os.path.join(target, "wireless"), exist_ok=True)
-    os.makedirs(os.path.join(tree, "sys", "class", cls), exist_ok=True)
-    os.symlink(target, os.path.join(tree, "sys", "class", cls, name))
+    links = os.path.join(tree, "sys", link_dir or os.path.join("class", cls))
+    os.makedirs(links, exist_ok=True)
+    os.symlink(target, os.path.join(links, name))
     os.symlink(parent, os.path.join(target, "device"))
 
 
@@ -137,7 +141,8 @@ def make_fake_tree(folder, onboard):
         _net_class(folder, "bluetooth", "hci0:256", parent=uart_bt)
         # SPI and I2C controllers on the Pi's header.
         _net_class(folder, "spi_master", "spi0", parent=os.path.join(platform, "spi0"))
-        _net_class(folder, "i2c-adapter", "i2c-1", parent=os.path.join(platform, "i2c1"))
+        _net_class(folder, "i2c", "i2c-1", parent=os.path.join(platform, "i2c1"),
+                   link_dir="bus/i2c/devices")
 
 
 def start_agents(captures):
