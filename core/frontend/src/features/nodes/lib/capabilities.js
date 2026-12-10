@@ -6,6 +6,7 @@
  * Owner: Full Stack team
  */
 
+export const EMPTY_MESSAGE = 'This Node reported no capabilities.'
 export const UNKNOWN_MESSAGE = 'This Node did not report its capabilities.'
 
 const KINDS = [

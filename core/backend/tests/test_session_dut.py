@@ -328,7 +328,7 @@ def _store_capabilities(client: TestClient, node_id: str, capabilities: list[dic
 
 
 def _onboard(available: bool, reason: str | None = None) -> dict:
-    return {"id": "onboard", "kind": "logic-analyzer", "name": "Onboard", "available": available,
+    return {"id": "onboard", "kind": "logic_analyzer", "name": "Onboard", "available": available,
             "capture_supported": True, "detail": {"reason": reason} if reason else {}}
 
 
@@ -364,6 +364,16 @@ def test_start_allowed_when_capabilities_unknown(env):
     response = client.post(f"/sessions/{session['session_id']}/start")
     assert response.status_code == 200, response.text
     assert fake.calls("/start") == ["pi-a", "pi-b"]
+
+
+def test_list_with_null_rev_is_not_stored_and_does_not_block_start(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    nodes = client.app.state.session_service._nodes
+    nodes.record_status("pi-a", {"state": "Online", "capabilities": [], "capabilities_rev": None})
+    assert nodes.capabilities("pi-a") is None
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200, response.text
 
 
 def test_start_refused_without_configured_nodes():

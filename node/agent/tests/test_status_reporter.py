@@ -136,6 +136,15 @@ class TestReporter(unittest.TestCase):
         first = self.core.wait_for(1)[0]
         self.assertEqual(first["capabilities"], CAPS)
 
+    def test_start_without_rev_sends_no_list(self):
+        def no_rev():
+            return {**fake_status(), "capabilities_rev": None}
+
+        self.make(get_status=no_rev).start()
+        first = self.core.wait_for(1)[0]
+        self.assertEqual(first["reason"], "start")
+        self.assertNotIn("capabilities", first)
+
     def test_heartbeat_omits_list_after_ack(self):
         self.make(heartbeat_s=0.1).start()
         statuses = self.core.wait_for(4)

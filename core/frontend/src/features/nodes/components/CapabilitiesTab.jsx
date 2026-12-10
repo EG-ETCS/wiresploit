@@ -4,7 +4,7 @@
  *          reports it can capture from, grouped by kind, read only.
  * Owner: Full Stack team
  */
-import { UNKNOWN_MESSAGE, capabilityStatus, groupCapabilities } from '../lib/capabilities.js'
+import { EMPTY_MESSAGE, UNKNOWN_MESSAGE, capabilityStatus, groupCapabilities } from '../lib/capabilities.js'
 
 /**
  * @param {object} props
@@ -13,6 +13,7 @@ import { UNKNOWN_MESSAGE, capabilityStatus, groupCapabilities } from '../lib/cap
 export default function CapabilitiesTab({ node }) {
   const groups = groupCapabilities(node.capabilities)
   if (groups === null) return <div className="ns-pane"><p className="ns-text">{UNKNOWN_MESSAGE}</p></div>
+  if (groups.length === 0) return <div className="ns-pane"><p className="ns-text">{EMPTY_MESSAGE}</p></div>
   return (
     <div className="ns-pane">
       {groups.map((group) => (

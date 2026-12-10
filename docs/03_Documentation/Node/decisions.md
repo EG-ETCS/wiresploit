@@ -709,8 +709,9 @@ say something new: add a new one that replaces it, and mark the old one
       differs from the current one.
     - Core keeps the list in memory and echoes the rev in the status reply.
       After a restart it answers `null` and gets the list again.
-    - Core refuses Start with 409 when the onboard analyzer is unavailable. A
-      Node whose capabilities are not known yet is never blocked.
+    - Core refuses Start with 409 when the onboard analyzer is unavailable, or
+      when a reported list has no onboard record ("no logic analyzer"). A Node
+      whose capabilities are not known yet is never blocked.
     - The web application shows capabilities only in the Capabilities tab of
       the Node dialog. The Capture tab limits its channel widths to what the
       onboard record reports.

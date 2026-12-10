@@ -127,7 +127,18 @@ test('onboardLimits reports an unavailable logic analyzer with its reason', () =
 
 test('null capabilities keep today\'s behaviour', () => {
   assert.deepEqual(onboardLimits(null), { available: null, widths: [1, 2, 4, 8] })
-  assert.deepEqual(onboardLimits([]), { available: null, widths: [1, 2, 4, 8] })
+  assert.deepEqual(onboardLimits(undefined), { available: null, widths: [1, 2, 4, 8] })
+})
+
+test('a known list without an onboard record means no logic analyzer', () => {
+  const expected = { available: false, reason: 'no logic analyzer', widths: [] }
+  assert.deepEqual(onboardLimits([]), expected)
+  assert.deepEqual(onboardLimits([{ id: 'eth0', kind: 'network', available: true }]), expected)
+})
+
+test('onboard is matched by id only', () => {
+  const limits = onboardLimits([{ id: 'onboard', kind: 'other', available: true, detail: {} }])
+  assert.equal(limits.available, true)
 })
 
 test('fitsWidths refuses a capture that needs a width the analyzer lacks', () => {

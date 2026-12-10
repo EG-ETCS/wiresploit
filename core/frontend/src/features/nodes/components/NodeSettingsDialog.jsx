@@ -357,7 +357,7 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
 
                   {tabId === 'capture' && (
                     <div className="ns-pane">
-                      <CaptureChannels capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked}
+                      <CaptureChannels key={node.id} capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked}
                         limits={onboardLimits(node.capabilities)} />
                     </div>
                   )}

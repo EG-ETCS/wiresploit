@@ -105,10 +105,9 @@ const ALL_WIDTHS = [1, 2, 4, 8]
  * @returns {{available: boolean|null, reason?: string, widths: number[]}}
  */
 export function onboardLimits(capabilities) {
-  const item = Array.isArray(capabilities)
-    ? capabilities.find((entry) => entry.id === 'onboard' && entry.kind === 'logic_analyzer')
-    : null
-  if (!item) return { available: null, widths: ALL_WIDTHS }
+  if (!Array.isArray(capabilities)) return { available: null, widths: ALL_WIDTHS }
+  const item = capabilities.find((entry) => entry.id === 'onboard')
+  if (!item) return { available: false, reason: 'no logic analyzer', widths: [] }
   const channels = item.detail?.channels
   const widths = Array.isArray(channels) && channels.length
     ? ALL_WIDTHS.filter((width) => channels.includes(width)) : ALL_WIDTHS

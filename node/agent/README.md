@@ -39,7 +39,7 @@ onboard analyzer (`pi5la` binary and `/dev/pio0`, `id: onboard`) (D-38).
 `capture` block, which stays for older Cores. Every status has
 `capabilities_rev`; the list is added on `reason: start` and whenever the
 rev in Core's last 2xx reply differs, so Core must echo `capabilities_rev` in
-that reply. To test without hardware, set `SYS_ROOT` and `DEV_ROOT` in
+that reply. The uplink interface is found once, at agent start. To test without hardware, set `SYS_ROOT` and `DEV_ROOT` in
 `node.conf` to a fake tree.
 
 ## Try it without Core

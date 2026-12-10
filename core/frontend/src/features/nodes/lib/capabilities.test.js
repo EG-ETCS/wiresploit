@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { UNKNOWN_MESSAGE, capabilityStatus, groupCapabilities } from './capabilities.js'
+import { EMPTY_MESSAGE, UNKNOWN_MESSAGE, capabilityStatus, groupCapabilities } from './capabilities.js'
 
 const cap = (id, kind, extra = {}) => ({
   id, kind, name: id, available: true, capture_supported: true, detail: {}, ...extra,
@@ -26,4 +26,9 @@ test('shows unknown message', () => {
   assert.equal(groupCapabilities(null), null)
   assert.equal(groupCapabilities(undefined), null)
   assert.equal(UNKNOWN_MESSAGE, 'This Node did not report its capabilities.')
+})
+
+test('EMPTY_MESSAGE is the text for a known but empty list', () => {
+  assert.equal(EMPTY_MESSAGE, 'This Node reported no capabilities.')
+  assert.deepEqual(groupCapabilities([]), [])
 })

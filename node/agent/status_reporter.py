@@ -219,17 +219,18 @@ class StatusReporter:
     def build(self, reason):
         """Return the full status body for one send.
 
-        The capability list is added on ``start``, and when the current rev is
-        known and differs from ``acked_rev``. Before the first scan the rev is
-        None and only ``start`` carries the list.
+        The capability list is added on ``start``, and when the current rev
+        differs from ``acked_rev``, but only once the rev is known. Before the
+        first scan the rev is None and no list is sent, so Core treats the
+        capabilities as unknown.
         """
         body = dict(self.get_status())
         body["address"] = self.address
         body["sent_at"] = self.clock()
         body["reason"] = reason
         rev = body.get("capabilities_rev")
-        if self.get_capabilities is not None and (
-            reason == "start" or (rev is not None and rev != self.acked_rev)
+        if self.get_capabilities is not None and rev is not None and (
+            reason == "start" or rev != self.acked_rev
         ):
             body["capabilities"] = self.get_capabilities()
         return body

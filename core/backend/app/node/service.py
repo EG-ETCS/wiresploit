@@ -115,8 +115,8 @@ class NodeService:
         Node resends when the rev Core echoes differs from its own.
         """
         capabilities = status.get("capabilities")
-        if isinstance(capabilities, list):
-            rev = status.get("capabilities_rev")
+        rev = status.get("capabilities_rev")
+        if isinstance(capabilities, list) and isinstance(rev, str) and rev:
             self._capabilities[node_id] = (
                 [c for c in capabilities if isinstance(c, dict)],
                 rev if isinstance(rev, str) else None,
