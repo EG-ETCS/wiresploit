@@ -1,0 +1,244 @@
+"""Detect the hardware attached to the Node.
+
+Module: capabilities
+Purpose: Scan the Linux ``/sys`` device classes and report what the Node can
+    use: the onboard logic analyzer, network interfaces, Bluetooth adapters,
+    serial ports, SPI and I2C devices, and USB devices no class claims.
+Owner: node
+
+``scan`` is a pure function of the folders it reads, so tests build a fake
+``/sys`` tree. A device that vanishes while it is read is skipped; it never
+fails the scan. Only the standard library is used.
+
+Each record is ``{"id", "kind", "name", "available", "capture_supported",
+"detail"}``. ``kind`` is one of ``logic_analyzer``, ``network``,
+``bluetooth``, ``serial``, ``spi``, ``i2c`` or ``usb``. ``compute_rev`` gives
+a short hash of the record list, so a watcher can tell when it changed.
+"""
+
+import hashlib
+import json
+import os
+
+ONBOARD_BASE_GPIO = 2
+SERIAL_PREFIXES = ("ttyUSB", "ttyACM", "ttyAMA")
+USB_HUB_CLASS = "09"
+
+
+def _read(path):
+    """Return the stripped text of a file, or None when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read().strip()
+    except OSError:
+        return None
+
+
+def _driver(path):
+    """Return the bound driver name of a device folder, or None."""
+    link = os.path.join(path, "driver")
+    if not os.path.islink(link):
+        return None
+    return os.path.basename(os.path.realpath(link))
+
+
+def _usb_detail(folder):
+    """Return the USB fields of a USB device folder."""
+    detail = {
+        "usb_id": f"{_read(os.path.join(folder, 'idVendor'))}:"
+        f"{_read(os.path.join(folder, 'idProduct'))}",
+        "usb_path": os.path.basename(folder),
+    }
+    for key, name in (
+        ("product", "product"),
+        ("manufacturer", "manufacturer"),
+        ("serial", "serial"),
+    ):
+        value = _read(os.path.join(folder, name))
+        if value:
+            detail[key] = value
+    return detail
+
+
+def _usb_parent(path):
+    """Find the USB device a class entry hangs under.
+
+    Returns ``(folder, detail)``, or ``(None, {})`` when the entry is not on
+    USB. The walk goes up from the entry's real path to the first folder
+    that holds ``idVendor``.
+    """
+    folder = os.path.realpath(path)
+    while folder and folder != os.path.dirname(folder):
+        if os.path.exists(os.path.join(folder, "idVendor")):
+            return folder, _usb_detail(folder)
+        folder = os.path.dirname(folder)
+    return None, {}
+
+
+def _detect_onboard(dev_root, pi5la_bin, channels, max_rate):
+    """Return the record of the onboard pi5la logic analyzer."""
+    detail = {
+        "channels": list(channels),
+        "base_gpio": ONBOARD_BASE_GPIO,
+        "max_rate": max_rate,
+    }
+    available = True
+    if not pi5la_bin or not os.path.isfile(pi5la_bin):
+        detail["reason"] = "pi5la binary missing"
+        available = False
+    elif not os.path.exists(os.path.join(dev_root, "pio0")):
+        detail["reason"] = "/dev/pio0 missing"
+        available = False
+    return {
+        "id": "onboard",
+        "kind": "logic_analyzer",
+        "name": "Onboard logic analyzer",
+        "available": available,
+        "capture_supported": available,
+        "detail": detail,
+    }
+
+
+def _is_network(name):
+    return name != "lo"
+
+
+def _is_bluetooth(name):
+    return ":" not in name
+
+
+def _is_serial(name):
+    return name.startswith(SERIAL_PREFIXES)
+
+
+def _any(_name):
+    return True
+
+
+CLASS_TABLE = (
+    ("net", "network", _is_network),
+    ("bluetooth", "bluetooth", _is_bluetooth),
+    ("tty", "serial", _is_serial),
+    ("spidev", "spi", _any),
+    ("i2c-dev", "i2c", _any),
+)
+
+
+def _class_record(sys_root, folder, kind, name, uplink_ifname):
+    """Build one class record and return it with its USB parent folder."""
+    path = os.path.join(sys_root, "class", folder, name)
+    detail = {}
+    usb_folder, usb = _usb_parent(path)
+    detail.update(usb)
+    driver = _driver(os.path.join(path, "device"))
+    if driver:
+        detail["driver"] = driver
+    if kind == "network":
+        detail["operstate"] = _read(os.path.join(path, "operstate"))
+        detail["wireless"] = os.path.isdir(os.path.join(path, "wireless"))
+        detail["uplink"] = name == uplink_ifname
+    record = {
+        "id": f"{kind}-{name}",
+        "kind": kind,
+        "name": name,
+        "available": True,
+        "capture_supported": False,
+        "detail": detail,
+    }
+    return record, usb_folder
+
+
+def _detect_classes(sys_root, uplink_ifname):
+    """Walk the class table. Returns ``(records, claimed_usb_folders)``."""
+    records = []
+    claimed = set()
+    for folder, kind, name_filter in CLASS_TABLE:
+        class_dir = os.path.join(sys_root, "class", folder)
+        try:
+            names = sorted(os.listdir(class_dir))
+        except OSError:
+            continue
+        for name in names:
+            if not name_filter(name):
+                continue
+            try:
+                record, usb_folder = _class_record(
+                    sys_root, folder, kind, name, uplink_ifname
+                )
+            except OSError:
+                continue
+            records.append(record)
+            if usb_folder:
+                claimed.add(usb_folder)
+    return records, claimed
+
+
+def _detect_unclaimed_usb(sys_root, claimed):
+    """Return records for USB devices that no class entry claims."""
+    records = []
+    usb_dir = os.path.join(sys_root, "bus", "usb", "devices")
+    try:
+        names = sorted(os.listdir(usb_dir))
+    except OSError:
+        return records
+    for name in names:
+        try:
+            folder = os.path.realpath(os.path.join(usb_dir, name))
+            if name.startswith("usb") or folder in claimed:
+                continue
+            if not os.path.exists(os.path.join(folder, "idVendor")):
+                continue
+            if _read(os.path.join(folder, "bDeviceClass")) == USB_HUB_CLASS:
+                continue
+            detail = _usb_detail(folder)
+        except OSError:
+            continue
+        driver = _driver(folder)
+        if driver:
+            detail["driver"] = driver
+        records.append(
+            {
+                "id": f"usb-{name}",
+                "kind": "usb",
+                "name": detail.get("product", "unknown USB device"),
+                "available": True,
+                "capture_supported": False,
+                "detail": detail,
+            }
+        )
+    return records
+
+
+def scan(
+    sys_root="/sys",
+    dev_root="/dev",
+    pi5la_bin="",
+    channels=(),
+    max_rate="",
+    uplink_ifname=None,
+):
+    """Scan the attached hardware.
+
+    Args:
+        sys_root: The ``/sys`` folder (a fake tree in tests).
+        dev_root: The ``/dev`` folder.
+        pi5la_bin: Path of the pi5la binary; empty when unknown.
+        channels: Channel counts the onboard analyzer supports.
+        max_rate: The onboard analyzer's top sample rate, for example ``200M``.
+        uplink_ifname: The interface that carries the Core link, if known.
+
+    Returns:
+        ``(records, rev)``: records sorted by id, and their short hash.
+    """
+    records = [_detect_onboard(dev_root, pi5la_bin, channels, max_rate)]
+    class_records, claimed = _detect_classes(sys_root, uplink_ifname)
+    records += class_records
+    records += _detect_unclaimed_usb(sys_root, claimed)
+    records.sort(key=lambda record: record["id"])
+    return records, compute_rev(records)
+
+
+def compute_rev(records):
+    """Return the first 12 hex digits of the SHA-256 of the records."""
+    text = json.dumps(records, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
