@@ -19,6 +19,7 @@ from it, so adding or removing files there shows up in the Nodes panel as
 hotplug. pi-a simulates the onboard logic analyzer, eth0, wlan0, Bluetooth
 (hci0 on a UART, hci1 on a USB dongle), a USB-UART cable (ttyUSB0), an
 Ubertooth One, spi0 and i2c-1. pi-b has only eth0 and no /dev/pio0.
+To plug or unplug devices while it runs, use tools/fake_devices.py.
 
 Not for production: everything is lost when it stops.
 """
