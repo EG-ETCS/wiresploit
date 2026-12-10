@@ -108,6 +108,9 @@ def build_core():
         InMemorySessionRepository(), app.state.dut_service, nodes, InMemoryEventRepository(),
         recording=app.state.live_timeline,
     )
+    app.state.live_timeline.on_events_outside_recording = (
+        app.state.session_service.schedule_recount
+    )
 
     @app.on_event("startup")
     async def started():

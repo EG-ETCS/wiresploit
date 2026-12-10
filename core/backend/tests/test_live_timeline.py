@@ -208,3 +208,36 @@ def test_a_new_session_replaces_the_old_one():
 def test_bytes_that_are_not_utf8_are_rejected_not_an_error():
     svc = recording(LiveTimelineService(ReorderBuffer(delay_ns=1)))
     assert svc.ingest(b'{"timestamp": "\xff\xfe"}\n') == {"accepted": 0, "rejected": 1}
+
+
+def test_events_not_shown_pass_their_sessions_on_for_a_recount():
+    svc = LiveTimelineService(ReorderBuffer(delay_ns=0))
+    told: list[set[str]] = []
+    svc.on_events_outside_recording = told.append
+    svc.recording_started("S-abc", "DUT-123")
+    lines = [
+        event_dict("2026-01-01T00:00:00Z", session_id="S-abc", dut_id="DUT-123"),
+        event_dict("2026-01-01T00:00:01Z", session_id="S-old", dut_id="DUT-123"),
+        event_dict("2026-01-01T00:00:02Z", session_id="S-old", dut_id="DUT-123"),
+        event_dict("2026-01-01T00:00:03Z", session_id="S-abc", dut_id="DUT-9"),
+    ]
+    body = "\n".join(json.dumps(line) for line in lines).encode()
+    assert svc.ingest(body) == {"accepted": 1, "rejected": 3}
+    # one call per batch, with every session whose events were not shown
+    assert told == [{"S-old", "S-abc"}]
+
+    # a batch where every event is shown tells nothing
+    svc.ingest(json.dumps(lines[0]).encode())
+    assert told == [{"S-old", "S-abc"}]
+
+
+def test_a_failing_recount_hook_never_fails_the_ingest():
+    svc = LiveTimelineService(ReorderBuffer(delay_ns=0))
+
+    def broken(_session_ids: set[str]) -> None:
+        raise RuntimeError("boom")
+
+    svc.on_events_outside_recording = broken
+    body = json.dumps(event_dict("2026-01-01T00:00:00Z", session_id="S-old")).encode()
+    # nothing is recording: the event is not shown, and /ingest still answers
+    assert svc.ingest(body) == {"accepted": 0, "rejected": 1}

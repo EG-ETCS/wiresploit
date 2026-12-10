@@ -253,17 +253,17 @@ def test_a_new_setup_replaces_the_one_on_the_agents(env):
     assert first["session_id"] != second["session_id"]
 
 
-def test_a_node_that_cannot_start_rolls_the_others_back(env):
+def test_a_node_that_cannot_start_does_not_stop_the_others(env):
     client, agents, runners, tmp = env
     runners["pi-b"].pi5la_bin = failing_pi5la(tmp)
     session = confirm(client)
     response = client.post(f"/sessions/{session['session_id']}/start")
-    assert response.status_code == 502 and response.json()["stage"] == "start"
-    failed = {n["node_id"]: n for n in response.json()["nodes"]}
-    assert "cannot open /dev/pio0" in failed["pi-b"]["error"]
-    # All or none: pi-a was stopped again, and its session stays open.
-    assert agents["pi-a"].state == "Ready"
-    assert states(client) == {"pi-a": "ready", "pi-b": "error"}
+    assert response.status_code == 200 and response.json()["status"] == "running"
+    nodes = {n["node_id"]: n for n in client.get("/sessions/current").json()["nodes"]}
+    assert "cannot open /dev/pio0" in nodes["pi-b"]["error"]
+    # One Node's failure is its own (C-20): pi-a keeps recording.
+    assert agents["pi-a"].state == "Running"
+    assert states(client) == {"pi-a": "recording", "pi-b": "error"}
 
 
 def test_an_order_without_the_token_is_refused(env):
