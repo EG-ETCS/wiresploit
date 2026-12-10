@@ -349,6 +349,16 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   `capture_plan.json` in the session folder for sr2es. The status
   reporter uses only the standard library. Route functions are plain `def`,
   so a 10 s stop never blocks other requests.
+- **Capabilities** (D-38). `capabilities.py` scans `/sys` device classes (no
+  device table) and the onboard analyzer (`pi5la` binary plus `/dev/pio0`,
+  `id: onboard`); `CapabilityWatcher` polls every 2 s and calls
+  `NodeAgent.set_capabilities`. Set `SYS_ROOT` and `DEV_ROOT` in `node.conf`
+  to scan a fake tree in tests. `GET /node` returns `capabilities` and
+  `capabilities_rev`, and keeps `capture` for older Cores. Every status
+  carries `capabilities_rev`; the list is added on `reason: start` and when
+  the rev in Core's last 2xx reply differs. Core must echo the rev in that
+  reply, and an older Core without it gets the list each time. Capture
+  functions and `Start` depend on the onboard record, so keep that id.
 - New hardware behaviour should be verifiable by loopback (generator → a
   channel), so it can be checked without an external target.
 - Usage examples and docs write commands as `<install_dir>/bin/…` and hosts as
@@ -379,7 +389,7 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 | Test page | `capture/tools/web_ui/` | Flask monitor page that runs `pi5la --monitor` as a subprocess; `static/brand/` holds the copied brand assets. Local testing only, no authentication |
 | Exporter | `exporter/sr2es.py` | Decode with sigrok-cli, build stable-ID events, forward to Fluent Bit |
 | Tests | `capture/tests/unit/`, `capture/tests/integration/`, `*/tests/` | C and Python unit tests, sample-based integration tests |
-| Node agent | `agent/node_agent.py`, `agent_api.py`, `agent_state.py`, `agent_models.py`, `agent_errors.py`, `capture_plan.py`, `capture_runner.py`, `status_reporter.py` | HTTP API for Core, state machine, pi5la runner, status push (D-33) |
+| Node agent | `agent/node_agent.py`, `agent_api.py`, `agent_state.py`, `agent_models.py`, `agent_errors.py`, `capture_plan.py`, `capture_runner.py`, `status_reporter.py`, `capabilities.py` | HTTP API for Core, state machine, pi5la runner, status push (D-33), capability scan (D-38) |
 | Fake Core | `agent/fake_core.py` | Accepts the status PUT like Core; for tests and the bench, not installed |
 | Actions | `actions/README.md` | Placeholder for the Actions function |
 
