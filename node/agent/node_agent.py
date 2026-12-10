@@ -26,6 +26,7 @@ page's captures at the same time: both need /dev/pio0.
 
 import argparse
 import functools
+import ipaddress
 import json
 import logging
 import os
@@ -124,7 +125,8 @@ def build(config, port):
     uplink = None
     if core_url:
         address = urllib.parse.urlsplit(local_address(core_url, port)).hostname
-        uplink = interface_for_ip(address)
+        if address and not ipaddress.ip_address(address).is_loopback:
+            uplink = interface_for_ip(address)
     scan_fn = functools.partial(
         scan,
         sys_root=config.get("SYS_ROOT") or "/sys",

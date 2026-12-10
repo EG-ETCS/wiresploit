@@ -319,8 +319,8 @@ class CapabilityWatcher:
         """
         try:
             records, rev = self.scan_fn()
-        except OSError as exc:
-            LOG.warning("capability scan failed: %s", exc)
+        except Exception:  # a bad sysfs value must never stop the Node
+            LOG.exception("capability scan failed")
             return False
         if rev == self._rev:
             return False
@@ -343,7 +343,4 @@ class CapabilityWatcher:
 
     def _run(self):
         while not self._stop.wait(self.poll_s):
-            try:
-                self.scan_now()
-            except Exception:  # keep watching whatever a callback raises
-                LOG.exception("capability watcher step failed")
+            self.scan_now()

@@ -231,21 +231,38 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(calls, ["a", "b"])
 
     def test_watcher_keeps_last_on_error(self):
-        calls = []
+        changes = []
+        polled = threading.Event()
+        count = []
 
         def broken():
+            count.append(1)
+            if len(count) >= 2:
+                polled.set()
             raise OSError("sys gone")
 
         watcher = capabilities.CapabilityWatcher(
-            broken, lambda recs, rev: calls.append(rev), poll_s=0.01
+            broken, lambda recs, rev: changes.append(rev), poll_s=0.01
         )
-        self.assertFalse(watcher.scan_now())
         watcher.start()
-        threading.Event().wait(0.1)
+        self.assertTrue(polled.wait(5))
         self.assertTrue(watcher._thread.is_alive())
         watcher.stop()
-        self.assertEqual(calls, [])
+        self.assertGreaterEqual(len(count), 2)
+        self.assertEqual(changes, [])
         self.assertFalse(watcher._thread.is_alive())
+
+    def test_scan_now_survives_value_error(self):
+        changes = []
+
+        def malformed():
+            raise ValueError("bad sysfs value")
+
+        watcher = capabilities.CapabilityWatcher(
+            malformed, lambda recs, rev: changes.append(rev)
+        )
+        self.assertFalse(watcher.scan_now())
+        self.assertEqual(changes, [])
 
     def test_interface_for_ip_unknown_is_none(self):
         self.assertIsNone(capabilities.interface_for_ip("203.0.113.77"))
