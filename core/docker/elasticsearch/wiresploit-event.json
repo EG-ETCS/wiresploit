@@ -1,0 +1,17 @@
+{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "timestamp":    { "type": "date_nanos" },
+      "node_id":      { "type": "keyword" },
+      "session_id":   { "type": "keyword" },
+      "dut_id":       { "type": "keyword" },
+      "event_type":   { "type": "keyword" },
+      "protocol":     { "type": "keyword" },
+      "duration":     { "type": "long" },
+      "length_bytes": { "type": "long" },
+      "payload_hex":  { "type": "wildcard" },
+      "psf":          { "type": "flattened" }
+    }
+  }
+}
