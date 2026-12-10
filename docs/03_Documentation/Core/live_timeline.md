@@ -40,8 +40,17 @@ refused because they belong to another session.
 
 ## Event-type filter
 
-The chips above the table turn event types on and off: onboard, network and
-injection (C-18).
+The chips above the table turn event types on and off (C-18). Each type has
+one colour, the same on its chip and in the Event column (C-22):
+
+| Stored `event_type` | Shown as | Colour |
+|---|---|---|
+| `onboard` | onboard | Green |
+| `network` | network | Blue |
+| `injection` | action | Red |
+
+The protocol column is plain text. Only the label changes: the stored value
+and the filter queries keep `injection`.
 
 - Only the types the session has are offered, from
   `GET /sessions/{id}/event-types`. A session with only onboard events shows

@@ -173,6 +173,18 @@ first appeared.
   recounted (`STORED_SESSION_LIMIT`).
 - **Date:** 2026-12-10.
 
+### C-23. The session setup lists the 5 newest saved DUTs
+
+- **Decision:** the session setup's "Saved DUT" list asks the Backend for the
+  5 newest DUTs (`GET /duts?limit=5`, by `updated_at`) and shows only those.
+  Every DUT stays stored in `wiresploit-dut`; `GET /duts` without `limit`
+  still returns up to 1000. A DUT added in the setup goes to the top, and the
+  list stays at 5.
+- **Why:** the analyst asked for a short list of the recent DUTs.
+- **Consequence:** a DUT older than the 5 newest can't be picked, even when it
+  is the last session's DUT; it has to be added again as a new DUT.
+- **Date:** 2026-12-10.
+
 ## Live timeline
 
 ### C-08. Show events now, fix their order later
@@ -223,6 +235,21 @@ first appeared.
   strict mapping refuses every event. Adding `fluentbit_time` to the mapping
   was rejected: it would store a field nobody wants, for good.
 - **Date:** 2026-12-03.
+
+### C-22. Events are coloured by type, and injection reads "action"
+
+- **Decision:** in the live timeline, the Event column, the filter chips and
+  the packet details title show each event type with one colour: onboard
+  green (`LANES.spi`), network blue (`LANES.network`), action red
+  (`SIGNAL_COLOR`). The protocol is plain text, without a colour. An event of
+  type `injection` is labelled **action**. Only the label changes: the stored
+  value stays `injection` (D-29), and the filter queries use it.
+  `features/liveTimeline/lib/eventTypes.js` holds the labels and colours.
+- **Why:** the analyst asked for the colours of the chips on the events, and
+  for "action", the Node's name for the function that acts on the DUT.
+- **Not changed:** the Injection tab in the main navigation (the Injection
+  team's view) and the analysis views, which still colour by protocol.
+- **Date:** 2026-12-10.
 
 ## Node
 

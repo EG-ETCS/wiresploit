@@ -11,7 +11,7 @@ Wiresploit Core is the central system the analyst works in. It has two parts:
 
 These pages cover the three parts of Core that work today: the **session**,
 the **live timeline**, and the **Nodes** as Core sees them. Analysis and
-injection are future work.
+Actions are future work.
 
 ## Pages
 

@@ -140,36 +140,40 @@ These are load-bearing. Each links to the decision that explains it.
 
 ### Live timeline
 
-10. **`POST /ingest` always answers 200.** A non-2xx makes Fluent Bit retry the
+10. **Event types are shown through `lib/eventTypes.js` only** (C-22). The
+   stored `injection` is labelled "action", and each type has one colour on
+   its chip and in the Event column. Never rename the stored value: it is
+   the shared event format (D-29) and the filter queries use it.
+11. **`POST /ingest` always answers 200.** A non-2xx makes Fluent Bit retry the
    whole batch and duplicates every event in it (C-09).
-11. **Only the recording session's events are shown**, matched on `session_id`
+12. **Only the recording session's events are shown**, matched on `session_id`
    and `dut_id`. `recording_started` is called before the Nodes start, so the
    first events are not refused; events are still taken for 10 s after Stop
    (C-10).
-12. **Timestamps are integer nanoseconds.** Parse with `iso_to_ns`, never via
+13. **Timestamps are integer nanoseconds.** Parse with `iso_to_ns`, never via
    `datetime` or a float: `datetime` keeps microseconds only, and a double
    holds about 240 ns at epoch scale. Sessions use `date_nanos`.
-13. **Fluent Bit's time field is `fluentbit_time`, never `timestamp`.** The
+14. **Fluent Bit's time field is `fluentbit_time`, never `timestamp`.** The
     ingest pipeline removes it; under `timestamp` the strict mapping would
     refuse every event (C-11).
-14. **`wiresploit-event` is strict and shared with the Node** (D-29). A new
+15. **`wiresploit-event` is strict and shared with the Node** (D-29). A new
     top-level event field needs a mapping change agreed with the Node team;
     put Node-specific fields in `psf`.
 
 ### Node
 
-15. **`app/node/client.py` is the only code that calls a Node.** Every order
+16. **`app/node/client.py` is the only code that calls a Node.** Every order
     must be repeatable with the same answer, because Core retries after a
     timeout (D-33). The read timeout is at least 15 s because a capture stop
     waits up to 10 s for pi5la to exit.
-16. **Nodes come from their status reports, never from Elasticsearch.**
+17. **Nodes come from their status reports, never from Elasticsearch.**
     Several Cores share one Elasticsearch, so a Node listed from stored
     records would be called by every Core (D-37, C-12).
-17. **Capture config rules exist three times on purpose:**
+18. **Capture config rules exist three times on purpose:**
     `app/models/capture.py`, `node/agent/capture_plan.py` and
     `frontend/src/features/nodes/lib/captureConfig.js`, so the analyst sees a
     mistake at Save. Change them together (D-34).
-18. **A Node's capture config cannot change while a session runs** (C-13):
+19. **A Node's capture config cannot change while a session runs** (C-13):
     the Node records exactly what came with its Start.
 
 ## Hardware safety
@@ -193,8 +197,8 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Fluent Bit | `backend/tools/fluent-bit/` | Compose file, `fluent-bit.conf`, the ingest pipeline |
 | Tests | `backend/tests/` | `test_session_dut.py`, `test_live_timeline.py`, `test_node_agent.py` |
 | Dev tools | `backend/tools/` | `dev_with_agents.py`, `watch_stream.py`, `late_demo.py`, `recording_session.py`; `check_event_counts.py` checks every stored event count (read only) |
-| UI: session | `frontend/src/features/session/`, `frontend/src/app/FileMenu.jsx` | Session dialog, Node state list, session API calls; File menu, Open session dialog, session tabs (`lib/sessionTabs.js`) |
-| UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), details |
+| UI: session | `frontend/src/features/session/`, `frontend/src/app/FileMenu.jsx` | Session dialog (the 5 newest DUTs, C-23), Node state list, session API calls; File menu, Open session dialog, session tabs (`lib/sessionTabs.js`) |
+| UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), event type labels and colours (`lib/eventTypes.js`), details |
 | UI: Nodes | `frontend/src/features/nodes/` | Nodes panel, Capture channels, settings |
 
 ## Documentation
