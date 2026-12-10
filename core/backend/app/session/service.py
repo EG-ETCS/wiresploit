@@ -21,19 +21,31 @@ Sync (every SESSION_SYNC_S seconds, see run_sync())
     Confirm, or one that was unreachable or refused. The setup is stored, so
     this also works after a Core restart. When nodes register with the Core,
     the Node Router can call sync() to send it at once instead of waiting.
+    While a session is recording, every configured node that is not
+    recording it gets the session info (if it lacks it) and Start: a node
+    that failed at Start, was unreachable, or connected later joins the
+    recording (C-20). A node still recording a session that is not the
+    recording one (it missed its Stop) is stopped. These orders are sent
+    outside the session lock (a node that does not answer takes
+    NODE_TIMEOUT_S), and every order can be repeated (D-33).
 
 Start (POST /sessions/{id}/start)
     1. Re-check the DUT's voltage (it may have been saved under older rules).
     2. Configured nodes not yet ready for this session (failed at setup, or
-       configured after it) get the session info now. Any refuses -> stop.
-    3. POST /start to every node. Any node fails -> the ones that did start
-       are stopped again (back to ready), so it is all nodes or none.
-    4. Save the session as running, with started_at = now.
+       configured after it) get the session info now.
+    3. POST /start to every node that is ready. A node that fails does not
+       stop the others: it shows as error and the sync tries it again. The
+       session starts even if every node failed (C-20); only with no node
+       known at all is Start refused.
+    4. Save the session as running, with started_at = now. If that fails,
+       the nodes that started are stopped again: a node never records a
+       session Core has no record of.
 
 Stop (POST /sessions/{id}/stop)
     1. ended_at = now (the moment Stop was pressed).
     2. POST /stop to the session's nodes (-> online). A node that does not
-       answer shows as error; the session is stopped anyway.
+       answer shows as error; the session is stopped anyway, and the sync
+       stops the node once it reports that it is still recording.
     3. Save the session as stopped with ended_at, and event_count null for
        now (performance: {} for now).
 
@@ -45,44 +57,95 @@ Event count (by the sync, see count_stopped_sessions())
     margin), then event_count is saved. Stopped sessions still without a count
     (Core restarted, Elasticsearch was down) are counted the same way later.
 
+Event count is the ground truth (C-21, see recount_sessions())
+    event_count must always equal the session's documents in
+    wiresploit-event, so it is corrected whenever they change:
+    - an event of a session that is not recording reaches /ingest: that
+      session is counted again late_recount_delay_s later (schedule_recount);
+    - every recount_interval_s, every completed session is counted again in
+      one aggregation, and the ones that differ are saved.
+
 What is stored (wiresploit-session) is exactly the index schema: no DUT
 details and no nodes. Nodes are whatever is on the network at the time; the
 nodes recording a session are kept in memory by this service only.
 
+Stored sessions (File > Open session)
+    read_stored_sessions(): completed sessions (stopped, events counted), newest first.
+    summary(): the Nodes, buses and decode errors, worked out from the events,
+        since the Nodes are never stored.
+    read_events_page(): one page of the events in time order, before or after a
+        cursor, or the newest page, so the web application holds only the
+        part on screen. Optionally only some event types (the filter, C-18);
+        works for the recording session too.
+    event_types(): the event types a session has, with counts, so the
+        filter offers only what is there.
+    delete(): the events first, then the session record, so a failure part
+        way leaves the session listed and Delete can be tried again. Only a
+        completed (or cancelled) session; never its DUT, which other sessions
+        may use.
+
 One lock around these, so two clicks cannot start two recordings.
 """
+
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import json
 import logging
+import time
+from collections.abc import Collection
 from datetime import timedelta
 from typing import Protocol
 
-from app.errors import Conflict, NodeCommandFailed, NotFound, StorageUnavailable
+from app.errors import Conflict, NotFound, StorageUnavailable
 from app.ids import new_id, utc_now
 from app.models.dut import Dut, DutInput, check_voltage
 from app.models.event import Event
-from app.models.node import NodeResult, NodeTarget
+from app.models.node import NodeResult, NodeState, NodeStatus, NodeTarget
 from app.models.session import (
     CurrentSession,
+    DeleteResult,
+    EventPage,
+    EventTypeCount,
+    EventTypeCounts,
     NodeResultOut,
+    PageRequest,
     Session,
+    SessionEvents,
     SessionInput,
     SessionNode,
     SessionRecord,
-    SessionEvents,
     SessionSetup,
     SessionStatus,
+    SessionSummary,
     StopResult,
+    StoredSession,
+    SummaryBus,
+    SummaryNode,
 )
 from app.node.service import NodeService
-from app.session.repository import DutRepository, EventRepository, SessionRepository
+from app.session.repository import (
+    DUT_LIST_LIMIT,
+    PAGE_SORT_FIELDS,
+    DutRepository,
+    EventRepository,
+    SessionRepository,
+)
 
 ID_ATTEMPTS = 5
 # Count a session's events this long after Stop: the live timeline's 10 s
 # grace period for events in flight, plus a margin for Elasticsearch to make
 # the last ones searchable. main.py passes STOP_GRACE_S + that margin.
 DEFAULT_COUNT_AFTER_S = 12.0
+# How often every completed session's event_count is checked against
+# wiresploit-event and corrected (C-21).
+DEFAULT_RECOUNT_INTERVAL_S = 60.0
+# After a late event reaches /ingest, wait this long before counting its
+# session again: Fluent Bit sends it to Elasticsearch at the same time, and
+# Elasticsearch makes it searchable about 1 s later.
+DEFAULT_LATE_RECOUNT_DELAY_S = 2.0
 
 
 class RecordingListener(Protocol):
@@ -111,8 +174,9 @@ class DutService:
     def __init__(self, repository: DutRepository):
         self._repository = repository
 
-    async def list(self) -> list[Dut]:
-        return await self._repository.list_all()
+    async def list(self, limit: int = DUT_LIST_LIMIT) -> list[Dut]:
+        """Read the newest saved DUTs, at most limit (all stay stored)."""
+        return await self._repository.list_all(limit)
 
     async def get(self, dut_id: str) -> Dut:
         dut = await self._repository.get(dut_id)
@@ -130,6 +194,7 @@ class DutService:
 
 
 class SessionService:
+
     def __init__(
         self,
         repository: SessionRepository,
@@ -138,6 +203,8 @@ class SessionService:
         events: EventRepository,
         recording: RecordingListener | None = None,
         count_after_s: float = DEFAULT_COUNT_AFTER_S,
+        recount_interval_s: float = DEFAULT_RECOUNT_INTERVAL_S,
+        late_recount_delay_s: float = DEFAULT_LATE_RECOUNT_DELAY_S,
     ):
         self._repository = repository
         self._duts = duts
@@ -145,7 +212,16 @@ class SessionService:
         self._events = events
         self._recording = recording or _NoListener()
         self._count_after = timedelta(seconds=count_after_s)
+        self._recount_interval_s = recount_interval_s
+        self._late_recount_delay_s = late_recount_delay_s
+        # The first sync turn recounts every session (C-21).
+        self._last_recount_s = float("-inf")
+        # Sessions with late events, recounted together by one task.
+        self._recount_pending: set[str] = set()
+        self._recount_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        # Sessions whose events are being deleted (outside the lock, see delete()).
+        self._deleting: set[str] = set()
         # In memory only, never stored. Lost on a Core restart, which is safe:
         # Stop then falls back to every configured node.
         self._recording_nodes: dict[str, list[NodeTarget]] = {}  # session_id -> nodes started
@@ -212,27 +288,23 @@ class SessionService:
                     "when it connects; start capture once at least one node is ready."
                 )
 
-            results = await self._send_pending(record, dut, targets)
-            if _failed(results):
-                raise NodeCommandFailed(
-                    f"{_count_failed(results)} of {len(results)} node(s) did not accept the "
-                    "session info. Capture was not started.",
-                    "session",
-                    _as_dicts(results),
-                )
+            # A node that fails here shows as error and is tried again by the
+            # sync; it does not hold the others back (C-20).
+            await self._send_pending(record, dut, targets)
+            ready = [
+                t for t in targets if self._nodes.is_ready_for(t.node_id, session_id)
+            ]
 
             # Open the live timeline to this session's events before the nodes
             # start, so the first events are not turned away.
             self._recording.recording_started(session_id, record.dut_id)
-            results = await self._nodes.start(targets, session_id)
-            if _failed(results):
-                await self._nodes.stop(_ok_targets(targets, results), session_id, keep_session=True)
-                self._recording.recording_stopped(session_id)
-                raise NodeCommandFailed(
-                    f"{_count_failed(results)} of {len(results)} node(s) could not start. "
-                    "Capture was not started; nodes that had started were stopped again.",
-                    "start",
-                    _as_dicts(results),
+            results = await self._nodes.start(ready, session_id) if ready else []
+            if _failed(results) or len(ready) < len(targets):
+                log.warning(
+                    "session %s started on %d of %d node(s); the sync tries the others again",
+                    session_id,
+                    len(ready) - _count_failed(results),
+                    len(targets),
                 )
 
             running = record.model_copy(
@@ -242,7 +314,9 @@ class SessionService:
                 await self._repository.save(running)
             except StorageUnavailable:
                 # Never leave nodes recording a session the Core has no record of.
-                await self._nodes.stop(targets, session_id, keep_session=True)
+                await self._nodes.stop(
+                    _ok_targets(ready, results), session_id, keep_session=True
+                )
                 self._recording.recording_stopped(session_id)
                 raise
             self._recording_nodes[session_id] = targets
@@ -275,28 +349,104 @@ class SessionService:
             )
 
     async def sync(self) -> list[NodeResult]:
-        """Send the session that is set up (not started) to every configured node
-        that does not have it yet. Returns what was sent; [] when there is
-        nothing to do."""
+        """Bring every configured node in line with the open session.
+
+        What is sent:
+
+        - set up, not started: send the session to the nodes that lack it;
+        - recording: send the session (if missing) and Start to the nodes
+          not recording it (C-20);
+        - always: stop a node still recording a session that is not the one
+          recording now (it missed its Stop).
+
+        Orders to Nodes go out after the session lock is released (C-20).
+
+        Returns:
+            What each Node answered; [] when there was nothing to do.
+
+        Raises:
+            StorageUnavailable: If Elasticsearch cannot answer (run_sync
+                tries again).
+        """
         if self._lock.locked():
             return []   # a setup, start or stop is running; try again next time
         async with self._lock:
             open_sessions = await self._repository.find_open()
             running = [r for r in open_sessions if r.status is SessionStatus.RUNNING]
-            if running:
-                # After a Core restart, tell the live timeline again which
-                # session is recording. A node's setup is frozen until Stop.
-                if self._recording.recording_session_id != running[0].session_id:
-                    self._recording.recording_started(running[0].session_id, running[0].dut_id)
-                return []
-            if not open_sessions:
-                return []
             targets = await self._nodes.configured_nodes()
-            if not targets:
-                return []
-            record = open_sessions[0]
-            dut = _checked(await self._duts.get(record.dut_id))
-            return await self._send_pending(record, dut, targets)
+            statuses = {s.node_id: s for s in await self._nodes.statuses()}
+            recording_id = running[0].session_id if running else None
+            # Nodes recording another session: {session_id: [node, ...]}.
+            strays: dict[str, list[NodeTarget]] = {}
+            for target in targets:
+                status = statuses.get(target.node_id)
+                if (
+                    status is not None
+                    and status.state is NodeState.RECORDING
+                    and status.session_id
+                    and status.session_id != recording_id
+                ):
+                    strays.setdefault(status.session_id, []).append(target)
+            if running:
+                record = running[0]
+                # After a Core restart, tell the live timeline again which
+                # session is recording.
+                if self._recording.recording_session_id != record.session_id:
+                    self._recording.recording_started(record.session_id, record.dut_id)
+                stray_ids = {t.node_id for nodes in strays.values() for t in nodes}
+                missing = [
+                    t
+                    for t in targets
+                    if t.node_id not in stray_ids
+                    and not _is_recording(statuses.get(t.node_id), record.session_id)
+                ]
+                dut = _checked(await self._duts.get(record.dut_id)) if missing else None
+            elif open_sessions and targets:
+                record = open_sessions[0]
+                return await self._send_pending(
+                    record, _checked(await self._duts.get(record.dut_id)), targets
+                )
+            else:
+                record, missing, dut = None, [], None
+
+        # Outside the lock: a node that does not answer must not hold up the
+        # analyst's Start or Stop.
+        results: list[NodeResult] = []
+        for session_id, nodes in strays.items():
+            results += await self._nodes.stop(nodes, session_id)
+        if missing:
+            results += await self._join_recording(record, dut, missing)
+        return results
+
+    async def _join_recording(
+        self, record: SessionRecord, dut: Dut, nodes: list[NodeTarget]
+    ) -> list[NodeResult]:
+        """Send the session (if missing) and Start to nodes not recording it.
+
+        If the session was stopped meanwhile, the nodes that started are
+        stopped again, so none keeps recording a stopped session.
+        """
+        session_id = record.session_id
+        results = await self._send_pending(record, dut, nodes)
+        ready = [t for t in nodes if self._nodes.is_ready_for(t.node_id, session_id)]
+        started = await self._nodes.start(ready, session_id) if ready else []
+        results += started
+        joined = _ok_targets(ready, started)
+        if not joined:
+            return results
+        async with self._lock:
+            latest = await self._repository.get(session_id)
+            if latest is None or latest.status is not SessionStatus.RUNNING:
+                results += await self._nodes.stop(joined, session_id)
+                return results
+            known = self._recording_nodes.setdefault(session_id, [])
+            known += [t for t in joined if t.node_id not in {k.node_id for k in known}]
+            log.info(
+                "node(s) %s joined session %s",
+                ", ".join(t.node_id for t in joined),
+                session_id,
+            )
+        return results
 
     async def count_stopped_sessions(self) -> list[str]:
         """Save event_count for stopped sessions not counted yet, once
@@ -315,10 +465,100 @@ class SessionService:
                     counted.append(record.session_id)
         return counted
 
+    async def recount_sessions(
+        self, session_ids: Collection[str] | None = None
+    ) -> list[str]:
+        """Make event_count equal the events stored, for completed sessions (C-21).
+
+        One aggregation counts every session's events. A session whose stored
+        event_count differs is counted again with the query the pages use,
+        then saved inside the session lock. A session being deleted, or gone,
+        is never saved, so a deleted session does not come back.
+
+        Args:
+            session_ids: Only these sessions; None for every completed one.
+
+        Returns:
+            The IDs of the sessions whose event_count was corrected.
+
+        Raises:
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        records = [
+            record
+            for record in await self._repository.find_stored()
+            if session_ids is None or record.session_id in session_ids
+        ]
+        if not records:
+            return []
+        counts = await self._events.count_by_session([r.session_id for r in records])
+        corrected = []
+        for record in records:
+            if counts[record.session_id] == record.event_count:
+                continue
+            count = await self._events.count_for_session(record.session_id)
+            async with self._lock:
+                if record.session_id in self._deleting:
+                    continue
+                latest = await self._repository.get(record.session_id)
+                if not _is_counted(latest) or latest.event_count == count:
+                    continue
+                await self._repository.save(
+                    latest.model_copy(update={"event_count": count})
+                )
+            log.info(
+                "event count of session %s corrected from %d to %d",
+                record.session_id,
+                latest.event_count,
+                count,
+            )
+            corrected.append(record.session_id)
+        return corrected
+
+    def schedule_recount(self, session_ids: Collection[str]) -> None:
+        """Recount these sessions soon: events arrived for them (C-21).
+
+        The live timeline calls this for the events it does not show, which
+        include late events of a session already counted. Sessions that are
+        not completed are ignored by the recount. Calls that come close
+        together share one recount.
+
+        Args:
+            session_ids: The sessions the events belong to.
+        """
+        self._recount_pending.update(session_ids)
+        if self._recount_task is None or self._recount_task.done():
+            self._recount_task = asyncio.create_task(self._recount_pending_later())
+
+    def cancel_scheduled_recount(self) -> None:
+        """Cancel a recount still waiting (at shutdown)."""
+        if self._recount_task is not None:
+            self._recount_task.cancel()
+
+    async def _recount_pending_later(self) -> None:
+        await asyncio.sleep(self._late_recount_delay_s)
+        session_ids, self._recount_pending = self._recount_pending, set()
+        try:
+            await self.recount_sessions(session_ids)
+        except StorageUnavailable as error:
+            log.warning(
+                "late events not counted yet (%s); the regular recount retries", error
+            )
+        except Exception:
+            log.exception("late events not counted yet; the regular recount retries")
+
+    async def _recount_if_due(self) -> list[str]:
+        now_s = time.monotonic()
+        if now_s - self._last_recount_s < self._recount_interval_s:
+            return []
+        self._last_recount_s = now_s
+        return await self.recount_sessions()
+
     async def run_sync(self, interval_s: float) -> None:
-        """Every interval_s, forever: sync() the session that is set up, and
-        count_stopped_sessions(). One failing does not skip the other, and
-        errors never stop the loop.
+        """Every interval_s, forever: sync() the session that is set up,
+        count_stopped_sessions(), and every recount_interval_s
+        recount_sessions(). One failing does not skip the others, and errors
+        never stop the loop.
 
         Each problem is logged once, as one line, and again only when it
         changes; one more line says when sync works again. A full traceback is
@@ -327,7 +567,7 @@ class SessionService:
         while True:
             await asyncio.sleep(interval_s)
             problem: str | None = None
-            for step in (self.sync, self.count_stopped_sessions):
+            for step in (self.sync, self.count_stopped_sessions, self._recount_if_due):
                 try:
                     await step()
                 except (StorageUnavailable, NotFound, Conflict) as error:
@@ -341,6 +581,183 @@ class SessionService:
             elif problem is None and last_problem is not None:
                 log.warning("session sync working again")
             last_problem = problem
+
+    # --- Stored sessions --------------------------------------------------------
+
+    async def read_stored_sessions(self) -> list[StoredSession]:
+        """Read the completed sessions with their DUT, newest first.
+
+        Returns:
+            The stopped and counted sessions. A session whose DUT document is
+            gone is still listed, with ``dut`` null.
+
+        Raises:
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        duts: dict[str, Dut | None] = {}
+        sessions = []
+        for record in await self._repository.find_stored():
+            if record.dut_id not in duts:
+                try:
+                    duts[record.dut_id] = await self._duts.get(record.dut_id)
+                except NotFound:
+                    duts[record.dut_id] = None
+            sessions.append(
+                StoredSession(**record.model_dump(), dut=duts[record.dut_id])
+            )
+        return sessions
+
+    async def read_summary(self, session_id: str) -> SessionSummary:
+        """Read the Nodes, buses and decode errors of a session.
+
+        The Nodes are never stored, so they are worked out from the events.
+
+        Args:
+            session_id: The session to summarise.
+
+        Returns:
+            Each Node with its buses and their protocols, and how many events
+            had a decode error.
+
+        Raises:
+            NotFound: If the session does not exist.
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        await self._record(session_id)
+        nodes, bus_errors = await self._events.read_summary(session_id)
+        return SessionSummary(
+            session_id=session_id,
+            capture_nodes=[
+                SummaryNode(
+                    node_id=node_id,
+                    buses=[
+                        SummaryBus(bus_name=bus_name, protocols=protocols)
+                        for bus_name, protocols in buses.items()
+                    ],
+                )
+                for node_id, buses in nodes.items()
+            ],
+            bus_errors=bus_errors,
+        )
+
+    async def read_events_page(
+        self, session_id: str, request: PageRequest
+    ) -> EventPage:
+        """Read one page of a session's events, in time order (C-17).
+
+        Documents that are not valid events are left out and logged.
+
+        Args:
+            session_id: The session to read.
+            request: Which page: the first, after or before a position, or
+                the newest; and which event types (C-18).
+
+        Returns:
+            The events, cursors for the pages before and after (null when
+            there is none), and how many stored events match.
+
+        Raises:
+            NotFound: If the session does not exist.
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        await self._record(session_id)
+        event_filter = request.event_filter
+        if event_filter.event_types is not None and not event_filter.event_types:
+            return EventPage(
+                session_id=session_id, events=[], previous=None, next=None, total=0
+            )
+        is_backwards = request.before is not None or request.is_newest_page
+        position = request.before if is_backwards else request.after
+        # One past the page tells whether there is more that way.
+        fetched = await self._events.read_page(
+            session_id, request.size + 1, position, is_backwards, event_filter
+        )
+        hits = _drop_copies(fetched)
+        # Copies are dropped first, so a page is full; if that leaves it short,
+        # there may still be more after the copies: the next request finds out.
+        has_more = len(hits) > request.size or len(fetched) > request.size
+        hits = hits[: request.size]
+        if is_backwards:
+            hits.reverse()
+        previous, following = _derive_page_links(hits, has_more, is_backwards, request)
+        return EventPage(
+            session_id=session_id,
+            events=_parse_events(hits, session_id),
+            previous=encode_cursor(previous) if previous is not None else None,
+            next=encode_cursor(following) if following is not None else None,
+            total=await self._events.count_matching(session_id, event_filter),
+        )
+
+    async def read_event_types(self, session_id: str) -> EventTypeCounts:
+        """Read the event types a session has, with how many events of each.
+
+        Args:
+            session_id: The session to read.
+
+        Returns:
+            One entry per event type, so the filter offers only what is there.
+
+        Raises:
+            NotFound: If the session does not exist.
+            StorageUnavailable: If Elasticsearch cannot answer.
+        """
+        await self._record(session_id)
+        counts = await self._events.read_event_types(session_id)
+        return EventTypeCounts(
+            session_id=session_id,
+            event_types=[
+                EventTypeCount(event_type=name, count=count)
+                for name, count in counts.items()
+            ],
+        )
+
+    async def delete(self, session_id: str) -> DeleteResult:
+        """Delete a completed session and all its events, never its DUT (C-16).
+
+        Only the checks hold the session lock. Deleting the events can take
+        up to DELETE_TIMEOUT_S, and a completed session never changes again,
+        so Start, Stop, setup and the sync loop do not wait for it.
+
+        Args:
+            session_id: The session to delete.
+
+        Returns:
+            The session ID and how many events were deleted.
+
+        Raises:
+            NotFound: If the session does not exist.
+            Conflict: If it is recording, set up, not counted yet, or being
+                deleted already.
+            StorageUnavailable: If Elasticsearch cannot answer, or did not
+                delete every event (Delete can be tried again).
+        """
+        async with self._lock:
+            if session_id in self._deleting:
+                raise Conflict(f"Session {session_id} is being deleted.")
+            record = await self._record(session_id)
+            if record.status is SessionStatus.RUNNING:
+                raise Conflict(
+                    f"Session {session_id} is recording. Stop it before deleting it."
+                )
+            if record.status is SessionStatus.CONFIGURED:
+                raise Conflict(
+                    f"Session {session_id} is set up for recording and cannot be deleted."
+                )
+            if record.status is SessionStatus.STOPPED and record.event_count is None:
+                raise Conflict(
+                    f"Session {session_id} has just stopped and its events are still being "
+                    "counted. Try again in a few seconds."
+                )
+            self._deleting.add(session_id)
+        try:
+            # Events first: if this fails, the session is still listed and
+            # Delete can be tried again; no events are left without a session.
+            deleted = await self._events.delete_for_session(session_id)
+            await self._repository.delete(session_id)
+            self._recording_nodes.pop(session_id, None)
+            return DeleteResult(session_id=session_id, deleted_events=deleted)
+        finally:
+            self._deleting.discard(session_id)
 
     async def _create_unique(self, data: SessionInput) -> SessionRecord:
         for _ in range(ID_ATTEMPTS):
@@ -381,6 +798,110 @@ class SessionService:
         return await self._nodes.send_session(pending, _node_info(record, dut))
 
 
+def encode_cursor(position: list) -> str:
+    """Encode an event's sort position as an opaque, URL-safe cursor.
+
+    The web application builds the same cursor from a live packet
+    (``storedWindow.js`` ``cursorFor``), so the two change together (C-19).
+
+    Args:
+        position: ``[timestamp_ns, node_id, psf.event_id]``.
+
+    Returns:
+        The position as compact JSON in URL-safe base64, without padding.
+    """
+    raw = json.dumps(position, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_cursor(cursor: str) -> list:
+    """Decode a cursor back into a sort position.
+
+    Args:
+        cursor: A cursor from ``encode_cursor``.
+
+    Returns:
+        The sort position ``[timestamp_ns, node_id, psf.event_id]``.
+
+    Raises:
+        ValueError: If it is not a cursor this API made.
+    """
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        position = json.loads(raw)
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        raise ValueError("not a cursor from this API") from None
+    if not _is_sort_position(position):
+        raise ValueError("not a cursor from this API")
+    return position
+
+
+def _is_sort_position(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == len(PAGE_SORT_FIELDS)
+        and all(isinstance(v, (str, int, float)) or v is None for v in value)
+        and not any(isinstance(v, bool) for v in value)
+    )
+
+
+def _get_event_id(hit: dict) -> str | None:
+    return (hit["_source"].get("psf") or {}).get("event_id")
+
+
+def _drop_copies(hits: list[dict]) -> list[dict]:
+    """Drop copies of a resent event (same psf.event_id and position).
+
+    They sort next to each other, so only neighbours need comparing; a copy at
+    a page edge is skipped by search_after, which continues after equal values.
+    """
+    kept: list[dict] = []
+    for hit in hits:
+        is_copy = (
+            bool(kept)
+            and hit["sort"] == kept[-1]["sort"]
+            and _get_event_id(hit) is not None
+            and _get_event_id(hit) == _get_event_id(kept[-1])
+        )
+        if not is_copy:
+            kept.append(hit)
+    return kept
+
+
+def _derive_page_links(
+    hits: list[dict], has_more: bool, is_backwards: bool, request: PageRequest
+) -> tuple[list | None, list | None]:
+    """Derive the sort positions of the pages before and after (None: none)."""
+    if not hits:
+        return None, None
+    if is_backwards:
+        previous = hits[0]["sort"] if has_more else None
+        # The newest page is the end: a recording session's later events
+        # reach the web application through the live stream.
+        following = None if request.is_newest_page else hits[-1]["sort"]
+        return previous, following
+    previous = hits[0]["sort"] if request.after is not None else None
+    following = hits[-1]["sort"] if has_more else None
+    return previous, following
+
+
+def _parse_events(hits: list[dict], session_id: str) -> list[dict]:
+    """The hits as events in the live stream's form; invalid ones are logged."""
+    events = []
+    skipped = 0
+    for hit in hits:
+        try:
+            events.append(Event.from_dict(hit["_source"]).to_dict())
+        except (ValueError, TypeError):
+            skipped += 1
+    if skipped:
+        log.warning(
+            "session %s: left out %d stored document(s) that are not valid events",
+            session_id,
+            skipped,
+        )
+    return events
+
 
 def _checked(dut: Dut) -> Dut:
     """Refuse a DUT whose voltage breaks the rule (saved before it existed)."""
@@ -396,6 +917,14 @@ def _node_info(session: SessionRecord, dut: Dut) -> dict:
     return {"session": session.node_payload(), "dut": dut.node_payload()}
 
 
+def _is_recording(status: NodeStatus | None, session_id: str) -> bool:
+    return (
+        status is not None
+        and status.state is NodeState.RECORDING
+        and status.session_id == session_id
+    )
+
+
 def _failed(results: list[NodeResult]) -> bool:
     return any(not r.ok for r in results)
 
@@ -404,10 +933,15 @@ def _count_failed(results: list[NodeResult]) -> int:
     return sum(not r.ok for r in results)
 
 
-def _as_dicts(results: list[NodeResult]) -> list[dict]:
-    return [r.to_dict() for r in results]
-
-
 def _ok_targets(targets: list[NodeTarget], results: list[NodeResult]) -> list[NodeTarget]:
     ok_ids = {r.node_id for r in results if r.ok}
     return [t for t in targets if t.node_id in ok_ids]
+
+
+def _is_counted(record: SessionRecord | None) -> bool:
+    """Whether the record is a completed session: stopped, events counted."""
+    return (
+        record is not None
+        and record.status is SessionStatus.STOPPED
+        and record.event_count is not None
+    )

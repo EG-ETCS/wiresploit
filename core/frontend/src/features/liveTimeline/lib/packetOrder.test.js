@@ -1,7 +1,14 @@
 // Run: npm test   (Node's built-in test runner, no extra dependencies)
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { comparePackets, mergePackets, removePacketById, restorePackets } from './packetOrder.js'
+import {
+  addStoredPackets,
+  comparePackets,
+  keepNewest,
+  mergePackets,
+  removePacketById,
+  restoreNewestPage,
+} from './packetOrder.js'
 
 const BASE_NS = 1789989925278009000n // > 2^53: needs BigInt to compare exactly
 
@@ -104,12 +111,38 @@ test('removing a packet renumbers the rows after it', () => {
   assertSortedAndNumbered(next)
 })
 
-test('stored packets loaded after a reload fill in around live ones, not marked late or new', () => {
+test('the newest stored page after a reload fills in around live ones, not marked late or new', () => {
   const live = mergePackets([], [packet(50), packet(60)])
-  const restored = restorePackets(live, [packet(10), packet(50), packet(30)])
+  // 100 stored packets; the newest page holds the last 3 (10, 30, 50).
+  const restored = restoreNewestPage(live, [packet(10), packet(30), packet(50)], 100)
   assert.deepEqual(restored.map((item) => item.timestamp_ns), [10, 30, 50, 60].map((n) => String(BASE_NS + BigInt(n))))
-  assertSortedAndNumbered(restored)
+  assert.deepEqual(restored.map((item) => item.rowNumber), [98, 99, 100, 101])
   assert.equal(restored.filter((item) => item.late).length, 0)
   assert.equal(restored.filter((item) => item.isLive).length, 0)
-  assert.equal(restorePackets(restored, [packet(30)]), restored) // nothing new: same list
+  // Nothing stored: same list
+  assert.equal(restoreNewestPage(restored, [], 100), restored)
+})
+
+test('dropping the oldest keeps the numbers; a packet older than the first row is left out', () => {
+  const list = mergePackets([], [1, 2, 3, 4, 5].map((n) => packet(n * 10)))
+  const kept = keepNewest(list, 3)
+  assert.deepEqual(kept.map((item) => item.rowNumber), [3, 4, 5])
+  assert.equal(keepNewest(kept, 3), kept)
+  // 35 fits between 30 and 40: inserted (late), the rows after it move down.
+  // 5 is older than everything held: in Elasticsearch, not added; numbers move up.
+  const next = mergePackets(kept, [packet(35), packet(5)])
+  assert.deepEqual(next.map((item) => item.timestamp_ns), [30, 35, 40, 50].map((n) => String(BASE_NS + BigInt(n))))
+  assert.deepEqual(next.map((item) => item.rowNumber), [4, 5, 6, 7])
+  assert.equal(next[1].late, true)
+})
+
+test('stored packets read after a reload fill the gap, numbered on', () => {
+  const shown = restoreNewestPage([], [packet(10), packet(20)], 10)
+  // 30 was on its way to Elasticsearch during the reload; 40 came by the stream.
+  const withLive = mergePackets(shown, [packet(40)])
+  const rows = addStoredPackets(withLive, [packet(20), packet(30), packet(40)])
+  assert.deepEqual(rows.map((row) => row.timestamp_ns), [10, 20, 30, 40].map((n) => String(BASE_NS + BigInt(n))))
+  assert.deepEqual(rows.map((row) => row.rowNumber), [9, 10, 11, 12])
+  assert.equal(rows[2].late, false)
+  assert.equal(addStoredPackets(rows, [packet(30)]), rows)
 })

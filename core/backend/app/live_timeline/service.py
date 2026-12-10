@@ -13,10 +13,16 @@ rejected here (it is still stored by Fluent Bit in Elasticsearch):
 After Stop, events of that session are still accepted for STOP_GRACE_S, since
 some are still on their way through Fluent Bit when Stop is pressed.
 
+Events that are not shown may be late events of a session already stopped
+and counted: their session IDs go to on_events_outside_recording, which main.py
+sets to the Session Service's schedule_recount, so the stored event_count is
+corrected (C-21).
+
 Any number of viewers (browser tabs, tools/watch_stream.py) can watch at once:
 each gets every batch through its own queue. A viewer too slow to keep up
 misses batches (counted in dropped_for_ui); the others are not affected.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -24,6 +30,7 @@ import json
 import logging
 import time
 from collections import Counter
+from collections.abc import Callable
 from typing import AsyncIterator
 
 from app.live_timeline.reorder_buffer import ReorderBuffer
@@ -53,6 +60,8 @@ class LiveTimelineService:
         self._ending: tuple[str, str, float] | None = None        # stopped, accepted until deadline
         self.rejected_by_reason: Counter[str] = Counter()
         self._reported: set[tuple[str, str, str]] = set()         # log each kind once
+        # Told the session IDs of the events not shown (C-21); set by main.py.
+        self.on_events_outside_recording: Callable[[set[str]], None] | None = None
 
     # ---- the session being recorded (set by the Session Service) ---------
     def recording_started(self, session_id: str, dut_id: str) -> None:
@@ -96,6 +105,7 @@ class LiveTimelineService:
     def ingest(self, body: bytes) -> dict[str, int]:
         """Accepts json_lines (one object per line) or a JSON array."""
         accepted = rejected = 0
+        outside: set[str] = set()
         for item in self._parse(body):
             try:
                 event = Event.from_dict(item)
@@ -108,10 +118,23 @@ class LiveTimelineService:
                 rejected += 1
                 self.rejected_by_reason[problem] += 1
                 self._report(problem, event)
+                if event.session_id:
+                    outside.add(event.session_id)
                 continue
             self._buffer.add(event)
             accepted += 1
+        self._tell_outside_recording(outside)
         return {"accepted": accepted, "rejected": rejected}
+
+    def _tell_outside_recording(self, session_ids: set[str]) -> None:
+        """Pass on the sessions of events not shown; never fails the ingest."""
+        if not session_ids or self.on_events_outside_recording is None:
+            return
+        try:
+            self.on_events_outside_recording(session_ids)
+        except Exception:
+            # /ingest must answer 200 whatever happens (C-09).
+            log.exception("could not schedule a recount for %s", sorted(session_ids))
 
     def _report(self, problem: str, event: Event) -> None:
         key = (problem, event.session_id, event.dut_id)

@@ -8,6 +8,7 @@ A session is one recording, from Start to Stop:
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
@@ -83,8 +84,8 @@ class SessionRecord(BaseModel):
 
 class Session(SessionRecord):
     """A session as the API returns it: the stored record, plus its DUT (read
-    from wiresploit-dut) and the nodes recording it (kept by the Backend in
-    memory, never stored)."""
+    from wiresploit-dut) and its nodes: the ones sent Start, recording or
+    being tried again (kept by the Backend in memory, never stored)."""
 
     dut: Dut
     nodes: list[SessionNode] = []
@@ -123,3 +124,117 @@ class SessionEvents(BaseModel):
 class StopResult(BaseModel):
     session: Session
     nodes: list[NodeResultOut]
+
+
+# --- Stored sessions (File > Open session) ------------------------------------------
+
+
+class StoredSession(SessionRecord):
+    """GET /sessions: one completed session (stopped, events counted).
+
+    It comes with its DUT; dut is null if its DUT document is gone.
+    """
+
+    dut: Dut | None
+
+
+class SummaryBus(BaseModel):
+    """One bus of a Node in a session summary, with the protocols seen on it."""
+
+    # "" for events recorded without a bus name
+    bus_name: str
+    protocols: list[str]
+
+
+class SummaryNode(BaseModel):
+    """One Node in a session summary, with its buses."""
+
+    node_id: str
+    buses: list[SummaryBus]
+
+
+class SessionSummary(BaseModel):
+    """GET /sessions/{id}/summary: the Nodes and buses that recorded a session.
+
+    Worked out from the session's events, since the Nodes are never stored.
+    bus_errors: events whose decode had an error (psf.error true).
+    """
+
+    session_id: str
+    capture_nodes: list[SummaryNode]
+    bus_errors: int
+
+
+class EventPage(BaseModel):
+    """GET /sessions/{id}/events/page: one page of a session's events.
+
+    The events are in time order. previous / next are cursors for the pages
+    before and after this one; null when there is none. total: how many
+    stored events match (the whole session when not filtered), copies of a
+    resent event included.
+    """
+
+    session_id: str
+    events: list[dict]
+    previous: str | None
+    next: str | None
+    total: int
+
+
+class EventTypeCount(BaseModel):
+    """One event type of a session and how many events it has."""
+
+    event_type: str
+    count: int
+
+
+class EventTypeCounts(BaseModel):
+    """GET /sessions/{id}/event-types: the event types a session has.
+
+    With how many events of each, so the filter offers only what is there.
+    """
+
+    session_id: str
+    event_types: list[EventTypeCount]
+
+
+class DeleteResult(BaseModel):
+    """DELETE /sessions/{id}: the session record is gone, and so are its events."""
+
+    session_id: str
+    deleted_events: int
+
+
+@dataclass(frozen=True)
+class EventFilter:
+    """Which of a session's events a page or a count takes (C-18).
+
+    Attributes:
+        event_types: Only these types; None for all, empty for none.
+        exclude_types: None of these types (the web application's filter:
+            the types turned off).
+    """
+
+    event_types: tuple[str, ...] | None = None
+    exclude_types: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PageRequest:
+    """Which page of a session's events to read (C-17).
+
+    With no position (after, before or is_newest_page) it is the first page.
+
+    Attributes:
+        size: The most events in the page.
+        after: Sort position to continue after (a decoded cursor).
+        before: Sort position to read back from (a decoded cursor).
+        is_newest_page: Read the newest page.
+        event_filter: Which event types to take.
+    """
+
+    size: int
+    after: list | None = None
+    before: list | None = None
+    is_newest_page: bool = False
+    event_filter: EventFilter = field(default_factory=EventFilter)

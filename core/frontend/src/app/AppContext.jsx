@@ -1,6 +1,6 @@
 /**
  * Module: AppContext
- * Purpose: Share capture state, the current session and navigation with every view, so a view
+ * Purpose: Share capture state, the current session, the session tabs and navigation with every view, so a view
  *          needs no props from App and can be added through the registry.
  * Owner: Full Stack team
  */
@@ -15,6 +15,8 @@ export const AppContextProvider = AppContext.Provider
  * @returns {{
  *   capture: ReturnType<typeof import('../features/liveTimeline/hooks/useCapture.js').useCapture>,
  *   session: ReturnType<typeof import('../features/session/hooks/useSession.js').useSession>,
+ *   sessionTabs: ReturnType<typeof import('../features/session/hooks/useSessionTabs.js').useSessionTabs>,
+ *   setIsLiveScrolledUp: (isScrolledUp: boolean) => void,
  *   navigation: { activeViewId: string, showView: (viewId: string) => void,
  *                 showPacket: (packetId: string) => void }
  * }}
