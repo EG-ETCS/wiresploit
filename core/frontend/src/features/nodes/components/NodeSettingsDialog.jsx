@@ -17,7 +17,7 @@ import CapabilitiesTab from './CapabilitiesTab.jsx'
 import NodeSettingsTab from './NodeSettingsTab.jsx'
 import CaptureChannels from './CaptureChannels.jsx'
 import TabBar from '../../../shared/components/TabBar.jsx'
-import { captureProblems } from '../lib/captureConfig.js'
+import { captureProblems, onboardLimits } from '../lib/captureConfig.js'
 import { DESCRIPTION_MAX_CHARS, NODE_ROLES, NODE_STATUS, validateConfig } from '../lib/nodeConfig.js'
 import {
   dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
@@ -357,7 +357,8 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
 
                   {tabId === 'capture' && (
                     <div className="ns-pane">
-                      <CaptureChannels capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked} />
+                      <CaptureChannels capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked}
+                        limits={onboardLimits(node.capabilities)} />
                     </div>
                   )}
 

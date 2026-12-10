@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   allowedRates, captureProblems, defaultCapture, fromApiCapture, groupBuses, placeChannel,
-  recordedWidth, toApiCapture, WIRE_COLORS, CHANNEL_COUNT,
+  recordedWidth, toApiCapture, onboardLimits, fitsWidths, WIRE_COLORS, CHANNEL_COUNT,
 } from './captureConfig.js'
 
 /** POC 1's example: a UART console on ch0-1 and an SPI flash on ch2-3. */
@@ -109,4 +109,31 @@ test('each channel has its probe wire color in resistor code order', () => {
   assert.equal(WIRE_COLORS.length, CHANNEL_COUNT)
   assert.deepEqual(WIRE_COLORS.map((wire) => wire.name),
     ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'blue', 'violet'])
+})
+
+const onboard = (available, detail) => [{ id: 'onboard', kind: 'logic_analyzer', available, capture_supported: true, detail }]
+
+test('onboardLimits with channels [1,2,4] gives those widths', () => {
+  const limits = onboardLimits(onboard(true, { channels: [1, 2, 4] }))
+  assert.deepEqual(limits, { available: true, widths: [1, 2, 4] })
+})
+
+test('onboardLimits reports an unavailable logic analyzer with its reason', () => {
+  const limits = onboardLimits(onboard(false, { channels: [1, 2, 4, 8], reason: 'pi5la not installed' }))
+  assert.equal(limits.available, false)
+  assert.equal(limits.reason, 'pi5la not installed')
+  assert.equal(onboardLimits(onboard(false, {})).reason, 'unavailable')
+})
+
+test('null capabilities keep today\'s behaviour', () => {
+  assert.deepEqual(onboardLimits(null), { available: null, widths: [1, 2, 4, 8] })
+  assert.deepEqual(onboardLimits([]), { available: null, widths: [1, 2, 4, 8] })
+})
+
+test('fitsWidths refuses a capture that needs a width the analyzer lacks', () => {
+  const capture = defaultCapture()
+  assert.equal(fitsWidths(capture, [1, 2, 4]), true)
+  capture.channels[7] = { channel: 7, on: true, name: 'x', protocol: 'raw', type: 'level', bus: 'x' }
+  assert.equal(fitsWidths(capture, [1, 2, 4]), false)
+  assert.equal(fitsWidths(capture, [1, 2, 4, 8]), true)
 })
