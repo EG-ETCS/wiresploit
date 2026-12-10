@@ -212,6 +212,14 @@ class SessionService:
                     "when it connects; start capture once at least one node is ready."
                 )
 
+            reasons = [
+                f"Node {t.node_id} cannot capture: {reason}"
+                for t in targets
+                if (reason := self._nodes.missing_capability(t.node_id))
+            ]
+            if reasons:
+                raise Conflict("; ".join(reasons))
+
             results = await self._send_pending(record, dut, targets)
             if _failed(results):
                 raise NodeCommandFailed(

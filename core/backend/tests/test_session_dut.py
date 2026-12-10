@@ -322,6 +322,50 @@ def test_start_twice_is_harmless(env):
     assert fake.calls("/start") == ["pi-a", "pi-b"]
 
 
+def _store_capabilities(client: TestClient, node_id: str, capabilities: list[dict]) -> None:
+    nodes = client.app.state.session_service._nodes
+    nodes._capabilities[node_id] = (capabilities, "r1")
+
+
+def _onboard(available: bool, reason: str | None = None) -> dict:
+    return {"id": "onboard", "kind": "logic-analyzer", "name": "Onboard", "available": available,
+            "capture_supported": True, "detail": {"reason": reason} if reason else {}}
+
+
+def test_start_refused_when_onboard_unavailable():
+    client, fake, _ = build(nodes="pi5la-01=http://pi5la-01:9000,pi5la-02=http://pi5la-02:9000")
+    session = setup_session(client)
+    _store_capabilities(client, "pi5la-01", [_onboard(True)])
+    _store_capabilities(client, "pi5la-02", [_onboard(False, "/dev/pio0 missing")])
+    fake.requests.clear()
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Node pi5la-02 cannot capture: /dev/pio0 missing"
+    assert fake.requests == []                          # nothing sent to any node
+    assert client.get(f"/sessions/{session['session_id']}").json()["status"] == "configured"
+
+
+def test_start_refused_when_onboard_is_missing_or_has_no_reason():
+    client, fake, _ = build(nodes="pi5la-01=http://pi5la-01:9000,pi5la-02=http://pi5la-02:9000")
+    session = setup_session(client)
+    _store_capabilities(client, "pi5la-01", [])
+    _store_capabilities(client, "pi5la-02", [_onboard(False)])
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Node pi5la-01 cannot capture: no logic analyzer; "
+        "Node pi5la-02 cannot capture: logic analyzer unavailable"
+    )
+
+
+def test_start_allowed_when_capabilities_unknown(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200, response.text
+    assert fake.calls("/start") == ["pi-a", "pi-b"]
+
+
 def test_start_refused_without_configured_nodes():
     client, fake, _ = build(nodes="")
     session = setup_session(client)

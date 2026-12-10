@@ -62,6 +62,21 @@ class NodeService:
         stored = self._capabilities.get(node_id)
         return stored[0] if stored else None
 
+    def missing_capability(self, node_id: str) -> str | None:
+        """Why this Node cannot capture, or None if it can or its capabilities
+        are unknown (an older agent, or nothing reported yet)."""
+        capabilities = self.capabilities(node_id)
+        if capabilities is None:
+            return None
+        onboard = next((c for c in capabilities if c.get("id") == "onboard"), None)
+        if onboard is None:
+            return "no logic analyzer"
+        if onboard.get("available"):
+            return None
+        detail = onboard.get("detail")
+        reason = detail.get("reason") if isinstance(detail, dict) else None
+        return reason or "logic analyzer unavailable"
+
     def is_ready_for(self, node_id: str, session_id: str) -> bool:
         status = self._states.get(node_id)
         return (
