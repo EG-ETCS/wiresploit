@@ -113,6 +113,7 @@ def build(config, port):
             token,
             local_address(core_url, port),
             utc_now,
+            get_capabilities=lambda: agent.capabilities,
         )
         agent.on_change = reporter.notify
         source = "CORE_URL" if config.get("CORE_URL") else "FLUENT_BIT_URL's host"
