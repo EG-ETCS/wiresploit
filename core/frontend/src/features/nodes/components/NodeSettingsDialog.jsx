@@ -13,6 +13,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import NodeDialog from './NodeDialog.jsx'
+import CapabilitiesTab from './CapabilitiesTab.jsx'
 import NodeSettingsTab from './NodeSettingsTab.jsx'
 import CaptureChannels from './CaptureChannels.jsx'
 import TabBar from '../../../shared/components/TabBar.jsx'
@@ -26,6 +27,7 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'settings', label: 'Settings' },
   { id: 'capture', label: 'Capture' },
+  { id: 'capabilities', label: 'Capabilities' },
 ]
 const ROLE_LABELS = { [NODE_ROLES.CAPTURE]: 'Capture', [NODE_ROLES.SNAPSHOT]: 'Snapshot' }
 const EMPTY_TEXT = "No Nodes have reported to this Core yet. Set CORE_URL and NODE_TOKEN in each Pi's node.conf."
@@ -358,6 +360,8 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
                       <CaptureChannels capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked} />
                     </div>
                   )}
+
+                  {tabId === 'capabilities' && <CapabilitiesTab node={node} />}
                 </>
               )}
             </>
