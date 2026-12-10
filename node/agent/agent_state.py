@@ -112,7 +112,9 @@ class NodeAgent:
         node_id: This Node's name (``NODE_NAME``).
         captures_dir: Where session folders are created.
         runner: A ``CaptureRunner``. Its ``on_exit`` is set to this agent.
-        capabilities: The ``capture`` block of ``GET /node``.
+        capabilities: The capability records (``capabilities.scan``); the
+            onboard record's ``detail`` is the ``capture`` block of
+            ``GET /node``. ``set_capabilities`` replaces them.
         on_change: Called with no arguments after every state change; the
             status reporter uses it to send a status at once.
     """
@@ -124,7 +126,8 @@ class NodeAgent:
         self.captures_dir = captures_dir
         self.runner = runner
         self.runner.on_exit = self._capture_exited
-        self.capabilities = capabilities or {}
+        self.capabilities = list(capabilities or [])
+        self.capabilities_rev = None
         self.on_change = on_change
         self.session = None
         self.last_error = None
@@ -170,17 +173,33 @@ class NodeAgent:
             full: False for a caller without the token: identity and state only.
         """
         with self._lock:
+            onboard = self._onboard()
             info = {
                 "node_id": self.node_id,
                 "kind": AGENT_KIND,
-                "functions": ["capture"],
+                "functions": ["capture"] if onboard else [],
                 "state": self.state,
             }
             if full:
                 info["version"] = AGENT_VERSION
                 info["session_id"] = self.session.session_id if self.session else None
-                info["capture"] = dict(self.capabilities)
+                info["capture"] = dict((onboard or {}).get("detail", {}))
+                info["capabilities"] = list(self.capabilities)
+                info["capabilities_rev"] = self.capabilities_rev
             return info
+
+    def _onboard(self):
+        """The onboard analyzer's record when it is available, else None."""
+        for record in self.capabilities:
+            if record.get("id") == "onboard":
+                return record if record.get("available") else None
+        return None
+
+    def set_capabilities(self, records, rev):
+        """Replace the capability records (called by the watcher)."""
+        with self._lock:
+            self.capabilities = list(records)
+            self.capabilities_rev = rev
 
     def capture_block(self, session):
         """The ``capture`` part of a session or status body."""
@@ -249,6 +268,7 @@ class NodeAgent:
                 "capture": capture,
                 "actions": {"state": "idle", "action_id": None},
                 "last_error": self.last_error,
+                "capabilities_rev": self.capabilities_rev,
             }
 
     # ------------------------------------------------------------ orders

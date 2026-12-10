@@ -14,11 +14,22 @@ Each record is ``{"id", "kind", "name", "available", "capture_supported",
 "detail"}``. ``kind`` is one of ``logic_analyzer``, ``network``,
 ``bluetooth``, ``serial``, ``spi``, ``i2c`` or ``usb``. ``compute_rev`` gives
 a short hash of the record list, so a watcher can tell when it changed.
+``CapabilityWatcher`` polls ``scan`` in a thread and reports each change.
 """
 
+import fcntl
 import hashlib
 import json
+import logging
 import os
+import socket
+import struct
+import threading
+
+LOG = logging.getLogger("node_agent.capabilities")
+
+CAPS_POLL_S = 2.0
+SIOCGIFADDR = 0x8915
 
 ONBOARD_BASE_GPIO = 2
 SERIAL_PREFIXES = ("ttyUSB", "ttyACM", "ttyAMA")
@@ -253,3 +264,86 @@ def compute_rev(records):
     """Return the first 12 hex digits of the SHA-256 of the records."""
     text = json.dumps(records, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def interface_for_ip(ip):
+    """Return the name of the interface that holds an IPv4 address.
+
+    Args:
+        ip: A dotted IPv4 address.
+
+    Returns:
+        The interface name, or None when no interface has it or the lookup
+        fails.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            for _, name in socket.if_nameindex():
+                request = struct.pack("256s", name.encode()[:15])
+                try:
+                    answer = fcntl.ioctl(sock.fileno(), SIOCGIFADDR, request)
+                except OSError:
+                    continue
+                if socket.inet_ntoa(answer[20:24]) == ip:
+                    return name
+    except OSError:
+        return None
+    return None
+
+
+class CapabilityWatcher:
+    """Polls a scan function and calls back when the revision changes.
+
+    Args:
+        scan_fn: Returns ``(records, rev)``; usually ``scan`` with its
+            folders bound.
+        on_change: Called with ``(records, rev)`` for the first scan and for
+            every later change.
+        poll_s: Seconds between scans.
+    """
+
+    def __init__(self, scan_fn, on_change, poll_s=CAPS_POLL_S):
+        self.scan_fn = scan_fn
+        self.on_change = on_change
+        self.poll_s = poll_s
+        self._rev = None
+        self._stop = threading.Event()
+        self._thread = None
+
+    def scan_now(self):
+        """Scan once.
+
+        Returns:
+            True when the revision changed and ``on_change`` was called. A
+            failed scan keeps the last result and returns False.
+        """
+        try:
+            records, rev = self.scan_fn()
+        except OSError as exc:
+            LOG.warning("capability scan failed: %s", exc)
+            return False
+        if rev == self._rev:
+            return False
+        self._rev = rev
+        self.on_change(records, rev)
+        return True
+
+    def start(self):
+        """Start the polling thread."""
+        self._thread = threading.Thread(
+            target=self._run, name="capability-watcher", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self, timeout=5.0):
+        """Stop the thread and wait for it."""
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def _run(self):
+        while not self._stop.wait(self.poll_s):
+            try:
+                self.scan_now()
+            except Exception:  # keep watching whatever a callback raises
+                LOG.exception("capability watcher step failed")

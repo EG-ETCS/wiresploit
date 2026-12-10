@@ -25,10 +25,12 @@ page's captures at the same time: both need /dev/pio0.
 """
 
 import argparse
+import functools
 import json
 import logging
 import os
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 LOG = logging.getLogger("node_agent")
@@ -72,32 +74,29 @@ def parse_args(argv, config):
 
 
 def build(config, port):
-    """Build the agent, its API and its status reporter.
+    """Build the agent, its API, its status reporter and capability watcher.
 
     Args:
         config: The loaded ``NodeConfig``.
         port: The port the API listens on, sent to Core as ``address``.
 
     Returns:
-        ``(app, agent, reporter)``. ``reporter`` is None when ``CORE_URL`` or
-        ``NODE_TOKEN`` is empty.
+        ``(app, agent, reporter, watcher)``. ``reporter`` is None when
+        ``CORE_URL`` or ``NODE_TOKEN`` is empty. The caller runs
+        ``watcher.scan_now()`` and ``watcher.start()``.
     """
     sys.path.insert(0, HERE)
     import agent_api
     from agent_state import NodeAgent, utc_now
+    from capabilities import CapabilityWatcher, interface_for_ip, scan
     from capture_runner import CaptureRunner, load_args_module
     from status_reporter import StatusReporter, core_url_from, local_address, status_url
 
     args_module = load_args_module(config.root)
     runner = CaptureRunner(config.get_pi5la_bin(), args_module.capture_command)
-    capabilities = {
-        "channels": list(args_module.VALID_CHANNELS),
-        "base_gpio": 2,
-        "max_rate": f"{int(args_module.PIO_CLOCK_HZ / 1e6)}M",
-    }
     captures_dir = config.get_path("CAPTURES_DIR")
     os.makedirs(captures_dir, exist_ok=True)
-    agent = NodeAgent(config.get("NODE_NAME"), captures_dir, runner, capabilities)
+    agent = NodeAgent(config.get("NODE_NAME"), captures_dir, runner)
 
     token = config.get("NODE_TOKEN")
     core_url = core_url_from(
@@ -122,7 +121,27 @@ def build(config, port):
             "no Core address (CORE_URL, or FLUENT_BIT_URL's host) or no NODE_TOKEN: "
             "no status is sent to Core"
         )
-    return agent_api.create_app(agent, token), agent, reporter
+    uplink = None
+    if core_url:
+        address = urllib.parse.urlsplit(local_address(core_url, port)).hostname
+        uplink = interface_for_ip(address)
+    scan_fn = functools.partial(
+        scan,
+        sys_root=config.get("SYS_ROOT") or "/sys",
+        dev_root=config.get("DEV_ROOT") or "/dev",
+        pi5la_bin=config.get_pi5la_bin(),
+        channels=list(args_module.VALID_CHANNELS),
+        max_rate=f"{int(args_module.PIO_CLOCK_HZ / 1e6)}M",
+        uplink_ifname=uplink,
+    )
+
+    def on_capabilities(records, rev):
+        agent.set_capabilities(records, rev)
+        if reporter is not None:
+            reporter.notify()
+
+    watcher = CapabilityWatcher(scan_fn, on_capabilities)
+    return agent_api.create_app(agent, token), agent, reporter, watcher
 
 
 def main(argv=None):
@@ -131,7 +150,7 @@ def main(argv=None):
     node_config = _import_node_config()
     config = node_config.load_config(HERE)
     args = parse_args(argv, config)
-    app, agent, reporter = build(config, args.port)
+    app, agent, reporter, watcher = build(config, args.port)
     if args.print_openapi:
         json.dump(app.openapi(), sys.stdout, indent=2)
         sys.stdout.write("\n")
@@ -139,12 +158,15 @@ def main(argv=None):
 
     import uvicorn
 
+    watcher.scan_now()  # before the reporter, so its first send has the list
+    watcher.start()
     if reporter is not None:
         reporter.start()
     try:
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     finally:
         agent.shutdown()
+        watcher.stop()
         if reporter is not None:
             reporter.stop()
     return 0

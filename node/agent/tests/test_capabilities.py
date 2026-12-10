@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -213,6 +214,41 @@ class CapabilitiesTest(unittest.TestCase):
         make_usb(self.tree, "usb1/1-1.4", "dead", "beef", product="Other")
         _, third = self.scan()
         self.assertNotEqual(first, third)
+
+
+class WatcherTests(unittest.TestCase):
+    """The polling watcher calls back only when the revision changes."""
+
+    def test_watcher_fires_on_change_only(self):
+        results = iter([([1], "a"), ([1], "a"), ([2], "b")])
+        calls = []
+        watcher = capabilities.CapabilityWatcher(
+            lambda: next(results), lambda recs, rev: calls.append(rev)
+        )
+        self.assertTrue(watcher.scan_now())
+        self.assertFalse(watcher.scan_now())
+        self.assertTrue(watcher.scan_now())
+        self.assertEqual(calls, ["a", "b"])
+
+    def test_watcher_keeps_last_on_error(self):
+        calls = []
+
+        def broken():
+            raise OSError("sys gone")
+
+        watcher = capabilities.CapabilityWatcher(
+            broken, lambda recs, rev: calls.append(rev), poll_s=0.01
+        )
+        self.assertFalse(watcher.scan_now())
+        watcher.start()
+        threading.Event().wait(0.1)
+        self.assertTrue(watcher._thread.is_alive())
+        watcher.stop()
+        self.assertEqual(calls, [])
+        self.assertFalse(watcher._thread.is_alive())
+
+    def test_interface_for_ip_unknown_is_none(self):
+        self.assertIsNone(capabilities.interface_for_ip("203.0.113.77"))
 
 
 if __name__ == "__main__":
