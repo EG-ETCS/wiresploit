@@ -8,7 +8,7 @@ Save this as `core/backend/.env`.
 WIRESPLOIT_NODES="repi=http://repi:8701,mopi=http://mopi:8701"
 ES_URL=http://100.95.111.97:9200
 WIRESPLOIT_NODE_TOKEN=wvjGFsMsVZnFwlVGsdaetn148gpHNAWCM0x2JgwDZvo
-ES_API_KEY=U3BGMFg2SUJ5MVJtMDItSnUwUTE6ZU1ScHZ1VTNJRFQyVEhWdVNsMWdCUQ==
+ES_API_KEY=<your-elasticsearch-api-key>
 ```
 
 Keep this README within the team. Compose uses its bundled Elasticsearch. `ES_URL` and `ES_API_KEY` apply when running Core outside Compose.
