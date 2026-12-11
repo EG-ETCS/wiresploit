@@ -55,3 +55,8 @@ NODE_TOKEN=
 # Where the agent listens. Core reaches it on this port.
 AGENT_HOST=0.0.0.0
 AGENT_PORT=8701
+
+# Folders the capability scan reads. For development and tests only: point
+# them at a fake tree. Empty means /sys and /dev.
+SYS_ROOT=
+DEV_ROOT=

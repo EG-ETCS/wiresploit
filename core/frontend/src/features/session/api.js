@@ -56,8 +56,13 @@ async function request(method, path, body) {
   return data
 }
 
-/** @returns {Promise<object[]>} Saved DUTs, newest first. A saved DUT cannot be edited. */
-export const listDuts = () => request('GET', '/duts')
+/**
+ * Saved DUTs, newest first. A saved DUT cannot be edited.
+ * @param {number} [limit] The most to fetch; every DUT stays stored.
+ * @returns {Promise<object[]>}
+ */
+export const listDuts = (limit) =>
+  request('GET', limit ? `/duts?limit=${encodeURIComponent(limit)}` : '/duts')
 
 /** @param {{name: string, model: string|null, voltage_v: number, notes: string|null}} dut */
 export const createDut = (dut) => request('POST', '/duts', dut)
@@ -82,3 +87,29 @@ export const startSession = (sessionId) =>
 /** @returns {Promise<{session: object, nodes: {node_id: string, ok: boolean, error: string|null}[]}>} */
 export const stopSession = (sessionId) =>
   request('POST', `/sessions/${encodeURIComponent(sessionId)}/stop`)
+
+// --- Stored sessions (File > Open session) ---------------------------------
+
+/**
+ * Completed sessions in the database (stopped, packets counted), newest
+ * first, each with its DUT (null if the DUT record is gone).
+ * @returns {Promise<object[]>}
+ */
+export const listStoredSessions = () => request('GET', '/sessions')
+
+/**
+ * The Nodes and buses that recorded a session, and its bus errors, worked
+ * out from its packets.
+ * @returns {Promise<{session_id: string, bus_errors: number,
+ *   capture_nodes: {node_id: string, buses: {bus_name: string, protocols: string[]}[]}[]}>}
+ */
+export const readSessionSummary = (sessionId) =>
+  request('GET', `/sessions/${encodeURIComponent(sessionId)}/summary`)
+
+/**
+ * Delete a completed session and all its packets from the database, for
+ * good. Its DUT is kept. 409 while it is recording, set up or being counted.
+ * @returns {Promise<{session_id: string, deleted_events: number}>}
+ */
+export const deleteSession = (sessionId) =>
+  request('DELETE', `/sessions/${encodeURIComponent(sessionId)}`)

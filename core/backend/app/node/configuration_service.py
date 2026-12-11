@@ -180,6 +180,8 @@ class NodeConfigurationService:
                 link=str(info.get("link") or record.link),
                 firmware=str(info.get("firmware") or record.firmware),
                 role=record.role, task=info.get("task"), config=self._config_for(record),
+                capabilities=self._sessions.capabilities(target.node_id),
+                capabilities_rev=self._sessions.capabilities_rev(target.node_id),
             )
 
         return list(await asyncio.gather(*(one(target) for target in targets)))

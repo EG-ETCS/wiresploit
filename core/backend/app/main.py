@@ -83,10 +83,17 @@ async def lifespan(app: FastAPI):
         # flushes every 1 s; Elasticsearch makes them searchable ~1 s later).
         count_after_s=STOP_GRACE_S + 2.0,
     )
-    # Sends the saved session to nodes that connect later (see SessionService.sync).
+    # Late events of a stopped session: its event_count is counted again (C-21).
+    app.state.live_timeline.on_events_outside_recording = (
+        app.state.session_service.schedule_recount
+    )
+    # Retries Nodes not recording the open session, stops Nodes still recording
+    # an ended one, counts stopped sessions and keeps their counts correct
+    # (see SessionService.run_sync).
     sync_task = asyncio.create_task(app.state.session_service.run_sync(settings.session_sync_s))
     yield
     sync_task.cancel()
+    app.state.session_service.cancel_scheduled_recount()
     await node_client.close()
     await store.close()
     await app.state.live_timeline.stop()

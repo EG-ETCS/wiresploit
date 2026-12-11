@@ -6,10 +6,11 @@
  *          logic analyzer app (prototype: docs/proposals/node-channel-config/).
  * Owner: Full Stack team
  */
+import { useState } from 'react'
 import { LANES } from '../../../shared/theme/lanes.js'
 import {
   BASE_GPIO, OPTION_FIELDS, PROTOCOL_LABELS, TYPES, WIRE_COLORS, allowedRates, busOptions,
-  groupBuses, placeChannel, recordedWidth,
+  fitsWidths, groupBuses, placeChannel, recordedWidth,
 } from '../lib/captureConfig.js'
 
 function readable(value) {
@@ -33,8 +34,12 @@ function LaneMark({ protocol }) {
  * @param {object} props.capture The capture state (lib/captureConfig.js).
  * @param {(capture: object) => void} props.onChange
  * @param {boolean} props.disabled True while a session is running.
+ * @param {{available: boolean|null, reason?: string, widths: number[]}} [props.limits] The logic analyzer's limits (onboardLimits).
  */
-export default function CaptureChannels({ capture, onChange, disabled = false }) {
+export default function CaptureChannels({ capture, onChange, disabled = false, limits = { available: null, widths: [1, 2, 4, 8] } }) {
+  const [note, setNote] = useState('')
+  const missing = limits.available === false
+  disabled = disabled || missing
   const width = recordedWidth(capture.channels)
   const rates = allowedRates(width || 1)
   const buses = groupBuses(capture)
@@ -51,11 +56,20 @@ export default function CaptureChannels({ capture, onChange, disabled = false })
   // A channel that is turned on, or given a protocol, joins the bus of that
   // protocol that still lacks a wire (placeChannel), so SPI and I2C wires on
   // several channels form one decoder without typing bus names.
-  const toggle = (entry) => setChannel(entry.channel, entry.on ? { on: false } : {
-    on: true,
-    name: entry.name || `ch${entry.channel}`,
-    ...placeChannel(capture, entry.channel, entry.protocol),
-  })
+  const toggle = (entry) => {
+    if (entry.on) { setNote(''); return setChannel(entry.channel, { on: false }) }
+    const channels = capture.channels.map((other) => other.channel === entry.channel ? { ...other, on: true } : other)
+    if (!fitsWidths({ ...capture, channels }, limits.widths)) {
+      setNote(`This Node's logic analyzer records up to ${Math.max(...limits.widths)} channels.`)
+      return undefined
+    }
+    setNote('')
+    return setChannel(entry.channel, {
+      on: true,
+      name: entry.name || `ch${entry.channel}`,
+      ...placeChannel(capture, entry.channel, entry.protocol),
+    })
+  }
   const setOption = (bus, key, value) => onChange({
     ...capture,
     options: { ...capture.options, [bus.name]: { ...busOptions(capture, bus), [key]: value } },
@@ -63,6 +77,7 @@ export default function CaptureChannels({ capture, onChange, disabled = false })
 
   return (
     <div className="capture-channels">
+      {missing && <p className="field-error" role="status">No logic analyzer on this Node: {limits.reason || 'unavailable'}</p>}
       <h4 className="node-section-title">Channels</h4>
       <p className="hint">Turn on the channels you wired. GPIO = channel + {BASE_GPIO}. Colors follow the probe wire code: ch0 black, ch1 brown, ch2 red, ch3 orange, ch4 yellow, ch5 green, ch6 blue, ch7 violet. Pi GPIO is 3.3 V only: connect a DUT through the 74LVC245 buffer.</p>
       <div className="channel-grid" role="group" aria-label="Turn channels on or off">
@@ -81,6 +96,7 @@ export default function CaptureChannels({ capture, onChange, disabled = false })
         ))}
       </div>
 
+      {note && <p className="field-error" role="status">{note}</p>}
       {width === 0 ? <p className="hint">No channel is on.</p> : (
         <div className="channel-table" role="table" aria-label="Channels that are on">
           <div className="channel-row is-head" role="row">

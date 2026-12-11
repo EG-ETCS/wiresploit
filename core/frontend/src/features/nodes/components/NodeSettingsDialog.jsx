@@ -13,10 +13,11 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import NodeDialog from './NodeDialog.jsx'
+import CapabilitiesTab from './CapabilitiesTab.jsx'
 import NodeSettingsTab from './NodeSettingsTab.jsx'
 import CaptureChannels from './CaptureChannels.jsx'
 import TabBar from '../../../shared/components/TabBar.jsx'
-import { captureProblems } from '../lib/captureConfig.js'
+import { captureProblems, onboardLimits } from '../lib/captureConfig.js'
 import { DESCRIPTION_MAX_CHARS, NODE_ROLES, NODE_STATUS, validateConfig } from '../lib/nodeConfig.js'
 import {
   dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
@@ -26,6 +27,7 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'settings', label: 'Settings' },
   { id: 'capture', label: 'Capture' },
+  { id: 'capabilities', label: 'Capabilities' },
 ]
 const ROLE_LABELS = { [NODE_ROLES.CAPTURE]: 'Capture', [NODE_ROLES.SNAPSHOT]: 'Snapshot' }
 const EMPTY_TEXT = "No Nodes have reported to this Core yet. Set CORE_URL and NODE_TOKEN in each Pi's node.conf."
@@ -355,9 +357,12 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
 
                   {tabId === 'capture' && (
                     <div className="ns-pane">
-                      <CaptureChannels capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked} />
+                      <CaptureChannels key={node.id} capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked}
+                        limits={onboardLimits(node.capabilities)} />
                     </div>
                   )}
+
+                  {tabId === 'capabilities' && <CapabilitiesTab node={node} />}
                 </>
               )}
             </>

@@ -253,17 +253,17 @@ def test_a_new_setup_replaces_the_one_on_the_agents(env):
     assert first["session_id"] != second["session_id"]
 
 
-def test_a_node_that_cannot_start_rolls_the_others_back(env):
+def test_a_node_that_cannot_start_does_not_stop_the_others(env):
     client, agents, runners, tmp = env
     runners["pi-b"].pi5la_bin = failing_pi5la(tmp)
     session = confirm(client)
     response = client.post(f"/sessions/{session['session_id']}/start")
-    assert response.status_code == 502 and response.json()["stage"] == "start"
-    failed = {n["node_id"]: n for n in response.json()["nodes"]}
-    assert "cannot open /dev/pio0" in failed["pi-b"]["error"]
-    # All or none: pi-a was stopped again, and its session stays open.
-    assert agents["pi-a"].state == "Ready"
-    assert states(client) == {"pi-a": "ready", "pi-b": "error"}
+    assert response.status_code == 200 and response.json()["status"] == "running"
+    nodes = {n["node_id"]: n for n in client.get("/sessions/current").json()["nodes"]}
+    assert "cannot open /dev/pio0" in nodes["pi-b"]["error"]
+    # One Node's failure is its own (C-20): pi-a keeps recording.
+    assert agents["pi-a"].state == "Running"
+    assert states(client) == {"pi-a": "recording", "pi-b": "error"}
 
 
 def test_an_order_without_the_token_is_refused(env):
@@ -282,3 +282,71 @@ def test_an_order_without_the_token_is_refused(env):
         asyncio.run(open_without_token())
     assert caught.value.status == 401
     assert agents["pi-a"].state == "Online"
+
+
+# --- Capabilities (the Node sends the list; Core stores it and echoes the rev) ---
+
+CAPS = [{"id": "usb-1", "kind": "usb", "name": "Adapter", "available": True,
+         "capture_supported": False, "detail": "1-1"}]
+
+
+def put_status(client, node_id, **extra):
+    body = {"node_id": node_id, "state": "Online", **extra}
+    return client.put(f"/api/v1/nodes/{node_id}/status", json=body,
+                      headers={"Authorization": f"Bearer {TOKEN}"})
+
+
+def node_entry(client, node_id):
+    nodes = client.get("/sessions/current").json()["nodes"]
+    return next(n for n in nodes if n["node_id"] == node_id)
+
+
+def test_status_with_list_is_stored(env):
+    client, *_ = env
+    response = put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    assert response.status_code == 200
+    assert response.json()["capabilities_rev"] == "r1"
+    entry = node_entry(client, "pi-a")
+    assert entry["capabilities"] == CAPS and entry["capabilities_rev"] == "r1"
+
+
+def test_rev_only_keeps_list(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    response = put_status(client, "pi-a", capabilities_rev="r1")
+    assert response.json()["capabilities_rev"] == "r1"
+    assert node_entry(client, "pi-a")["capabilities"] == CAPS
+
+
+def test_rev_only_without_list_keeps_none(env):
+    client, *_ = env
+    response = put_status(client, "pi-a", capabilities_rev="r1")
+    assert response.json()["capabilities_rev"] is None
+    entry = node_entry(client, "pi-a")
+    assert entry["capabilities"] is None and entry["capabilities_rev"] is None
+
+
+def test_state_change_keeps_capabilities(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    confirm(client)
+    entry = node_entry(client, "pi-a")
+    assert entry["state"] == "ready"
+    assert entry["capabilities"] == CAPS and entry["capabilities_rev"] == "r1"
+
+
+def test_bad_capabilities_are_ignored(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    response = put_status(client, "pi-a", capabilities="nope", capabilities_rev="r2")
+    assert response.status_code == 200 and response.json()["capabilities_rev"] == "r1"
+
+
+def test_node_list_carries_capabilities_and_rev(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=CAPS, capabilities_rev="r1")
+    nodes = {n["node_id"]: n for n in client.get("/nodes").json()["nodes"]}
+    assert nodes["pi-a"]["capabilities"] == CAPS
+    assert nodes["pi-a"]["capabilities_rev"] == "r1"
+    assert nodes["pi-b"]["capabilities"] is None
+    assert nodes["pi-b"]["capabilities_rev"] is None

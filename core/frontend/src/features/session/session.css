@@ -86,3 +86,51 @@
 @media (prefers-reduced-motion: reduce) {
   .session-chip-glow { animation: none; }
 }
+
+/* Session tabs along the bottom of the Live timeline */
+.session-tabstrip { flex: none; border-top: 1px solid var(--border-soft); }
+.session-tabstrip .tabbar { border-bottom: none; padding-top: 6px; padding-bottom: 6px; }
+.session-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex: none; }
+.session-tab-dot.is-live { background: var(--signal); }
+
+/* File > Open session: the list on the left, the selected session on the right */
+.modal.open-session-dialog { max-width: 1080px; }
+.open-session-body {
+  display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px;
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-soft);
+}
+.open-session-list { max-height: 58vh; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-md); }
+.open-session-table thead { position: sticky; top: 0; z-index: 1; }
+.open-session-table td { vertical-align: top; }
+.open-session-table .hint { margin-top: 2px; }
+.open-session-table td.mono { white-space: nowrap; }
+.open-session-name { color: var(--text); font-weight: 600; }
+.open-session-actions { white-space: nowrap; text-align: right; }
+.open-session-actions .btn { padding: 4px 10px; font-size: 12px; }
+.open-session-actions .btn + .btn { margin-left: 6px; }
+.open-session-error { margin: 0; padding: 16px; }
+.open-session-details {
+  max-height: 58vh; overflow: auto; padding: 12px 14px;
+  background: var(--bg2); border: 1px solid var(--border-soft); border-radius: var(--radius-md);
+}
+.open-session-details-title { margin: 0; font-size: var(--text-lg); color: var(--text); word-break: break-word; }
+.open-session-details .kv-grid { display: block; margin: 10px 0 0; }
+.open-session-row { display: grid; grid-template-columns: 112px 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border-soft); }
+.open-session-row:last-child { border-bottom: none; }
+.open-session-row dd { word-break: break-word; }
+.open-session-nodes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.open-session-node-id { color: var(--text); }
+.open-session-inline-error { color: var(--signal); font-family: var(--sans); }
+.open-session-footer { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.open-session-totals { margin: 0 auto 0 0; font-family: var(--mono); }
+
+/* Delete confirmation, over the dialog */
+.open-session-confirm-backdrop { z-index: 110; align-items: center; }
+.modal.open-session-confirm { max-width: 440px; }
+.open-session-confirm-title { margin: 0; font-family: var(--font-display); font-size: var(--text-xl); color: var(--text); }
+.open-session-confirm-text { margin: 10px 0 0; color: var(--text-dim); line-height: 1.55; word-break: break-word; }
+.open-session-confirm-text b { color: var(--text); }
+
+@media (max-width: 860px) {
+  .open-session-body { grid-template-columns: 1fr; }
+}

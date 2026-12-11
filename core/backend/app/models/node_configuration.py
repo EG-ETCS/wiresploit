@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -140,6 +140,8 @@ class NodeConfigurationResponse(BaseModel):
     role: NodeRole = NodeRole.NONE
     task: str | None = None
     config: NodeConfig
+    capabilities: list[dict[str, Any]] | None = None
+    capabilities_rev: str | None = None
 
 
 class NodeConfigurationList(BaseModel):

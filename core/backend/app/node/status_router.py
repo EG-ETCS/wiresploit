@@ -55,4 +55,8 @@ async def node_status(
     }:
         raise HTTPException(400, "the first status from a Node must carry its address")
     recorded = nodes.record_status(node_id, status)
-    return {"node_id": node_id, "state": recorded.state.value}
+    return {
+        "node_id": node_id,
+        "state": recorded.state.value,
+        "capabilities_rev": recorded.capabilities_rev,
+    }

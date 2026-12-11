@@ -689,3 +689,36 @@ say something new: add a new one that replaces it, and mark the old one
   sees only the Nodes whose `CORE_URL` points at it, and the Node's name has
   one source: `NODE_NAME` in its `node.conf`.
 - **Date:** 2026-12-08.
+
+### D-38. Nodes detect their capabilities and report them to Core
+
+- **Decision:** each Node agent scans the hardware attached to it and reports
+  the result to Core.
+    - Detection is universal. The agent reads the Linux device classes in
+      `/sys` (`net`, `bluetooth`, `tty`, `spi_master`), the I2C adapters in
+      `/sys/bus/i2c/devices`, and adds each USB device no class claims, by
+      name only. I2C is read from the bus folder because
+      `/sys/class/i2c-adapter` does not exist on Raspberry Pi OS Trixie. There is no device
+      table, so an Ubertooth or a UART cable shows up without a code change.
+    - The onboard logic analyzer is available when the `pi5la` binary exists
+      and `/dev/pio0` is present. Its record has `id: onboard`.
+    - A thread polls every 2 s, using only the standard library. The folders
+      it reads are `SYS_ROOT` and `DEV_ROOT` (default `/sys` and `/dev`), so
+      tests and the dev setup scan a fake tree.
+    - `capabilities_rev` is the first 12 hex digits of the sha256 of the
+      canonical record list. Every status carries the rev. The full list goes
+      with `reason: start` and whenever the rev in Core's last 2xx reply
+      differs from the current one.
+    - Core keeps the list in memory and echoes the rev in the status reply.
+      After a restart it answers `null` and gets the list again.
+    - Core refuses Start with 409 when the onboard analyzer is unavailable, or
+      when a reported list has no onboard record ("no logic analyzer"). A Node
+      whose capabilities are not known yet is never blocked.
+    - The web application shows capabilities only in the Capabilities tab of
+      the Node dialog. The Capture tab limits its channel widths to what the
+      onboard record reports.
+- **Why:** Core needs to know what each Node can do (Ubertooth, UART cables,
+  network) to show it, to limit the capture settings and to refuse a start
+  that cannot work. `pyudev` and udev rules were rejected: the agent needs a
+  full scan at start anyway, and both add a dependency or a deploy step.
+- **Date:** 2026-12-10.

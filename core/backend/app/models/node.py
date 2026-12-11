@@ -53,3 +53,5 @@ class NodeStatus(BaseModel):
     state: NodeState
     session_id: str | None = None
     error: str | None = None
+    capabilities: list[dict[str, Any]] | None = None
+    capabilities_rev: str | None = None

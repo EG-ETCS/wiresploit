@@ -13,8 +13,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.database import ElasticsearchStore
-from app.errors import register_error_handlers
+from app.errors import Conflict, register_error_handlers
 from app.models.dut import Dut
+from app.models.session import EventFilter
 from app.node.client import NodeClient
 from app.node.directory import EnvNodeDirectory
 from app.node.service import NodeService
@@ -127,6 +128,24 @@ def test_dut_id_is_made_by_the_core_and_saved(env):
     assert [d["dut_id"] for d in client.get("/duts").json()] == [dut["dut_id"]]
 
 
+def test_the_dut_list_can_be_limited_to_the_newest(env):
+    client, _, duts = env
+    created = []
+    for number in range(7):
+        dut = client.post("/duts", json={**DUT, "name": f"DUT {number}"}).json()
+        created.append(dut["dut_id"])
+        # one second apart, so "newest" is not decided by equal times
+        record = duts.items[dut["dut_id"]]
+        later = record.updated_at + timedelta(seconds=number)
+        duts.items[dut["dut_id"]] = record.model_copy(update={"updated_at": later})
+
+    newest = [d["dut_id"] for d in client.get("/duts?limit=5").json()]
+    assert newest == created[::-1][:5]
+    # every DUT stays stored
+    assert len(client.get("/duts").json()) == 7
+    assert client.get("/duts?limit=0").status_code == 422
+
+
 @pytest.mark.parametrize("voltage", [1.8, 2.5, 3.3, 5, 5.0])
 def test_voltage_accepted_inside_range(env, voltage):
     client, _, _ = env
@@ -216,7 +235,8 @@ def test_current_session(env):
     current = client.get("/sessions/current").json()
     assert current["session"]["session_id"] == session["session_id"]
     ready = [n for n in current["nodes"] if n["node_id"] == "pi-a"][0]
-    assert ready == {"node_id": "pi-a", "state": "ready", "session_id": session["session_id"], "error": None}
+    assert ready == {"node_id": "pi-a", "state": "ready", "session_id": session["session_id"], "error": None,
+                     "capabilities": None, "capabilities_rev": None}
 
 
 def test_node_refusing_at_confirm_shows_error_but_setup_is_saved(env):
@@ -287,17 +307,18 @@ def test_start_retries_a_node_that_failed_at_confirm(env):
     assert fake.calls("/start") == ["pi-a", "pi-b"]
 
 
-def test_start_refused_while_a_node_still_refuses(env):
+def test_a_node_refusing_the_session_does_not_hold_the_others_back(env):
     client, fake, _ = env
     fake.refuse[("pi-b", "/session")] = (422, {"detail": "voltage outside 1.8-5 V"})
     session = setup_session(client)
     response = client.post(f"/sessions/{session['session_id']}/start")
-    assert response.status_code == 502
-    error = response.json()
-    assert error["stage"] == "session"
-    assert {"node_id": "pi-b", "ok": False, "error": "refused: HTTP 422 voltage outside 1.8-5 V"} in error["nodes"]
-    assert fake.calls("/start") == []
-    assert client.get(f"/sessions/{session['session_id']}").json()["status"] == "configured"
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "running"
+    # pi-b is not ready: not started
+    assert fake.calls("/start") == ["pi-a"]
+    nodes = {n["node_id"]: n for n in client.get("/sessions/current").json()["nodes"]}
+    assert nodes["pi-a"]["state"] == "recording"
+    assert nodes["pi-b"]["state"] == "error" and "voltage" in nodes["pi-b"]["error"]
 
 
 def test_start_sends_to_a_node_configured_after_confirm(env):
@@ -321,6 +342,60 @@ def test_start_twice_is_harmless(env):
     assert fake.calls("/start") == ["pi-a", "pi-b"]
 
 
+def _store_capabilities(client: TestClient, node_id: str, capabilities: list[dict]) -> None:
+    nodes = client.app.state.session_service._nodes
+    nodes._capabilities[node_id] = (capabilities, "r1")
+
+
+def _onboard(available: bool, reason: str | None = None) -> dict:
+    return {"id": "onboard", "kind": "logic_analyzer", "name": "Onboard", "available": available,
+            "capture_supported": True, "detail": {"reason": reason} if reason else {}}
+
+
+def test_start_refused_when_onboard_unavailable():
+    client, fake, _ = build(nodes="pi5la-01=http://pi5la-01:9000,pi5la-02=http://pi5la-02:9000")
+    session = setup_session(client)
+    _store_capabilities(client, "pi5la-01", [_onboard(True)])
+    _store_capabilities(client, "pi5la-02", [_onboard(False, "/dev/pio0 missing")])
+    fake.requests.clear()
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Node pi5la-02 cannot capture: /dev/pio0 missing"
+    assert fake.requests == []                          # nothing sent to any node
+    assert client.get(f"/sessions/{session['session_id']}").json()["status"] == "configured"
+
+
+def test_start_refused_when_onboard_is_missing_or_has_no_reason():
+    client, fake, _ = build(nodes="pi5la-01=http://pi5la-01:9000,pi5la-02=http://pi5la-02:9000")
+    session = setup_session(client)
+    _store_capabilities(client, "pi5la-01", [])
+    _store_capabilities(client, "pi5la-02", [_onboard(False)])
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Node pi5la-01 cannot capture: no logic analyzer; "
+        "Node pi5la-02 cannot capture: logic analyzer unavailable"
+    )
+
+
+def test_start_allowed_when_capabilities_unknown(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200, response.text
+    assert fake.calls("/start") == ["pi-a", "pi-b"]
+
+
+def test_list_with_null_rev_is_not_stored_and_does_not_block_start(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    nodes = client.app.state.session_service._nodes
+    nodes.record_status("pi-a", {"state": "Online", "capabilities": [], "capabilities_rev": None})
+    assert nodes.capabilities("pi-a") is None
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200, response.text
+
+
 def test_start_refused_without_configured_nodes():
     client, fake, _ = build(nodes="")
     session = setup_session(client)
@@ -329,23 +404,124 @@ def test_start_refused_without_configured_nodes():
     assert fake.requests == []
 
 
-def test_unreachable_node_is_reported(env):
+def test_unreachable_node_is_reported_and_the_session_starts(env):
     client, fake, _ = env
     fake.unreachable.add("pi-a")
     session = setup_session(client)
-    error = client.post(f"/sessions/{session['session_id']}/start").json()
-    assert {"node_id": "pi-a", "ok": False, "error": "unreachable (ConnectError)"} in error["nodes"]
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200 and response.json()["status"] == "running"
+    nodes = {n["node_id"]: n for n in client.get("/sessions/current").json()["nodes"]}
+    assert nodes["pi-a"] == {
+        "node_id": "pi-a",
+        "state": "error",
+        "session_id": session["session_id"],
+        "error": "unreachable (ConnectError)",
+        "capabilities": None,
+        "capabilities_rev": None,
+    }
+    assert nodes["pi-b"]["state"] == "recording"
 
 
-def test_node_failing_to_start_stops_the_others(env):
+def test_a_node_failing_to_start_does_not_stop_the_others(env):
     client, fake, _ = env
     fake.refuse[("pi-b", "/start")] = (500, {"error": "pi5la failed"})
     session = setup_session(client)
     response = client.post(f"/sessions/{session['session_id']}/start")
-    assert response.status_code == 502 and response.json()["stage"] == "start"
-    assert fake.calls("/stop") == ["pi-a"]          # rolled back: all nodes or none
-    assert client.get(f"/sessions/{session['session_id']}").json()["status"] == "configured"
-    assert node_states(client) == {"pi-a": "ready", "pi-b": "error"}
+    assert response.status_code == 200 and response.json()["status"] == "running"
+    # pi-a keeps recording (C-20)
+    assert fake.calls("/stop") == []
+    assert node_states(client) == {"pi-a": "recording", "pi-b": "error"}
+
+
+def test_the_session_starts_even_when_every_node_is_unreachable(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    fake.unreachable.update({"pi-a", "pi-b"})
+    response = client.post(f"/sessions/{session['session_id']}/start")
+    assert response.status_code == 200 and response.json()["status"] == "running"
+    assert node_states(client) == {"pi-a": "error", "pi-b": "error"}
+    # the network is back
+    fake.unreachable.clear()
+    fake.requests.clear()
+    sync(client)
+    assert fake.calls("/start") == ["pi-a", "pi-b"]
+    assert node_states(client) == {"pi-a": "recording", "pi-b": "recording"}
+
+
+def test_sync_retries_a_node_that_failed_to_start_until_it_joins(env):
+    client, fake, _ = env
+    fake.refuse[("pi-b", "/start")] = (500, {"error": "pi5la failed"})
+    session = setup_session(client)
+    client.post(f"/sessions/{session['session_id']}/start")
+    fake.requests.clear()
+    # still failing: tried again
+    sync(client)
+    # Its state is error, so it gets the session again too (repeatable, D-33).
+    assert fake.calls("/start") == ["pi-b"] and fake.calls("/session") == ["pi-b"]
+    assert node_states(client)["pi-b"] == "error"
+    del fake.refuse[("pi-b", "/start")]
+    fake.requests.clear()
+    sync(client)
+    assert fake.calls("/start") == ["pi-b"]
+    assert node_states(client) == {"pi-a": "recording", "pi-b": "recording"}
+    fake.requests.clear()
+    # everyone recording: nothing to send
+    assert sync(client) == [] and fake.requests == []
+
+
+def test_a_node_unreachable_at_start_gets_the_session_and_start_when_it_is_back(env):
+    client, fake, _ = env
+    fake.unreachable.add("pi-b")
+    # pi-b never got the session
+    session = setup_session(client)
+    client.post(f"/sessions/{session['session_id']}/start")
+    fake.unreachable.clear()
+    fake.requests.clear()
+    sync(client)
+    assert fake.calls("/session") == ["pi-b"] and fake.calls("/start") == ["pi-b"]
+    # It is in the session's node list now, so Stop reaches it.
+    fake.requests.clear()
+    client.post(f"/sessions/{session['session_id']}/stop")
+    assert fake.calls("/stop") == ["pi-a", "pi-b"]
+
+
+def test_a_node_that_joins_after_stop_is_stopped_again(env):
+    client, fake, _ = env
+    fake.unreachable.add("pi-b")
+    sid = setup_session(client)["session_id"]
+    client.post(f"/sessions/{sid}/start")
+    fake.unreachable.clear()
+    service = client.app.state.session_service
+    record = asyncio.run(service._repository.get(sid))
+    dut = asyncio.run(service._duts.get(record.dut_id))
+    pi_b = [
+        t for t in asyncio.run(service._nodes.configured_nodes()) if t.node_id == "pi-b"
+    ]
+    # Stop pressed while pi-b was being retried
+    client.post(f"/sessions/{sid}/stop")
+    fake.requests.clear()
+    asyncio.run(service._join_recording(record, dut, pi_b))
+    assert fake.calls("/start") == ["pi-b"] and fake.calls("/stop") == ["pi-b"]
+
+
+def test_sync_stops_a_node_still_recording_a_stopped_session(env):
+    client, fake, _ = env
+    session = setup_session(client)
+    sid = session["session_id"]
+    client.post(f"/sessions/{sid}/start")
+    fake.unreachable.add("pi-b")
+    client.post(f"/sessions/{sid}/stop")
+    # did not confirm Stop
+    assert node_states(client)["pi-b"] == "error"
+    fake.unreachable.clear()
+    # pi-b is back and reports that it is still recording the old session.
+    client.app.state.session_service._nodes.record_status(
+        "pi-b", {"state": "Running", "session_id": sid, "capture": {"state": "running"}}
+    )
+    fake.requests.clear()
+    sync(client)
+    assert fake.calls("/stop") == ["pi-b"]
+    assert node_states(client)["pi-b"] == "online"
 
 
 def test_dut_saved_with_bad_voltage_is_caught_at_start(env):
@@ -456,8 +632,162 @@ def test_events_are_counted_only_after_the_grace_period(env):
     assert count_later(client) == [session_id]
     assert stored(client, session_id)["event_count"] == 1234
     service._events.counts[session_id] = 9999
-    assert count_later(client) == []                              # counted once, then kept
+    # the first count is done once; recount_sessions() corrects it later (C-21)
+    assert count_later(client) == []
     assert stored(client, session_id)["event_count"] == 1234
+
+
+def completed_session(client: TestClient, event_count: int) -> str:
+    """A session recorded, stopped and counted with event_count events."""
+    session_id = setup_session(client)["session_id"]
+    client.post(f"/sessions/{session_id}/start")
+    client.post(f"/sessions/{session_id}/stop")
+    client.app.state.session_service._events.counts[session_id] = event_count
+    assert count_later(client) == [session_id]
+    return session_id
+
+
+def test_a_late_event_corrects_the_stored_event_count(env):
+    client, _, _ = env
+    service = client.app.state.session_service
+    session_id = completed_session(client, 96)
+    # 10 events reach Elasticsearch after the first count
+    service._events.counts[session_id] = 106
+
+    assert asyncio.run(service.recount_sessions()) == [session_id]
+    assert stored(client, session_id)["event_count"] == 106
+    assert client.get("/sessions").json()[0]["event_count"] == 106
+    # every other field is kept
+    assert stored(client, session_id)["status"] == "stopped"
+
+
+def test_a_correct_event_count_is_not_written_again(env, monkeypatch):
+    client, _, _ = env
+    service = client.app.state.session_service
+    completed_session(client, 24)
+    saves = []
+    original_save = service._repository.save
+
+    async def counting_save(record):
+        saves.append(record.session_id)
+        await original_save(record)
+
+    monkeypatch.setattr(service._repository, "save", counting_save)
+    assert asyncio.run(service.recount_sessions()) == []
+    assert saves == []
+
+
+def test_the_recount_can_be_limited_to_some_sessions(env):
+    client, _, _ = env
+    service = client.app.state.session_service
+    first = completed_session(client, 1)
+    second = completed_session(client, 2)
+    service._events.counts[first] = 11
+    service._events.counts[second] = 22
+
+    assert asyncio.run(service.recount_sessions({second})) == [second]
+    assert stored(client, first)["event_count"] == 1
+    assert stored(client, second)["event_count"] == 22
+
+
+def test_a_session_not_counted_yet_is_left_to_the_first_count(env):
+    client, _, _ = env
+    service = client.app.state.session_service
+    session_id = setup_session(client)["session_id"]
+    client.post(f"/sessions/{session_id}/start")
+    client.post(f"/sessions/{session_id}/stop")
+    service._events.counts[session_id] = 5
+
+    assert asyncio.run(service.recount_sessions({session_id})) == []
+    assert stored(client, session_id)["event_count"] is None
+
+
+def test_a_session_being_deleted_is_not_recounted(env):
+    client, _, _ = env
+    service = client.app.state.session_service
+    session_id = completed_session(client, 30)
+    service._events.counts[session_id] = 12
+    service._deleting.add(session_id)
+
+    assert asyncio.run(service.recount_sessions()) == []
+    assert stored(client, session_id)["event_count"] == 30
+
+
+def test_a_deleted_session_is_not_brought_back_by_the_recount(env, monkeypatch):
+    client, _, _ = env
+    service = client.app.state.session_service
+    session_id = completed_session(client, 30)
+    service._events.counts[session_id] = 31
+    repository = service._repository
+    original_count = service._events.count_for_session
+
+    async def deleted_meanwhile(session_id_: str) -> int:
+        # Delete finishes between the aggregation and the save
+        repository.items.pop(session_id_, None)
+        return await original_count(session_id_)
+
+    monkeypatch.setattr(service._events, "count_for_session", deleted_meanwhile)
+    assert asyncio.run(service.recount_sessions()) == []
+    assert session_id not in repository.items
+
+
+def test_late_events_at_ingest_recount_their_session_after_the_delay(env):
+    client, _, _ = env
+    service = client.app.state.session_service
+    service._late_recount_delay_s = 0
+    session_id = completed_session(client, 96)
+    service._events.counts[session_id] = 106
+
+    async def late_events_arrive():
+        service.schedule_recount({session_id})
+        # a second batch close behind shares the same recount
+        service.schedule_recount({session_id, "S-not-completed"})
+        await service._recount_task
+
+    asyncio.run(late_events_arrive())
+    assert stored(client, session_id)["event_count"] == 106
+    assert service._recount_pending == set()
+
+
+def test_the_sync_recounts_every_session_once_per_interval(env):
+    client, _, _ = env
+    service = client.app.state.session_service
+    session_id = completed_session(client, 1)
+    service._events.counts[session_id] = 2
+
+    # the first sync turn recounts at once (a Core that just started)
+    assert asyncio.run(service._recount_if_due()) == [session_id]
+    service._events.counts[session_id] = 3
+    # then only once recount_interval_s has passed
+    assert asyncio.run(service._recount_if_due()) == []
+    service._last_recount_s = float("-inf")
+    assert asyncio.run(service._recount_if_due()) == [session_id]
+    assert stored(client, session_id)["event_count"] == 3
+
+
+def test_count_by_session_counts_every_session_in_one_aggregation():
+    from app.session.repository import ElasticsearchEventRepository
+
+    seen = []
+
+    def es(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        buckets = [{"key": "S-1", "doc_count": 106}, {"key": "S-2", "doc_count": 24}]
+        return httpx.Response(
+            200, json={"aggregations": {"sessions": {"buckets": buckets}}}
+        )
+
+    repo = ElasticsearchEventRepository(
+        ElasticsearchStore("http://es:9200", transport=httpx.MockTransport(es))
+    )
+    counts = asyncio.run(repo.count_by_session(["S-1", "S-2", "S-3"]))
+    assert counts == {"S-1": 106, "S-2": 24, "S-3": 0}
+    path, body = seen[0]
+    assert path == "/wiresploit-event/_search" and body["size"] == 0
+    assert body["query"] == {"terms": {"session_id": ["S-1", "S-2", "S-3"]}}
+    # one bucket per session asked for, so none is left out
+    assert body["aggs"]["sessions"]["terms"] == {"field": "session_id", "size": 3}
+    assert asyncio.run(repo.count_by_session([])) == {} and len(seen) == 1
 
 
 def test_nodes_are_kept_in_memory_while_recording_not_stored(env):
@@ -583,14 +913,16 @@ def test_sync_does_nothing_when_all_ready_or_nothing_set_up(env):
     assert sync(client) == [] and fake.requests == []
 
 
-def test_sync_leaves_a_recording_session_alone(env):
+def test_a_node_that_connects_during_a_recording_joins_it(env):
     client, fake, _ = env
     session = setup_session(client)
     client.post(f"/sessions/{session['session_id']}/start")
     from app.models.node import NodeTarget
     client.app.state.session_service._nodes._directory._nodes.append(NodeTarget("pi-c", "http://pi-c:9000"))
     fake.requests.clear()
-    assert sync(client) == [] and fake.requests == []   # setup is frozen while recording
+    sync(client)
+    # the others are left alone
+    assert fake.calls("/session") == ["pi-c"] and fake.calls("/start") == ["pi-c"]
 
 
 def test_sync_loop_survives_errors():
@@ -630,6 +962,9 @@ def test_sync_loop_logs_a_repeated_problem_once_and_says_when_it_recovers(caplog
 
         async def find_uncounted(self):
             return await working.find_uncounted()
+
+        async def find_stored(self):
+            return await working.find_stored()
 
     service._repository = FlakyStorage()
 
@@ -803,13 +1138,14 @@ def test_live_timeline_takes_events_of_the_started_session_only(env):
     assert timeline.ingest(live_event(sid, dut))["accepted"] == 1       # still in flight: grace
 
 
-def test_failed_start_closes_the_live_timeline_again(env):
+def test_a_node_failing_to_start_keeps_the_live_timeline_open(env):
     client, fake, _ = env
     timeline = with_live_timeline(client)
     sid = setup_session(client)["session_id"]
     fake.refuse[("pi-b", "/start")] = (500, {"detail": "boom"})
-    assert client.post(f"/sessions/{sid}/start").status_code == 502
-    assert timeline.recording_session_id is None
+    assert client.post(f"/sessions/{sid}/start").status_code == 200
+    # pi-a is recording
+    assert timeline.recording_session_id == sid
 
 
 def test_sync_tells_the_live_timeline_after_a_core_restart(env):
@@ -874,3 +1210,568 @@ def test_scan_reads_every_page_in_order_and_closes_the_point_in_time():
     assert everything == (docs, False)
     assert first_five == (docs[:5], True)                  # more than the limit: cut, and said so
     assert sum(1 for method, path, _ in seen if (method, path) == ("DELETE", "/_pit")) == 2
+
+
+# --- Stored sessions: list, summary, events page by page, delete -----------------
+
+
+def record_session(
+    client: TestClient, events: list[dict] | None = None, counted: bool = True
+) -> dict:
+    """Set up, start and stop a session with these stored events; count them
+    unless counted is False. Returns the session."""
+    session = setup_session(client)
+    session_id = session["session_id"]
+    client.post(f"/sessions/{session_id}/start")
+    service = client.app.state.session_service
+    stored_events = [
+        dict(e, session_id=session_id, dut_id=session["dut_id"]) for e in events or []
+    ]
+    service._events.events[session_id] = stored_events
+    service._events.counts[session_id] = len(stored_events)
+    client.post(f"/sessions/{session_id}/stop")
+    if counted:
+        count_later(client)
+    return session
+
+
+def stored_event(
+    n: int, node: str = "pi-a", event_id: str | None = None, **psf
+) -> dict:
+    """A stored event n ms after 10:00:00, in the wiresploit-event shape."""
+    return {
+        "timestamp": f"2026-12-03T10:00:00.{n:03d}000000Z",
+        "node_id": node,
+        "event_type": "onboard",
+        "protocol": "uart",
+        "duration": 10,
+        "length_bytes": 1,
+        "payload_hex": "41",
+        "psf": {**psf, "event_id": event_id or f"e-{node}-{n}"},
+    }
+
+
+def test_stored_sessions_lists_completed_sessions_newest_first(env):
+    client, _, duts = env
+    first = record_session(client)["session_id"]
+    second = record_session(client)["session_id"]
+    uncounted = record_session(client, counted=False)["session_id"]
+    # set up, not recorded
+    setup_session(client)
+
+    listed = client.get("/sessions").json()
+    # not uncounted, not set up
+    assert [s["session_id"] for s in listed] == [second, first]
+    assert uncounted not in [s["session_id"] for s in listed]
+    assert listed[0]["dut"]["name"] == "Smart lock" and listed[0]["event_count"] == 0
+    assert listed[0]["started_at"] and listed[0]["ended_at"]
+
+    # its DUT document is gone
+    duts.items.pop(listed[1]["dut_id"])
+    # still listed
+    assert client.get("/sessions").json()[1]["dut"] is None
+
+
+def test_summary_is_worked_out_from_the_events(env):
+    client, _, _ = env
+    session_id = record_session(
+        client,
+        [
+            stored_event(1, "pi-a", bus_name="uart0", error=False),
+            stored_event(2, "pi-a", bus_name="uart0", error=True),
+            stored_event(3, "pi-b", bus_name="spi0", error=True),
+            # no bus name
+            stored_event(4, "pi-b"),
+        ],
+    )["session_id"]
+    summary = client.get(f"/sessions/{session_id}/summary").json()
+    assert summary == {
+        "session_id": session_id,
+        "capture_nodes": [
+            {
+                "node_id": "pi-a",
+                "buses": [{"bus_name": "uart0", "protocols": ["uart"]}],
+            },
+            {
+                "node_id": "pi-b",
+                "buses": [
+                    {"bus_name": "", "protocols": ["uart"]},
+                    {"bus_name": "spi0", "protocols": ["uart"]},
+                ],
+            },
+        ],
+        "bus_errors": 2,
+    }
+    assert client.get("/sessions/S-nope/summary").status_code == 404
+
+
+def test_events_page_walks_forward_and_back(env):
+    client, _, _ = env
+    events = [stored_event(n) for n in range(5)]
+    # a resent copy of event 2
+    events.append(dict(events[2]))
+    # not an event
+    events.append({"timestamp": "2026-12-03T10:00:00.009Z", "node_id": "pi-a"})
+    session_id = record_session(client, events)["session_id"]
+    url = f"/sessions/{session_id}/events/page"
+
+    def payloads(page):
+        return [e["psf"]["event_id"] for e in page["events"]]
+
+    first = client.get(url, params={"size": 2}).json()
+    assert payloads(first) == ["e-pi-a-0", "e-pi-a-1"]
+    assert first["previous"] is None and first["next"]
+
+    second = client.get(url, params={"size": 2, "after": first["next"]}).json()
+    # the copy is shown once
+    assert payloads(second) == ["e-pi-a-2", "e-pi-a-3"]
+    assert second["previous"] and second["next"]
+
+    third = client.get(url, params={"size": 2, "after": second["next"]}).json()
+    # the broken document is left out
+    assert payloads(third) == ["e-pi-a-4"]
+    assert third["next"] is None
+
+    back = client.get(url, params={"size": 2, "before": third["previous"]}).json()
+    assert payloads(back) == ["e-pi-a-2", "e-pi-a-3"]
+    assert back["previous"] and back["next"]
+    start = client.get(url, params={"size": 2, "before": back["previous"]}).json()
+    assert payloads(start) == ["e-pi-a-0", "e-pi-a-1"] and start["previous"] is None
+
+    # default size: one page
+    whole = client.get(url).json()
+    assert len(whole["events"]) == 5 and whole["next"] is None
+    assert whole["events"][0]["timestamp_ns"] == "1796292000000000000"
+
+
+def test_cursor_format_is_the_one_the_web_application_builds():
+    """The Live tab builds a cursor from a live packet (storedWindow.js
+    cursorFor, C-19); the same literal is checked there."""
+    from app.session.service import decode_cursor, encode_cursor
+
+    cursor = encode_cursor([1796292000000000000, "pi-a", "e-1"])
+    assert cursor == "WzE3OTYyOTIwMDAwMDAwMDAwMDAsInBpLWEiLCJlLTEiXQ"
+    assert decode_cursor(cursor) == [1796292000000000000, "pi-a", "e-1"]
+
+
+def test_events_page_refuses_bad_requests(env):
+    client, _, _ = env
+    session_id = record_session(client, [stored_event(1)])["session_id"]
+    url = f"/sessions/{session_id}/events/page"
+    # "[]"
+    cursor = client.get(url, params={"size": 1}).json()["previous"] or "W10"
+    for params in [
+        {"after": "not-a-cursor"},
+        {"after": cursor},
+        {"before": "x!"},
+        {"after": "W10", "before": "W10"},
+        {"size": 0},
+        {"size": 5001},
+    ]:
+        assert client.get(url, params=params).status_code == 422, params
+    assert client.get("/sessions/S-nope/events/page").status_code == 404
+
+
+def typed_events() -> list[dict]:
+    """Events 0 to 4: onboard, network, onboard, injection, network."""
+    types = ["onboard", "network", "onboard", "injection", "network"]
+    return [dict(stored_event(n), event_type=kind) for n, kind in enumerate(types)]
+
+
+def test_events_page_filters_by_event_type(env):
+    client, _, _ = env
+    session_id = record_session(client, typed_events())["session_id"]
+    url = f"/sessions/{session_id}/events/page"
+
+    def numbers(page):
+        return [int(e["psf"]["event_id"].rsplit("-", 1)[1]) for e in page["events"]]
+
+    network = client.get(url, params={"event_type": "network"}).json()
+    assert numbers(network) == [1, 4] and network["total"] == 2
+
+    params = {"event_type": ["network", "injection"], "size": 2}
+    first = client.get(url, params=params).json()
+    assert numbers(first) == [1, 3] and first["total"] == 3 and first["next"]
+    second = client.get(url, params={**params, "after": first["next"]}).json()
+    assert numbers(second) == [4] and second["next"] is None
+    back = client.get(url, params={**params, "before": second["previous"]}).json()
+    assert numbers(back) == [1, 3]
+
+    # no filter: every event
+    assert client.get(url).json()["total"] == 5
+
+    types = client.get(f"/sessions/{session_id}/event-types").json()
+    assert types == {
+        "session_id": session_id,
+        "event_types": [
+            {"event_type": "injection", "count": 1},
+            {"event_type": "network", "count": 2},
+            {"event_type": "onboard", "count": 2},
+        ],
+    }
+    assert client.get("/sessions/S-nope/event-types").status_code == 404
+
+
+def test_events_page_starts_from_the_newest_with_last(env):
+    client, _, _ = env
+    session_id = record_session(client, typed_events())["session_id"]
+    url = f"/sessions/{session_id}/events/page"
+
+    def numbers(page):
+        return [int(e["psf"]["event_id"].rsplit("-", 1)[1]) for e in page["events"]]
+
+    newest = client.get(url, params={"last": True, "size": 2}).json()
+    # time order, the newest last
+    assert numbers(newest) == [3, 4]
+    assert newest["next"] is None and newest["previous"] and newest["total"] == 5
+    older = client.get(url, params={"before": newest["previous"], "size": 2}).json()
+    assert numbers(older) == [1, 2]
+
+    onboard = client.get(
+        url, params={"last": True, "size": 1, "event_type": "onboard"}
+    ).json()
+    assert numbers(onboard) == [2] and onboard["total"] == 2
+    earlier = client.get(
+        url, params={"before": onboard["previous"], "size": 1, "event_type": "onboard"}
+    ).json()
+    assert numbers(earlier) == [0] and earlier["previous"] is None
+
+
+def test_events_page_leaves_out_excluded_event_types(env):
+    client, _, _ = env
+    session_id = record_session(client, typed_events())["session_id"]
+    url = f"/sessions/{session_id}/events/page"
+
+    page = client.get(
+        url, params={"exclude_event_type": ["network", "wireless"]}
+    ).json()
+    assert [e["event_type"] for e in page["events"]] == [
+        "onboard",
+        "onboard",
+        "injection",
+    ]
+    # a type not there changes nothing
+    assert page["total"] == 3
+    newest = client.get(
+        url, params={"last": True, "size": 1, "exclude_event_type": "onboard"}
+    ).json()
+    assert [e["event_type"] for e in newest["events"]] == ["network"] and newest[
+        "total"
+    ] == 3
+    every = client.get(
+        url, params={"exclude_event_type": ["onboard", "network", "injection"]}
+    ).json()
+    assert every["events"] == [] and every["total"] == 0
+    assert client.get(url, params={"exclude_event_type": "on board"}).status_code == 422
+
+
+def test_delete_does_not_hold_the_session_lock_while_deleting(env):
+    client, _, _ = env
+    session_id = record_session(client, [stored_event(1)])["session_id"]
+    service = client.app.state.session_service
+    seen = {}
+    original = service._events.delete_for_session
+
+    async def slow_delete(sid):
+        seen["lock_held"] = service._lock.locked()
+        try:
+            # a second Delete meanwhile
+            await service.delete(sid)
+        except Conflict as exc:
+            seen["second"] = str(exc)
+        return await original(sid)
+
+    service._events.delete_for_session = slow_delete
+    assert client.delete(f"/sessions/{session_id}").json()["deleted_events"] == 1
+    assert seen == {
+        "lock_held": False,
+        "second": f"Session {session_id} is being deleted.",
+    }
+    assert session_id not in service._deleting
+
+
+def test_the_recording_session_can_be_read_and_filtered(env):
+    client, _, _ = env
+    session = setup_session(client)
+    session_id = session["session_id"]
+    client.post(f"/sessions/{session_id}/start")
+    service = client.app.state.session_service
+    service._events.events[session_id] = [
+        dict(e, session_id=session_id, dut_id=session["dut_id"]) for e in typed_events()
+    ]
+
+    page = client.get(
+        f"/sessions/{session_id}/events/page",
+        params={"last": True, "event_type": "injection"},
+    ).json()
+    assert [e["event_type"] for e in page["events"]] == ["injection"]
+    assert client.get(f"/sessions/{session_id}/event-types").status_code == 200
+    assert client.get(f"/sessions/{session_id}").json()["status"] == "running"
+
+
+def test_event_filter_refuses_bad_requests(env):
+    client, _, _ = env
+    session_id = record_session(client, typed_events())["session_id"]
+    url = f"/sessions/{session_id}/events/page"
+    cursor = client.get(url, params={"size": 1}).json()["next"]
+    for params in [
+        {"last": True, "after": cursor},
+        {"last": True, "before": cursor},
+        {"event_type": "on board"},
+        {"event_type": ""},
+        {"event_type": "x" * 65},
+        {"event_type": [f"t{n}" for n in range(21)]},
+    ]:
+        assert client.get(url, params=params).status_code == 422, params
+
+
+def test_delete_removes_the_session_and_its_events_and_keeps_the_dut(env):
+    client, _, _ = env
+    session = record_session(client, [stored_event(1), stored_event(2)])
+    session_id, dut_id = session["session_id"], session["dut_id"]
+    kept = record_session(client, [stored_event(3)])["session_id"]
+
+    response = client.delete(f"/sessions/{session_id}")
+    assert response.status_code == 200
+    assert response.json() == {"session_id": session_id, "deleted_events": 2}
+    assert client.get(f"/sessions/{session_id}").status_code == 404
+    assert [s["session_id"] for s in client.get("/sessions").json()] == [kept]
+    assert session_id not in client.app.state.session_service._events.events
+    # the DUT stays
+    assert client.get(f"/duts/{dut_id}").status_code == 200
+    assert client.delete(f"/sessions/{session_id}").status_code == 404
+
+
+def test_delete_is_refused_while_recording_set_up_or_counting(env):
+    client, _, _ = env
+    uncounted = record_session(client, [stored_event(1)], counted=False)["session_id"]
+    assert client.delete(f"/sessions/{uncounted}").status_code == 409
+    configured = setup_session(client)["session_id"]
+    assert client.delete(f"/sessions/{configured}").status_code == 409
+    client.post(f"/sessions/{configured}/start")
+    assert client.delete(f"/sessions/{configured}").status_code == 409
+    assert client.get(f"/sessions/{configured}").json()["status"] == "running"
+    events = client.app.state.session_service._events.events
+    # nothing was deleted
+    assert uncounted in events
+
+
+def test_stored_sessions_query():
+    from app.session.repository import ElasticsearchSessionRepository
+
+    seen = []
+
+    def es(request):
+        if request.url.path.endswith("/_search"):
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"hits": {"hits": []}})
+        return httpx.Response(200, json={})
+
+    repo = ElasticsearchSessionRepository(
+        ElasticsearchStore("http://es:9200", transport=httpx.MockTransport(es))
+    )
+    assert asyncio.run(repo.find_stored()) == []
+    body = seen[0]
+    assert body["query"]["bool"]["filter"] == [
+        {"term": {"status": "stopped"}},
+        {"exists": {"field": "event_count"}},
+    ]
+    assert body["sort"] == [{"started_at": "desc"}]
+
+
+def test_event_page_and_summary_queries_on_wiresploit_event():
+    from app.session.repository import ElasticsearchEventRepository
+
+    seen = []
+
+    def es(request):
+        body = json.loads(request.content)
+        seen.append((request.method, request.url.path, body))
+        if "aggs" in body:
+            return httpx.Response(
+                200,
+                json={
+                    "aggregations": {
+                        "nodes": {
+                            "buckets": [
+                                {
+                                    "key": "pi-a",
+                                    "buses": {
+                                        "buckets": [
+                                            {
+                                                "key": "uart0",
+                                                "protocols": {
+                                                    "buckets": [{"key": "uart"}]
+                                                },
+                                            }
+                                        ]
+                                    },
+                                }
+                            ]
+                        },
+                        "bus_errors": {"doc_count": 3},
+                    }
+                },
+            )
+        return httpx.Response(
+            200, json={"hits": {"hits": [{"_source": {}, "sort": [1, "pi-a", "e"]}]}}
+        )
+
+    repo = ElasticsearchEventRepository(
+        ElasticsearchStore("http://es:9200", transport=httpx.MockTransport(es))
+    )
+    hits = asyncio.run(repo.read_page("S-1", 3, [5, "pi-a", "e-5"], is_backwards=True))
+    assert hits == [{"_source": {}, "sort": [1, "pi-a", "e"]}]
+    method, path, body = seen[0]
+    assert (method, path) == ("POST", "/wiresploit-event/_search")
+    assert body["size"] == 3 and body["search_after"] == [5, "pi-a", "e-5"]
+    assert body["sort"] == [
+        {"timestamp": "desc"},
+        {"node_id": "desc"},
+        {"psf.event_id": {"order": "desc", "missing": "_first"}},
+    ]
+    terms = [clause["term"] for clause in body["query"]["bool"]["should"]]
+    assert {"session_id": "S-1"} in terms
+
+    asyncio.run(repo.read_page("S-1", 3, None, is_backwards=False))
+    assert "search_after" not in seen[1][2]
+    assert seen[1][2]["sort"][2] == {
+        "psf.event_id": {"order": "asc", "missing": "_last"}
+    }
+
+    assert asyncio.run(repo.read_summary("S-1")) == ({"pi-a": {"uart0": ["uart"]}}, 3)
+    body = seen[2][2]
+    assert body["size"] == 0 and body["aggs"]["bus_errors"]["filter"] == {
+        "term": {"psf.error": "true"}
+    }
+
+    missing = ElasticsearchEventRepository(
+        ElasticsearchStore(
+            "http://es:9200",
+            transport=httpx.MockTransport(lambda r: httpx.Response(404, json={})),
+        )
+    )
+    assert asyncio.run(missing.read_page("S-1", 3, None, False)) == []
+    assert asyncio.run(missing.read_summary("S-1")) == ({}, 0)
+
+
+def test_event_type_filter_queries_on_wiresploit_event():
+    from app.session.repository import ElasticsearchEventRepository
+
+    seen = []
+
+    def es(request):
+        body = json.loads(request.content)
+        seen.append((request.url.path, body))
+        if request.url.path.endswith("/_count"):
+            return httpx.Response(200, json={"count": 7})
+        if "aggs" in body:
+            return httpx.Response(
+                200,
+                json={
+                    "aggregations": {
+                        "types": {
+                            "buckets": [
+                                {"key": "network", "doc_count": 3},
+                                {"key": "onboard", "doc_count": 4},
+                            ]
+                        }
+                    }
+                },
+            )
+        return httpx.Response(200, json={"hits": {"hits": []}})
+
+    repo = ElasticsearchEventRepository(
+        ElasticsearchStore("http://es:9200", transport=httpx.MockTransport(es))
+    )
+    asyncio.run(
+        repo.read_page(
+            "S-1", 3, None, False, EventFilter(event_types=("network", "injection"))
+        )
+    )
+    path, body = seen[0]
+    session_part, type_part = body["query"]["bool"]["filter"]
+    assert {"term": {"session_id": "S-1"}} in session_part["bool"]["should"]
+    assert {"terms": {"event_type": ["network", "injection"]}} in type_part["bool"][
+        "should"
+    ]
+
+    assert (
+        asyncio.run(repo.count_matching("S-1", EventFilter(event_types=("network",))))
+        == 7
+    )
+    path, body = seen[1]
+    assert path == "/wiresploit-event/_count"
+    assert body["query"]["bool"]["filter"][1]["bool"]["should"][0] == {
+        "terms": {"event_type": ["network"]}
+    }
+
+    # no filter: the session only
+    asyncio.run(repo.read_page("S-1", 3, None, False))
+    assert "should" in seen[2][1]["query"]["bool"]
+
+    assert asyncio.run(repo.read_event_types("S-1")) == {"network": 3, "onboard": 4}
+    path, body = seen[3]
+    assert body["size"] == 0 and body["aggs"]["types"]["terms"]["field"] == "event_type"
+
+
+def test_excluded_event_types_query():
+    from app.session.repository import _build_matching_events_query
+
+    query = _build_matching_events_query("S-1", EventFilter(exclude_types=("network",)))
+    assert query["bool"]["must_not"] == [
+        {
+            "bool": {
+                "should": [
+                    {"terms": {"event_type": ["network"]}},
+                    {"terms": {"event_type.keyword": ["network"]}},
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+    ]
+    # the session only
+    assert len(query["bool"]["filter"]) == 1
+    # nothing excluded: no filter
+    assert "bool" in _build_matching_events_query("S-1", EventFilter())
+    assert "must_not" not in _build_matching_events_query("S-1", EventFilter())["bool"]
+
+
+def test_delete_requests_events_first_then_the_session():
+    from app.session.repository import (
+        ElasticsearchEventRepository,
+        ElasticsearchSessionRepository,
+    )
+
+    seen = []
+
+    def es(request):
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/_delete_by_query"):
+            return httpx.Response(
+                200, json={"deleted": 12, "failures": [], "timed_out": False}
+            )
+        return httpx.Response(200, json={"result": "deleted"})
+
+    store = ElasticsearchStore("http://es:9200", transport=httpx.MockTransport(es))
+    assert (
+        asyncio.run(ElasticsearchEventRepository(store).delete_for_session("S-1")) == 12
+    )
+    assert asyncio.run(ElasticsearchSessionRepository(store).delete("S-1")) is True
+    assert seen[0] == (
+        "POST",
+        "/wiresploit-event/_delete_by_query",
+        {"refresh": "true", "conflicts": "proceed"},
+    )
+    assert seen[-1][:2] == ("DELETE", "/wiresploit-session/_doc/S-1")
+
+
+def test_a_delete_that_fails_part_way_says_so():
+    from app.errors import StorageUnavailable
+
+    def es(request):
+        return httpx.Response(200, json={"deleted": 5, "failures": [{"cause": "x"}]})
+
+    store = ElasticsearchStore("http://es:9200", transport=httpx.MockTransport(es))
+    with pytest.raises(StorageUnavailable, match="not all of them"):
+        asyncio.run(store.delete_by_query("wiresploit-event", {"match_all": {}}))

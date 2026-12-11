@@ -41,6 +41,8 @@ class FakeCore:
         self.token = token
         self.echo = echo
         self.statuses = []
+        self.capabilities = {}  # node_id -> the last capability list sent
+        self.revs = {}  # node_id -> the capabilities_rev sent with that list
         self.answer = 204  # set to another code to make sends fail
         self._lock = threading.Lock()
         self._received = threading.Condition(self._lock)
@@ -75,12 +77,31 @@ class FakeCore:
             self._received.wait_for(lambda: len(self.statuses) >= count, timeout)
             return list(self.statuses)
 
+    def forget(self, node_id):
+        """Drop the stored capability list, so the next reply says ``null``."""
+        with self._lock:
+            self.capabilities.pop(node_id, None)
+            self.revs.pop(node_id, None)
+
     def _record(self, node_id, body):
         with self._received:
+            if "capabilities" in body:
+                self.capabilities[node_id] = body["capabilities"]
+                self.revs[node_id] = body.get("capabilities_rev")
             self.statuses.append({"node_id_in_path": node_id, **body})
             self._received.notify_all()
         if self.echo:
             print(json.dumps(body), flush=True)
+
+    def _reply(self, node_id, body):
+        """Core's 200 reply: the stored rev, or None when it has no list."""
+        with self._lock:
+            rev = self.revs.get(node_id)
+        return {
+            "node_id": node_id,
+            "state": body.get("state"),
+            "capabilities_rev": rev,
+        }
 
     def _handler(self):
         core = self
@@ -117,6 +138,8 @@ class FakeCore:
                     return
                 if core.answer == 204:
                     core._record(match.group(1), body)
+                    self._answer(200, core._reply(match.group(1), body))
+                    return
                 self._answer(core.answer)
 
         return Handler

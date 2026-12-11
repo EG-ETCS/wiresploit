@@ -42,13 +42,16 @@ It has two kinds of part:
 | `node/actions/` | Actions function (placeholder, not started) |
 | `node/scripts/` | Setup, test, build, deploy and docs scripts |
 | `.devcontainer/node/` | Dev container for Node work |
+| `core/` | Core. Read `core/AGENTS.md` before changing it |
 | `core/backend/` | Core's Backend (FastAPI): live timeline, sessions and DUTs, Node service and Node client (D-36) |
 | `core/frontend/` | Core's web application (React, Vite): live timeline, Nodes panel, analysis, injection |
 | `AGENTS.local.md.example` | Template for your personal, gitignored agent notes |
 
 Core talks to each Node agent over HTTP (D-33, D-36). To try both without
 Elasticsearch or a Pi, run `core/backend/tools/dev_with_agents.py` and
-`npm run dev` in `core/frontend`.
+`npm run dev` in `core/frontend`. While it runs,
+`core/backend/tools/fake_devices.py` plugs and unplugs simulated devices on the
+dev Nodes, to try the Capabilities tab without hardware.
 
 ## Terminology
 
@@ -106,7 +109,7 @@ units (`12 events`, `+4.1 ms`, `10 MSa/s`). No hype and no exclamation marks.
 | Component | Agent context | Decisions | Human docs |
 |---|---|---|---|
 | Node | `node/AGENTS.md` | `docs/03_Documentation/Node/decisions.md` | `docs/03_Documentation/Node/` |
-| Core, web application | `core/AGENTS.md` | | `core/frontend/README.md` |
+| Core, web application | Not written yet. Copy `node/AGENTS.md` as a template | | |
 
 ## The update rule
 

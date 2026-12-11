@@ -18,6 +18,14 @@ for more than 5 s and a repeated one does no harm (D-33).
 A failed send is retried after 1, 2, 4 ... 30 s. A 401 means Core revoked the
 token: the reporter logs it and stops sending.
 
+Capabilities: the status body always carries ``capabilities_rev``. The whole
+capability list rides along only on the first send after a start or failure
+(``reason: start``) and whenever Core's last acknowledged rev differs from the
+current one. Core's 2xx reply holds the rev it stored; the reporter keeps it
+as ``acked_rev``. A failed send leaves ``acked_rev`` unchanged. A reply with no
+``capabilities_rev`` (an older Core) sets ``acked_rev`` to None, so the list is
+then sent every time, which is harmless.
+
 Only the standard library is used, so the reporter adds no dependency.
 """
 
@@ -106,11 +114,12 @@ def local_address(core_url, port):
 
 
 def http_put_json(url, body, token, timeout=SEND_TIMEOUT_S):
-    """PUT a JSON body with the bearer token and return the HTTP status.
+    """PUT a JSON body with the bearer token.
 
     Returns:
-        The response status code. HTTP errors return their code; network
-        errors raise ``OSError``.
+        ``(status, body)``: the response status code and the parsed JSON
+        reply, or ``{}`` when the reply is empty or not a JSON object. HTTP
+        errors return their code; network errors raise ``OSError``.
     """
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
@@ -124,9 +133,18 @@ def http_put_json(url, body, token, timeout=SEND_TIMEOUT_S):
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status
+            return response.status, _json_object(response.read())
     except urllib.error.HTTPError as exc:
-        return exc.code
+        return exc.code, {}
+
+
+def _json_object(raw):
+    """Parse a reply body to a dict; ``{}`` when empty or not a JSON object."""
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 class StatusReporter:
@@ -139,9 +157,12 @@ class StatusReporter:
         token: ``NODE_TOKEN``.
         address: Where Core sends its orders (``local_address``).
         clock: Returns the current UTC time string (``agent_state.utc_now``).
-        send: ``send(url, body, token) -> status``; ``http_put_json`` by default.
+        send: ``send(url, body, token) -> (status, body)``;
+            ``http_put_json`` by default.
         heartbeat_s: Seconds between heartbeats.
         backoff_max_s: Longest wait between retries.
+        get_capabilities: Returns the capability record list
+            (``lambda: agent.capabilities``). Sent when Core lacks the rev.
     """
 
     def __init__(
@@ -155,6 +176,7 @@ class StatusReporter:
         heartbeat_s=HEARTBEAT_S,
         backoff_first_s=BACKOFF_FIRST_S,
         backoff_max_s=BACKOFF_MAX_S,
+        get_capabilities=None,
     ):
         self.get_status = get_status
         self.url = url
@@ -165,6 +187,8 @@ class StatusReporter:
         self.heartbeat_s = heartbeat_s
         self.backoff_first_s = backoff_first_s
         self.backoff_max_s = backoff_max_s
+        self.get_capabilities = get_capabilities
+        self.acked_rev = None
         self.revoked = False
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -193,11 +217,22 @@ class StatusReporter:
             self._thread.join(timeout)
 
     def build(self, reason):
-        """Return the full status body for one send."""
+        """Return the full status body for one send.
+
+        The capability list is added on ``start``, and when the current rev
+        differs from ``acked_rev``, but only once the rev is known. Before the
+        first scan the rev is None and no list is sent, so Core treats the
+        capabilities as unknown.
+        """
         body = dict(self.get_status())
         body["address"] = self.address
         body["sent_at"] = self.clock()
         body["reason"] = reason
+        rev = body.get("capabilities_rev")
+        if self.get_capabilities is not None and rev is not None and (
+            reason == "start" or rev != self.acked_rev
+        ):
+            body["capabilities"] = self.get_capabilities()
         return body
 
     def send_once(self, reason):
@@ -207,7 +242,7 @@ class StatusReporter:
             True when Core answered 2xx.
         """
         try:
-            code = self.send(self.url, self.build(reason), self.token)
+            code, reply = self.send(self.url, self.build(reason), self.token)
         except OSError as exc:
             LOG.warning("status not sent: %s", exc)
             return False
@@ -218,6 +253,7 @@ class StatusReporter:
         if not 200 <= code < 300:
             LOG.warning("status not accepted: HTTP %s", code)
             return False
+        self.acked_rev = reply.get("capabilities_rev")
         return True
 
     def _run(self):

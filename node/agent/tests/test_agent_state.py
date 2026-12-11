@@ -329,6 +329,33 @@ class TestCapture(AgentTestCase):
         self.assertEqual(body["capture"]["bursts"], 1)
         self.assertTrue(body["capture"]["stopped"])
 
+    def test_node_info_carries_capabilities(self):
+        onboard = {
+            "id": "onboard",
+            "kind": "logic_analyzer",
+            "name": "Onboard logic analyzer",
+            "available": True,
+            "capture_supported": True,
+            "detail": {"channels": [1, 2], "base_gpio": 2, "max_rate": "200M"},
+        }
+        self.agent.set_capabilities([onboard], "abc")
+        info = self.agent.node_info()
+        self.assertEqual(info["capabilities_rev"], "abc")
+        self.assertEqual(info["capabilities"], [onboard])
+        self.assertEqual(info["capture"], onboard["detail"])
+        self.assertIn("capture", info["functions"])
+
+    def test_node_info_without_onboard(self):
+        info = self.agent.node_info()
+        self.assertEqual(info["capture"], {})
+        self.assertNotIn("capture", info["functions"])
+
+    def test_status_has_rev_not_list(self):
+        self.agent.set_capabilities([], "abc")
+        status = self.agent.status()
+        self.assertNotIn("capabilities", status)
+        self.assertEqual(status["capabilities_rev"], "abc")
+
     def test_capture_json_is_valid_json(self):
         self.open_session()
         self.agent.capture_start("S-42", CAPTURE_CONFIG)
