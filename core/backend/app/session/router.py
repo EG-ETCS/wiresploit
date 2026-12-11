@@ -134,7 +134,10 @@ async def search_session_events(
     q: str = Query(min_length=1, max_length=256),
     service: SessionService = Depends(get_session_service),
 ):
-    results, truncated = await service.search_events(session_id, q.strip())
+    try:
+        results, truncated = await service.search_events(session_id, q.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"session_id": session_id, "results": results, "truncated": truncated}
 
 

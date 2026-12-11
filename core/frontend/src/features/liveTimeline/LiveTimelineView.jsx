@@ -27,6 +27,7 @@
  * Search: a session-scoped substring match over event values. Live also merges
  * matching packets that arrived after the backend search began.
  */
+import { compileSearch, payloadHighlightTerm } from './lib/eventSearch.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppContext } from '../../app/AppContext.jsx'
 import { readMatchingPackets } from './api.js'
@@ -48,9 +49,22 @@ import './liveTimeline.css'
 // The lanes draw every block, so they hold fewer rows than the virtual table.
 const MAX_LANE_ROWS = 1500
 const SEARCH_DEBOUNCE_MS = 200
+const PSF_COLUMNS_STORAGE_KEY = 'wiresploit.timeline.psfColumnsBySession.v1'
+const EMPTY_PSF_COLUMNS = Object.freeze([])
+
+function readPsfColumnsBySession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PSF_COLUMNS_STORAGE_KEY) || '{}')
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+    return Object.fromEntries(Object.entries(saved).filter(([key, columns]) =>
+      key.startsWith('session:') && Array.isArray(columns) && columns.every((column) => typeof column === 'string')
+    ))
+  } catch {
+    return {}
+  }
+}
 const MIN_TABLE_HEIGHT_PX = 120
 const MIN_PANE_WIDTH_PX = 220
-const PRESENTATION_FIELDS = new Set(['id', 'isLive', 'late', 'rowNumber'])
 
 function isSamePacketId(left, right) {
   return String(left) === String(right)
@@ -65,9 +79,23 @@ export default function LiveTimelineView() {
   const liveSessionId = packets[packets.length - 1]?.session_id ?? session.current?.session_id ?? null
   const searchSessionId = isLive ? liveSessionId : tabId
 
-  // Kept in this browser: the Lanes/Packets view, PSF columns, auto-scroll.
+  // Kept in this browser: the Lanes/Packets view and auto-scroll.
   const [preferences, setPreferences] = useState(readTimelinePreferences)
-  const { selectedPsfColumns, shouldAutoScroll, viewMode } = preferences
+  const { shouldAutoScroll, viewMode } = preferences
+
+  // Columns belong to a capture session, not to the global timeline preferences.
+  // The same capture uses the same configuration when reopened as a stored tab.
+  const columnSessionKey = searchSessionId ? `session:${searchSessionId}` : 'live:idle'
+  const [psfColumnsBySession, setPsfColumnsBySession] = useState(readPsfColumnsBySession)
+  const selectedPsfColumns = psfColumnsBySession[columnSessionKey] ?? EMPTY_PSF_COLUMNS
+  useEffect(() => {
+    try {
+      const saved = Object.fromEntries(Object.entries(psfColumnsBySession).filter(([key]) => key.startsWith('session:')))
+      localStorage.setItem(PSF_COLUMNS_STORAGE_KEY, JSON.stringify(saved))
+    } catch {
+      // The current session remains usable when browser storage is unavailable.
+    }
+  }, [psfColumnsBySession])
   const updatePreference = (key, value) => {
     setPreferences((previous) => ({ ...previous, [key]: value }))
   }
@@ -131,6 +159,14 @@ export default function LiveTimelineView() {
       return undefined
     }
 
+    try { compileSearch(trimmedTerm) } catch (error) {
+      setSearchResults([])
+      setSearchTruncated(false)
+      setSearchError(error.message)
+      setIsSearching(false)
+      return undefined
+    }
+
     const controller = new AbortController()
     setIsSearching(true)
     setSearchResults([])
@@ -144,11 +180,12 @@ export default function LiveTimelineView() {
           searchSessionId,
           controller.signal
         )
+        if (controller.signal.aborted) return
         setSearchResults(result.packets)
         setSearchTruncated(result.truncated)
         setSearchError(null)
       } catch (error) {
-        if (error.name === 'AbortError') return
+        if (controller.signal.aborted || error.name === 'AbortError') return
         setSearchResults([])
         setSearchTruncated(false)
         setSearchError(String(error.message || error))
@@ -257,15 +294,11 @@ const searchRows = useMemo(() => {
 
   // Only merge newly arrived packets when viewing Live.
   if (isLive) {
-    const needle = searchTerm.trim().toLocaleLowerCase()
-
-    if (needle) {
-      packets
-        .filter((packet) => containsEventValue(packet, needle))
-        .forEach((packet) => {
-          matches.set(String(packet.id), packet)
-        })
-    }
+    try {
+      const matchesQuery = compileSearch(searchTerm)
+      packets.filter((packet) => packet.session_id === searchSessionId && matchesQuery(packet))
+        .forEach((packet) => matches.set(String(packet.id), packet))
+    } catch { return [] }
   }
 
   const filtered = [...matches.values()].filter(
@@ -279,6 +312,7 @@ const searchRows = useMemo(() => {
   isSearchMode,
   searchResults,
   searchTerm,
+  searchSessionId,
   packets,
   hiddenEventTypes,
   isLive,
@@ -335,7 +369,9 @@ const searchRows = useMemo(() => {
     ) || null
   const shownPacket = isLive ? selectedPacket : storedSelectedPacket
 
-  const handlePsfColumnsChange = (columns) => updatePreference('selectedPsfColumns', columns)
+  const handlePsfColumnsChange = (columns) => {
+    setPsfColumnsBySession((previous) => ({ ...previous, [columnSessionKey]: [...columns] }))
+  }
 
   return (
     <div className="view">
@@ -385,7 +421,7 @@ const searchRows = useMemo(() => {
         ) : isLive ? (
           // A new key per filter and per jump: each starts with its own scroll.
           <PacketTable
-            key={`live|${filterKey}|${jump.token}`}
+            key={`live|${columnSessionKey}|${filterKey}|${jump.token}`}
             rows={tableRows}
             selectedPacketId={selectedPacketId}
             onSelectPacket={selectPacket}
@@ -446,7 +482,7 @@ const searchRows = useMemo(() => {
           <div {...detailsWidth.handleProps} aria-label="Resize packet details width" />
           <section className="timeline-pane">
             <div className="pane-title">Payload</div>
-            <PayloadView packet={shownPacket} highlightTerm={searchTerm} />
+            <PayloadView packet={shownPacket} highlightTerm={payloadHighlightTerm(searchTerm)} />
           </section>
         </div>
       </div>
@@ -476,8 +512,8 @@ function StoredSessionBar({
         <input
           value={searchTerm}
           onChange={(event) => onSearchTermChange(event.target.value)}
-          placeholder="Search all event fields"
-          aria-label="Search all event fields"
+          placeholder="Search payload or use field:value..."
+          aria-label="Search payload or event fields"
         />
         {searchTerm && (
           <button
@@ -541,16 +577,4 @@ function buildEmptyMessage(isSearchMode, isSearching, searchError, isFiltered) {
   if (searchError) return `Search failed: ${searchError}`
   if (isSearching) return 'Searching Elasticsearch…'
   return 'No packets match this search and the current filters.'
-}
-
-/** A case-insensitive substring match in any value of a live packet. */
-function containsEventValue(value, needle, isRoot = true) {
-  if (Array.isArray(value)) return value.some((item) => containsEventValue(item, needle, false))
-  if (value && typeof value === 'object') {
-    return Object.entries(value).some(([key, child]) => {
-      if (isRoot && PRESENTATION_FIELDS.has(key)) return false
-      return containsEventValue(child, needle, false)
-    })
-  }
-  return value !== null && value !== undefined && String(value).toLocaleLowerCase().includes(needle)
-}
+ }

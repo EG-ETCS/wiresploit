@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.database import ElasticsearchStore
+from app.session.event_search import compile_search
 from app.models.dut import DUT_INDEX, DUT_MAPPINGS, Dut
 from app.models.event import EVENT_INDEX, iso_to_ns
 from app.models.session import (
@@ -409,15 +410,15 @@ class ElasticsearchEventRepository:
         )
 
     async def search_for_session(self, session_id: str, query: str) -> tuple[list[dict], bool]:
-        """Search scalar values in every stored event field for one session."""
+        """Search payload or structured event fields for one session."""
+        matches_query = compile_search(query)
         stored, truncated = await self._store.scan(
             EVENT_INDEX,
             _session_events_query(session_id),
             [{"timestamp": "asc"}, {"node_id": "asc"}],
             SESSION_EVENT_LIMIT,
         )
-        needle = query.casefold()
-        matches = [source for source in stored if _contains_value(source, needle)]
+        matches = [source for source in stored if matches_query(source)]
         return matches, truncated
 
     async def psf_keys_for_session(self, session_id: str) -> list[str]:
@@ -561,10 +562,10 @@ class InMemoryEventRepository:
         return list(self.events.get(session_id, [])), False
 
     async def search_for_session(self, session_id: str, query: str) -> tuple[list[dict], bool]:
-        needle = query.casefold()
+        matches_query = compile_search(query)
         matches = [
             source for source in self.events.get(session_id, [])
-            if _contains_value(source, needle)
+            if matches_query(source)
         ]
         return matches, False
 

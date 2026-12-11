@@ -3,7 +3,7 @@
  * Purpose: Add or remove columns backed by the active session's PSF fields.
  * Owner: Full Stack team
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { readSessionPsfKeys } from '../api.js'
 
 /**
@@ -21,25 +21,36 @@ export default function PsfColumnPicker({ sessionId, selectedColumns, fallbackKe
   const [error, setError] = useState(null)
   const [refreshCount, setRefreshCount] = useState(0)
 
+  // Live packets can change fallbackKeys on every render. Remember the latest
+  // keys, but only take a snapshot when opening or explicitly refreshing.
+  const latestFallbackKeys = useRef(fallbackKeys)
+  useEffect(() => {
+    latestFallbackKeys.current = fallbackKeys
+  }, [fallbackKeys])
+
   useEffect(() => {
     if (!isOpen || !sessionId) return undefined
     const controller = new AbortController()
+    const snapshot = [...new Set(latestFallbackKeys.current)].sort()
+    setKeys(snapshot)
     setIsLoading(true)
     setError(null)
     readSessionPsfKeys(sessionId, controller.signal)
-      .then((storedKeys) => setKeys([...new Set([...fallbackKeys, ...storedKeys])].sort()))
+      .then((storedKeys) => {
+        if (!controller.signal.aborted) {
+          setKeys([...new Set([...snapshot, ...storedKeys])].sort())
+        }
+      })
       .catch((requestError) => {
-        if (requestError.name !== 'AbortError') setError(String(requestError.message || requestError))
+        if (!controller.signal.aborted && requestError.name !== 'AbortError') {
+          setError(String(requestError.message || requestError))
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setIsLoading(false)
       })
     return () => controller.abort()
-  }, [isOpen, sessionId, fallbackKeys, refreshCount])
-
-  useEffect(() => {
-    setKeys((storedKeys) => [...new Set([...storedKeys, ...fallbackKeys])].sort())
-  }, [fallbackKeys])
+  }, [isOpen, sessionId, refreshCount])
 
   const visibleKeys = useMemo(() => {
     const needle = filter.trim().toLocaleLowerCase()

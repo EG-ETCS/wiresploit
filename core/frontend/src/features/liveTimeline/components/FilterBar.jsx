@@ -54,8 +54,8 @@ export default function FilterBar({
         <input
           value={searchTerm}
           onChange={(event) => onSearchTermChange(event.target.value)}
-          placeholder="Search all event fields"
-          aria-label="Search all event fields"
+          placeholder="Search payload or use field:value..."
+          aria-label="Search payload or event fields"
         />
         {searchTerm && (
           <button className="btn-icon btn" onClick={() => onSearchTermChange('')} aria-label="Clear search">
