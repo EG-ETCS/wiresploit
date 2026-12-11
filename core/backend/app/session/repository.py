@@ -240,6 +240,8 @@ class EventRepository(Protocol):
         ...
 
     async def list_for_session(self, session_id: str) -> tuple[list[dict], bool]: ...
+    async def search_for_session(self, session_id: str, query: str) -> tuple[list[dict], bool]: ...
+    async def psf_keys_for_session(self, session_id: str) -> list[str]: ...
     async def read_page(
         self,
         session_id: str,
@@ -406,6 +408,30 @@ class ElasticsearchEventRepository:
             EVENT_INDEX, _session_events_query(session_id), sort, SESSION_EVENT_LIMIT
         )
 
+    async def search_for_session(self, session_id: str, query: str) -> tuple[list[dict], bool]:
+        """Search scalar values in every stored event field for one session."""
+        stored, truncated = await self._store.scan(
+            EVENT_INDEX,
+            _session_events_query(session_id),
+            [{"timestamp": "asc"}, {"node_id": "asc"}],
+            SESSION_EVENT_LIMIT,
+        )
+        needle = query.casefold()
+        matches = [source for source in stored if _contains_value(source, needle)]
+        return matches, truncated
+
+    async def psf_keys_for_session(self, session_id: str) -> list[str]:
+        """Collect every flattened PSF key used by the session's events."""
+        keys: set[str] = set()
+        async for source in self._store.scan_all(
+            EVENT_INDEX,
+            _session_events_query(session_id),
+            [{"timestamp": "asc"}, {"node_id": "asc"}],
+            source_includes=["psf"],
+        ):
+            _collect_psf_keys(source.get("psf"), keys)
+        return sorted(keys)
+
     async def read_page(
         self,
         session_id: str,
@@ -534,6 +560,20 @@ class InMemoryEventRepository:
     async def list_for_session(self, session_id: str) -> tuple[list[dict], bool]:
         return list(self.events.get(session_id, [])), False
 
+    async def search_for_session(self, session_id: str, query: str) -> tuple[list[dict], bool]:
+        needle = query.casefold()
+        matches = [
+            source for source in self.events.get(session_id, [])
+            if _contains_value(source, needle)
+        ]
+        return matches, False
+
+    async def psf_keys_for_session(self, session_id: str) -> list[str]:
+        keys: set[str] = set()
+        for source in self.events.get(session_id, []):
+            _collect_psf_keys(source.get("psf"), keys)
+        return sorted(keys)
+
     def _find_matching(self, session_id: str, event_filter: EventFilter) -> list[dict]:
         only = event_filter.event_types
         return [
@@ -602,6 +642,29 @@ class InMemoryEventRepository:
         """Same as the Elasticsearch repository, in memory (tests)."""
         self.counts.pop(session_id, None)
         return len(self.events.pop(session_id, []))
+
+
+def _contains_value(value: object, needle: str) -> bool:
+    """Match a case-insensitive substring in any scalar event value."""
+    if isinstance(value, dict):
+        return any(_contains_value(child, needle) for child in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_value(child, needle) for child in value)
+    if value is None:
+        return False
+    return needle in str(value).casefold()
+
+
+def _collect_psf_keys(value: object, keys: set[str], prefix: str = "") -> None:
+    """Collect leaf paths from a PSF object, leaving arrays as one field."""
+    if not isinstance(value, dict):
+        return
+    for key, child in value.items():
+        path = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(child, dict) and child:
+            _collect_psf_keys(child, keys, path)
+        else:
+            keys.add(path)
 
 
 # In-memory twin of Elasticsearch's missing-ID rule: no ID sorts last.

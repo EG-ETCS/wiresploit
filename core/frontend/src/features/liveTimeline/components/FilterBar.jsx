@@ -23,6 +23,9 @@ import { EventTypeSwatch } from './EventTypeTag.jsx'
  * @param {number} props.matchCount Rows after filtering.
  * @param {string} [props.countText] Shown instead of the default counter.
  * @param {boolean} props.isConnected Live stream connection state.
+ * @param {'lanes' | 'packets'} props.viewMode Current timeline surface.
+ * @param {(mode: 'lanes' | 'packets') => void} props.onViewModeChange
+ * @param {boolean} props.searchTruncated The session exceeds the search scan limit.
  */
 export default function FilterBar({
   searchTerm,
@@ -38,6 +41,9 @@ export default function FilterBar({
   matchCount,
   countText,
   isConnected,
+  viewMode,
+  onViewModeChange,
+  searchTruncated,
 }) {
   const matchLabel = matchCount === 1 ? 'match' : 'matches'
 
@@ -48,14 +54,33 @@ export default function FilterBar({
         <input
           value={searchTerm}
           onChange={(event) => onSearchTermChange(event.target.value)}
-          placeholder="Search inside payloads, e.g. a credential"
-          aria-label="Search payloads"
+          placeholder="Search all event fields"
+          aria-label="Search all event fields"
         />
         {searchTerm && (
           <button className="btn-icon btn" onClick={() => onSearchTermChange('')} aria-label="Clear search">
             ×
           </button>
         )}
+      </div>
+
+      <div className="timeline-view-switch" role="group" aria-label="Live timeline view">
+        <button
+          type="button"
+          className={viewMode === 'lanes' ? 'is-selected' : ''}
+          aria-pressed={viewMode === 'lanes'}
+          onClick={() => onViewModeChange('lanes')}
+        >
+          Lanes
+        </button>
+        <button
+          type="button"
+          className={viewMode === 'packets' ? 'is-selected' : ''}
+          aria-pressed={viewMode === 'packets'}
+          onClick={() => onViewModeChange('packets')}
+        >
+          Packets
+        </button>
       </div>
 
       <EventTypeChips
@@ -77,7 +102,7 @@ export default function FilterBar({
       <span className="filterbar-count">
         {countText ??
           (isSearchMode
-            ? `${isSearching ? '…' : matchCount} ${matchLabel} in Elasticsearch`
+            ? `${isSearching ? '…' : matchCount} ${matchLabel} in Elasticsearch${searchTruncated ? ' · first 100,000 events searched' : ''}`
             : `${matchCount.toLocaleString()} live`)}
       </span>
 

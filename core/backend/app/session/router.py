@@ -128,6 +128,21 @@ async def read_session_events(session_id: ResourceId, service: SessionService = 
     return await service.events(session_id)
 
 
+@sessions.get("/{session_id}/search")
+async def search_session_events(
+    session_id: ResourceId,
+    q: str = Query(min_length=1, max_length=256),
+    service: SessionService = Depends(get_session_service),
+):
+    results, truncated = await service.search_events(session_id, q.strip())
+    return {"session_id": session_id, "results": results, "truncated": truncated}
+
+
+@sessions.get("/{session_id}/psf-keys")
+async def read_session_psf_keys(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+    return {"session_id": session_id, "keys": await service.psf_keys(session_id)}
+
+
 @sessions.get("/{session_id}/events/page", response_model=EventPage)
 async def read_session_events_page(
     session_id: ResourceId,
