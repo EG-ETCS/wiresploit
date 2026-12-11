@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.database import ElasticsearchStore
-from app.session.event_search import compile_search
+from app.session.event_search import build_search_plan, compile_search
 from app.models.dut import DUT_INDEX, DUT_MAPPINGS, Dut
 from app.models.event import EVENT_INDEX, iso_to_ns
 from app.models.session import (
@@ -410,16 +410,26 @@ class ElasticsearchEventRepository:
         )
 
     async def search_for_session(self, session_id: str, query: str) -> tuple[list[dict], bool]:
-        """Search payload or structured event fields for one session."""
-        matches_query = compile_search(query)
-        stored, truncated = await self._store.scan(
-            EVENT_INDEX,
-            _session_events_query(session_id),
-            [{"timestamp": "asc"}, {"node_id": "asc"}],
-            SESSION_EVENT_LIMIT,
-        )
-        matches = [source for source in stored if matches_query(source)]
-        return matches, truncated
+        """Search the session using ES filters; limit returned matches, not input events."""
+        candidate, verify = build_search_plan(query)
+        scoped = {"bool": {"filter": [_session_events_query(session_id), candidate]}}
+        sort = [{"timestamp": "asc"}, {"node_id": "asc"}]
+        if verify is None:
+            return await self._store.scan(EVENT_INDEX, scoped, sort, SESSION_EVENT_LIMIT)
+
+        # Compatibility for source-only fields and legacy all-value searches.
+        # Stream candidates rather than loading the first 100,000 events.
+        matches = []
+        stream = self._store.scan_all(EVENT_INDEX, scoped, sort)
+        try:
+            async for source in stream:
+                if verify(source):
+                    if len(matches) == SESSION_EVENT_LIMIT:
+                        return matches, True
+                    matches.append(source)
+        finally:
+            await stream.aclose()
+        return matches, False
 
     async def psf_keys_for_session(self, session_id: str) -> list[str]:
         """Collect every flattened PSF key used by the session's events."""
@@ -563,11 +573,8 @@ class InMemoryEventRepository:
 
     async def search_for_session(self, session_id: str, query: str) -> tuple[list[dict], bool]:
         matches_query = compile_search(query)
-        matches = [
-            source for source in self.events.get(session_id, [])
-            if matches_query(source)
-        ]
-        return matches, False
+        matches = [source for source in self.events.get(session_id, []) if matches_query(source)]
+        return matches[:SESSION_EVENT_LIMIT], len(matches) > SESSION_EVENT_LIMIT
 
     async def psf_keys_for_session(self, session_id: str) -> list[str]:
         keys: set[str] = set()

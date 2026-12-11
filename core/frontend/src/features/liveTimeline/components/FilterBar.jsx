@@ -25,7 +25,7 @@ import { EventTypeSwatch } from './EventTypeTag.jsx'
  * @param {boolean} props.isConnected Live stream connection state.
  * @param {'lanes' | 'packets'} props.viewMode Current timeline surface.
  * @param {(mode: 'lanes' | 'packets') => void} props.onViewModeChange
- * @param {boolean} props.searchTruncated The session exceeds the search scan limit.
+ * @param {boolean} props.searchTruncated The result count exceeds the returned-match limit.
  */
 export default function FilterBar({
   searchTerm,
@@ -55,7 +55,7 @@ export default function FilterBar({
           value={searchTerm}
           onChange={(event) => onSearchTermChange(event.target.value)}
           placeholder="Search payload or use field:value..."
-          aria-label="Search payload or event fields"
+          aria-label="Search payload or use field:value..."
         />
         {searchTerm && (
           <button className="btn-icon btn" onClick={() => onSearchTermChange('')} aria-label="Clear search">
@@ -102,7 +102,7 @@ export default function FilterBar({
       <span className="filterbar-count">
         {countText ??
           (isSearchMode
-            ? `${isSearching ? '…' : matchCount} ${matchLabel} in Elasticsearch${searchTruncated ? ' · first 100,000 events searched' : ''}`
+            ? `${isSearching ? '…' : matchCount} ${matchLabel} in Elasticsearch${searchTruncated ? ' · first 100,000 matches shown' : ''}`
             : `${matchCount.toLocaleString()} live`)}
       </span>
 
