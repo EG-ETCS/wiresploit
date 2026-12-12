@@ -13,11 +13,14 @@ Owner: node
         -> optional HTTP forwarding to Fluent Bit: each burst's events as one
            JSON array per request, split only above FLUENT_BIT_MAX_REQUEST_BYTES
 
-The protocol is declared by whoever ran the capture, never guessed here: pi5la
-records it in each burst's sidecar, and --protocol says it for a capture made
-some other way. Adding I2C or SPI means adding a PROTOCOLS entry, not rewriting
-this. Only "uart" decodes today; "raw" ships a burst undecoded, so a bus nothing
-understands still gets timestamped and stored.
+The protocol is declared by whoever ran the capture, never guessed here. When
+the Node agent started the capture, the session folder holds capture_plan.json
+(D-34, D-35): every bus in it (UART rx and tx, SPI, I2C, raw) is decoded from
+each burst by one generic sigrok runner and a description per protocol
+(BUS_DECODERS), and each event carries its bus_name and direction. Without a
+plan, pi5la records one protocol in each burst's sidecar, and --protocol says it
+for a capture made some other way: "uart" decodes; "raw" ships a burst
+undecoded, so a bus nothing understands still gets timestamped and stored.
 
 Document fields, in this order:
 
@@ -186,7 +189,7 @@ def psf_from_meta(meta):
     """The sidecar fields that belong in a document, as psf keys."""
     extra = {k: meta[k] for k in PASSTHROUGH_FIELDS if meta.get(k) is not None}
     for key in ("protocol", "decode_channel", "baud", "edges", "active_channels",
-                "samples", "dut_id"):
+                "samples", "dut_id", "channels", "base_gpio"):
         if meta.get(key) is not None:
             extra["_" + key] = meta[key]       # consumed below, not emitted as-is
     return extra
@@ -533,6 +536,411 @@ for _name, _spec in PROTOCOLS.items():
     assert not _clash, "protocol %s shadows core psf field(s): %s" % (_name, _clash)
 
 
+# --------------------------------------------------------------------------
+# capture plans: every bus of a burst (D-34, POC 3)
+#
+# The Node agent writes capture_plan.json into the session folder before pi5la
+# starts. It lists the channels that are on and the buses they form. When a
+# burst's folder has one, every bus in it is decoded from the same burst, and
+# the sidecar's single protocol is not used.
+#
+# Decoding is one generic sigrok runner driven by a description per protocol
+# (BUS_DECODERS). Adding a protocol sigrok knows means adding a description
+# and the protocol in Core's channel screen and the agent's models.
+
+PLAN_FILE_NAME = "capture_plan.json"
+PLAN_VERSION = 1
+I2C_LINE_RE = re.compile(
+    r"^(?P<kind>Start|Repeat start|Stop|ACK|NACK|Address (?:read|write)|"
+    r"Data (?:read|write))(?::\s*(?P<value>[0-9A-Fa-f]{2}))?", re.IGNORECASE)
+
+
+class Stream:
+    """One sigrok run over a bus: the annotation classes that carry one
+    direction's data and errors.
+
+    sigrok-cli 0.7 prints annotations without their class, so each direction
+    is asked for in its own run and its direction is known from that.
+
+    Args:
+        direction: The value of psf.direction, for example "rx" or "mosi".
+        wire: The plan wire this direction needs, or None for always.
+        classes: Annotation classes to ask for.
+        classes_with: ``{wire: classes}`` used instead when that wire is in
+            the plan, for example SPI's whole-transfer classes when CS is.
+    """
+
+    def __init__(self, direction, wire, classes, classes_with=None):
+        self.direction = direction
+        self.wire = wire
+        self.classes = classes
+        self.classes_with = classes_with or {}
+
+    def classes_for(self, wires):
+        for wire, classes in self.classes_with.items():
+            if wire in wires:
+                return classes
+        return self.classes
+
+
+class BusDecoder:
+    """How one protocol is decoded with sigrok and described in psf.
+
+    Args:
+        name: The document's ``protocol`` field, for example "SPI".
+        decoder: sigrok's decoder id.
+        pins: Plan wire type -> sigrok channel name.
+        options: ``(plan options) -> {sigrok option: value}``.
+        streams: The sigrok runs to make (one per direction).
+        fields: ``(bus) -> dict`` of the protocol's own psf fields.
+        messages: ``(lines, stream, bus) -> [message]``; None groups
+            bytes by idle gap. A message is a dict with ``start``, ``end``,
+            ``payload`` (bytes), ``errors`` (list) and ``fields`` (dict).
+    """
+
+    def __init__(self, name, decoder, pins, options, streams, fields, messages=None):
+        self.name = name
+        self.decoder = decoder
+        self.pins = pins
+        self.options = options
+        self.streams = streams
+        self.fields = fields
+        self.messages = messages
+
+
+def parse_lines(lines):
+    """sigrok annotation lines -> [{start, end, text, bytes, error}], in order.
+
+    A line holding hex bytes gives them all (SPI transfers print several); a
+    line with no bytes is kept only when it reads like an error.
+    """
+    out = []
+    for line in lines:
+        m = ANNOTATION_RE.match(line.strip())
+        if not m:
+            continue
+        text = m.group("text").strip()
+        words = text.split()
+        data = [int(w, 16) for w in words if HEX_RE.fullmatch(w)]
+        is_bytes = bool(words) and len(data) == len(words)
+        if not is_bytes and not ERROR_TEXT_RE.search(text):
+            continue
+        out.append({
+            "start": int(m.group("start")),
+            "end": int(m.group("end")),
+            "text": text,
+            "bytes": data if is_bytes else [],
+            "error": not is_bytes,
+        })
+    out.sort(key=lambda e: (e["start"], e["end"]))
+    return out
+
+
+def gap_messages(lines, stream, bus, gap_bytes=DEFAULT_GAP_BYTES):
+    """Group decoded bytes into messages wherever the line is idle.
+
+    A line with several bytes (an SPI transfer) is a message of its own. Single
+    bytes are joined until the silence before the next one is longer than
+    ``gap_bytes`` times the typical byte's length in this burst.
+    """
+    events = parse_lines(lines)
+    singles = [e for e in events if len(e["bytes"]) <= 1]
+    lengths = sorted(e["end"] - e["start"] for e in singles if e["bytes"])
+    typical = lengths[len(lengths) // 2] if lengths else 0
+    gap = gap_bytes * typical
+    messages, current = [], []
+
+    def close():
+        if current and any(e["bytes"] for e in current):
+            messages.append({
+                "start": current[0]["start"],
+                "end": current[-1]["end"],
+                "payload": bytes(b for e in current for b in e["bytes"]),
+                "errors": [e["text"] for e in current if e["error"]],
+                "fields": {},
+            })
+        current.clear()
+
+    for event in events:
+        if len(event["bytes"]) > 1:
+            close()
+            current.append(event)
+            close()
+            continue
+        if current and event["start"] - current[-1]["end"] > gap:
+            close()
+        current.append(event)
+    close()
+    return messages
+
+
+def i2c_messages(lines, stream, bus):
+    """Group I2C annotations into transactions, from Start to Stop.
+
+    The payload is the data bytes; the address, read or write, and the NACK
+    count go into psf. A repeated start begins a new transaction.
+    """
+    messages, current = [], None
+
+    def close(end):
+        if current and current["address"] is not None:
+            messages.append({
+                "start": current["start"],
+                "end": end,
+                "payload": bytes(current["data"]),
+                "errors": [],
+                "fields": {
+                    "i2c_address": f"0x{current['address']:02X}",
+                    "i2c_rw": current["rw"],
+                    "i2c_nack_count": current["nacks"],
+                },
+                "direction": current["rw"],
+            })
+
+    for line in sorted(lines, key=_annotation_start):
+        m = ANNOTATION_RE.match(line.strip())
+        if not m:
+            continue
+        item = I2C_LINE_RE.match(m.group("text").strip())
+        if not item:
+            continue
+        kind = item.group("kind").lower()
+        start, end = int(m.group("start")), int(m.group("end"))
+        if kind in ("start", "repeat start"):
+            if current:
+                close(start)
+            current = {"start": start, "address": None, "rw": None, "data": [],
+                       "nacks": 0}
+        elif current is None:
+            continue
+        elif kind.startswith("address"):
+            current["address"] = int(item.group("value"), 16)
+            current["rw"] = "read" if kind.endswith("read") else "write"
+        elif kind.startswith("data") and item.group("value"):
+            current["data"].append(int(item.group("value"), 16))
+        elif kind == "nack":
+            current["nacks"] += 1
+        elif kind == "stop":
+            close(end)
+            current = None
+    if current:
+        close(current["start"])
+    return messages
+
+
+def _annotation_start(line):
+    m = ANNOTATION_RE.match(line.strip())
+    return (int(m.group("start")), int(m.group("end"))) if m else (0, 0)
+
+
+def _uart_options(o):
+    return {"baudrate": o["baud"], "data_bits": o["data_bits"], "parity": o["parity"],
+            "stop_bits": f"{o['stop_bits']:.1f}", "format": "hex"}
+
+
+def _spi_options(o):
+    return {"cpol": o["mode"] >> 1, "cpha": o["mode"] & 1,
+            "bitorder": o["bit_order"].replace("_", "-"),
+            "cs_polarity": o["cs_polarity"].replace("_", "-"), "wordsize": 8}
+
+
+BUS_DECODERS = {
+    "uart": BusDecoder(
+        "UART", "uart", {"rx": "rx", "tx": "tx"}, _uart_options,
+        [Stream("rx", "rx", ["rx-data", "rx-parity-err", "rx-break", "rx-warnings"]),
+         Stream("tx", "tx", ["tx-data", "tx-parity-err", "tx-break", "tx-warnings"])],
+        lambda bus: {"baud_rate": bus["options"]["baud"],
+                     "data_bits": bus["options"]["data_bits"],
+                     "parity": bus["options"]["parity"],
+                     "stop_bits": bus["options"]["stop_bits"]},
+    ),
+    "spi": BusDecoder(
+        "SPI", "spi", {"clk": "clk", "mosi": "mosi", "miso": "miso", "cs": "cs"},
+        _spi_options,
+        [Stream("mosi", "mosi", ["mosi-data", "warnings"],
+                {"cs": ["mosi-transfer", "warnings"]}),
+         Stream("miso", "miso", ["miso-data", "warnings"],
+                {"cs": ["miso-transfer", "warnings"]})],
+        lambda bus: {"spi_mode": bus["options"]["mode"],
+                     "spi_bit_order": bus["options"]["bit_order"],
+                     "spi_cs_polarity": bus["options"]["cs_polarity"]},
+    ),
+    "i2c": BusDecoder(
+        "I2C", "i2c", {"scl": "scl", "sda": "sda"}, lambda o: {},
+        [Stream(None, None, ["start", "repeat-start", "stop", "ack", "nack",
+                             "address-read", "address-write", "data-read",
+                             "data-write", "warnings"])],
+        lambda bus: {},
+        messages=i2c_messages,
+    ),
+}
+
+
+def load_plan(sr_path):
+    """The capture plan of the session a burst belongs to, or None.
+
+    Raises:
+        Error: The plan exists but cannot be read, or is a version this
+            sr2es does not know.
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(sr_path)), PLAN_FILE_NAME)
+    try:
+        with open(path) as f:
+            plan = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise Error(f"{path} is unreadable: {e}")
+    if not isinstance(plan, dict) or plan.get("version") != PLAN_VERSION:
+        version = plan.get("version") if isinstance(plan, dict) else None
+        raise Error(f"{path}: unknown plan version {version!r}")
+    return plan
+
+
+def run_sigrok(path, decoder, pins, options, classes, sigrok):
+    """Run one sigrok decoder over a burst and return its annotation lines."""
+    spec = ":".join([decoder] + [f"{k}={v}" for k, v in pins.items()] +
+                    [f"{k}={v}" for k, v in options.items()])
+    argv = [sigrok, "-i", path, "-P", spec, "-A", decoder + "=" + ":".join(classes),
+            "--protocol-decoder-samplenum"]
+    try:
+        done = subprocess.run(argv, capture_output=True, timeout=600, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Error(f"cannot run {sigrok}: {e}")
+    if done.returncode != 0:
+        reason = done.stderr.decode("utf-8", "replace").strip()[:400]
+        raise Error(f"sigrok-cli {decoder} failed: {reason}")
+    return done.stdout.decode("utf-8", "replace").splitlines()
+
+
+def decode_bus(sr_path, bus, base_gpio, sigrok, gap_bytes=DEFAULT_GAP_BYTES):
+    """Decode one plan bus of a burst into messages, each with its direction."""
+    spec = BUS_DECODERS[bus["protocol"]]
+    wires = bus["wires"]
+    pins = {spec.pins[w]: f"GPIO{base_gpio + ch}" for w, ch in wires.items()}
+    options = spec.options(bus.get("options") or {})
+    out = []
+    for stream in spec.streams:
+        if stream.wire is not None and stream.wire not in wires:
+            continue
+        lines = run_sigrok(sr_path, spec.decoder, pins, options,
+                           stream.classes_for(wires), sigrok)
+        if spec.messages:
+            found = spec.messages(lines, stream, bus)
+        else:
+            found = gap_messages(lines, stream, bus, gap_bytes)
+        for message in found:
+            message.setdefault("direction", stream.direction)
+            message["channel"] = wires.get(stream.wire) if stream.wire else \
+                _data_channel(bus)
+            out.append(message)
+    out.sort(key=lambda m: (m["start"], m["end"]))
+    return out
+
+
+def _data_channel(bus):
+    """The channel a bus's data travels on, for psf.channel."""
+    for wire in ("sda", "rx", "mosi", "miso", "level"):
+        if wire in bus["wires"]:
+            return bus["wires"][wire]
+    return min(bus["wires"].values())
+
+
+def plan_bus_fields(bus, plan):
+    """psf fields every event of a plan bus carries: its name and wiring."""
+    names = {str(ch["channel"]): ch.get("name") for ch in plan.get("channels", [])}
+    fields = {"bus_name": bus["bus_name"]}
+    for wire, ch in sorted(bus["wires"].items()):
+        fields[f"{bus['protocol']}_{wire}_channel"] = ch
+    fields["channel_names"] = ",".join(
+        f"ch{ch}={names.get(str(ch)) or f'ch{ch}'}"
+        for ch in sorted(set(bus["wires"].values())))
+    return fields
+
+
+def plan_documents(sr_path, start_ns, rate_hz, opts, extra, plan):
+    """Every document one burst gives under a capture plan, in time order."""
+    base_gpio = int(plan.get("base_gpio", opts.base_gpio))
+    recorded = extra.get("_channels")
+    names = {ch["channel"]: ch.get("name") for ch in plan.get("channels", [])}
+    docs = []
+    for bus in plan.get("buses", []):
+        highest = max(bus["wires"].values())
+        if recorded is not None and highest >= int(recorded):
+            raise Error(f"bus {bus['bus_name']} uses ch{highest}, but this burst "
+                        f"recorded {recorded} channel(s)")
+        if bus["protocol"] == "raw":
+            ch = _data_channel(bus)
+            active = extra.get("_active_channels")
+            if active is not None and ch not in active:
+                continue
+            opts.channel, opts.port = ch, names.get(ch)
+            doc = build_raw_document(start_ns, rate_hz, opts, extra,
+                                     extra.get("_samples") or 0)
+            doc["psf"].pop("event_id", None)
+            doc["psf"].update(plan_bus_fields(bus, plan))
+            docs.append(stamp_event_id(doc))
+            continue
+        if bus["protocol"] not in BUS_DECODERS:
+            raise Error(f"bus {bus['bus_name']}: no decoder for protocol "
+                        f"{bus['protocol']!r}")
+        spec = BUS_DECODERS[bus["protocol"]]
+        for message in decode_bus(sr_path, bus, base_gpio, opts.sigrok, opts.gap_bytes):
+            opts.channel, opts.base_gpio = message["channel"], base_gpio
+            opts.port = names.get(message["channel"])
+            docs.append(plan_document(message, start_ns, rate_hz, opts, extra, spec,
+                                      bus, plan))
+    docs.sort(key=lambda d: (d["timestamp"], d["psf"].get("start_sample", 0)))
+    return docs
+
+
+def plan_document(message, start_ns, rate_hz, opts, extra, spec, bus, plan):
+    """One decoded message of a plan bus -> one document."""
+    payload = message["payload"]
+    hex_payload = payload.hex()
+    truncated = len(hex_payload) > MAX_PAYLOAD_HEX
+    if truncated:
+        hex_payload = hex_payload[:MAX_PAYLOAD_HEX]
+    errors = message["errors"]
+    psf = core_psf(opts, extra)
+    psf.update({
+        "byte_count": len(payload),
+        "text": printable(payload),
+        "error": bool(errors),
+        "start_sample": message["start"],
+        "end_sample": message["end"],
+        "samplerate_hz": int(rate_hz),
+    })
+    if errors:
+        psf["errors"] = errors[:20]
+    if truncated:
+        psf["payload_truncated"] = True
+    psf.update(plan_bus_fields(bus, plan))
+    if message.get("direction"):
+        psf["direction"] = message["direction"]
+    psf.update(spec.fields(bus))
+    psf.update(message.get("fields") or {})
+    document = {
+        "timestamp": iso_nanos(start_ns + round(message["start"] * 1e9 / rate_hz)),
+    }
+    document.update(identity_fields(opts))
+    document.update({
+        "event_type": EVENT_TYPE,
+        "protocol": spec.name,
+        "duration": round((message["end"] - message["start"]) / rate_hz * 1e9),
+        "length_bytes": len(payload),
+        "payload_hex": hex_payload,
+        "psf": psf,
+    })
+    return stamp_event_id(document)
+
+
+def plan_keeps_samples(plan):
+    """Whether a plan's bursts keep their .sr once shipped: only when no bus
+    is decoded, because then the samples are the only copy of the traffic."""
+    return all(bus.get("protocol") == "raw" for bus in plan.get("buses", []))
+
+
 def valid_dut_id(value):
     """Return whether a DUT ID follows the rule pi5la and the test page apply.
 
@@ -728,6 +1136,7 @@ def documents_for(path, opts):
     derives it from ``path``.
     """
     flag_channel, flag_baud = opts.channel, opts.baud
+    flag_port, flag_base_gpio = getattr(opts, "port", None), opts.base_gpio
     flag_dut_id = getattr(opts, "dut_id", None)
     flag_session_id = getattr(opts, "session_id", None)
     if not flag_session_id:
@@ -738,6 +1147,7 @@ def documents_for(path, opts):
         # A sweep calls this once per burst with the same opts, so one burst's
         # sidecar must not become the next burst's default.
         opts.channel, opts.baud = flag_channel, flag_baud
+        opts.port, opts.base_gpio = flag_port, flag_base_gpio
         opts.dut_id = flag_dut_id
         opts.session_id = flag_session_id
 
@@ -745,8 +1155,10 @@ def documents_for(path, opts):
 def _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id=None):
     """documents_for's loop; the flag_ arguments are the defaults."""
     docs = []
+    flag_port, flag_base_gpio = getattr(opts, "port", None), opts.base_gpio
     for sr_path, start_ns, rate_hz, extra in load_meta(path):
         opts.current_file = sr_path
+        opts.port, opts.base_gpio = flag_port, flag_base_gpio
         opts.channel = flag_channel     # one burst's sidecar must not set the next's
         opts.baud = flag_baud
         opts.dut_id = flag_dut_id
@@ -758,6 +1170,13 @@ def _documents_for(path, opts, flag_channel, flag_baud, flag_dut_id=None):
                 raise Error("%s.meta.json has an invalid dut_id %r"
                             % (sr_path, extra["_dut_id"]))
             opts.dut_id = extra["_dut_id"]
+
+        # The session's capture plan, when there is one, says what every bus
+        # is, so each is decoded from this burst (D-34).
+        plan = load_plan(sr_path)
+        if plan is not None:
+            docs.extend(plan_documents(sr_path, start_ns, rate_hz, opts, extra, plan))
+            continue
 
         # A burst records the protocol it was captured under. Trust that over
         # the command line: the flag may just be a sweep's default, while the
@@ -875,8 +1294,13 @@ def write_preview(sr_path, docs):
             truncated = True
             del kept[PREVIEW_MAX_BYTES:]
             break
+    protocols = []
+    for doc in with_payload:
+        name = str(doc.get("protocol", ""))
+        if name not in protocols:
+            protocols.append(name)
     preview = {
-        "protocol": str(docs[0].get("protocol", "")),
+        "protocol": " + ".join(protocols),
         "events": len(docs),
         "bytes_hex": " ".join(f"{b:02X}" for b in kept),
         "ascii": "".join(chr(b) if 0x20 <= b <= 0x7E else "." for b in kept),
@@ -1411,7 +1835,11 @@ def ship_burst(directory, work, opts):
         return False
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
-    keep = PROTOCOLS[declared_protocol(sr_path, opts)].decode is None
+    plan = load_plan(sr_path)
+    if plan is not None:
+        keep = plan_keeps_samples(plan)
+    else:
+        keep = PROTOCOLS[declared_protocol(sr_path, opts)].decode is None
     mark_shipped(sr_path, n, keep_sr=keep)
     log_shipped(directory, sr_path, n, elapsed_ms)
     print("forwarded %s: %d event(s) accepted by Fluent Bit" %

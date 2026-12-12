@@ -36,6 +36,18 @@ DEFAULTS = {
     "WEB_UI_HOST": "0.0.0.0",
     "WEB_UI_PORT": "9090",
     "FLUENT_BIT_URL": "",
+    # Node agent (agent/node_agent.py, D-33). Empty CORE_URL: no status is
+    # sent. Empty NODE_TOKEN: every order from Core is refused.
+    "CORE_URL": "",
+    # Core's control API port, used with FLUENT_BIT_URL's host when CORE_URL
+    # is empty.
+    "CORE_PORT": "8000",
+    "NODE_TOKEN": "",
+    "AGENT_HOST": "0.0.0.0",
+    "AGENT_PORT": "8701",
+    # Test overrides for the capability scan. Empty: /sys and /dev.
+    "SYS_ROOT": "",
+    "DEV_ROOT": "",
 }
 
 # Where pi5la lives: an installed Node first, then a build in the repo.

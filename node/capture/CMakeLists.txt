@@ -185,6 +185,13 @@ if(PI5LA_PYTHON3)
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/web_ui/tests/test_app.py unit)
     pi5la_python_test(test_sr2es ${PI5LA_NODE_DIR}/exporter/tests/test_sr2es.py unit)
     pi5la_python_test(test_node_config ${PI5LA_NODE_DIR}/lib/tests/test_node_config.py unit)
+    # The Node agent (D-33): state machine and capture runner with a fake
+    # pi5la, the status reporter against a fake Core, and the HTTP API (skips
+    # without FastAPI and httpx).
+    pi5la_python_test(test_agent_state ${PI5LA_NODE_DIR}/agent/tests/test_agent_state.py unit)
+    pi5la_python_test(test_status_reporter
+        ${PI5LA_NODE_DIR}/agent/tests/test_status_reporter.py unit)
+    pi5la_python_test(test_agent_api ${PI5LA_NODE_DIR}/agent/tests/test_agent_api.py unit)
 endif()
 
 # --- Level 2: integration ----------------------------------------------------

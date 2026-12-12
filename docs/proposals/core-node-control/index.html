@@ -1,0 +1,1100 @@
+<meta charset="utf-8">
+<title>Core-controlled Node over HTTP</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: a lab-manual proposal page. 56 px top bar, one reading column of
+ * about 70 characters, flow steps and diagrams run wider. Tokens come from
+ * brand/colors.css (design system §2); the dark values below mirror its
+ * .ws-dark block so the page follows the viewer's theme.
+ */
+:root {
+  /* Same values as brand/colors.css, repeated so the page renders without it. */
+  --ws-wire: #D3D6DA; --ws-signal: #D63A25;
+  --ws-lane-network: #2A78D6; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #6250D6; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #8A9099;
+  --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #FFFFFF;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 56px;
+  --read-w: 46rem;
+  --wide-w: 68rem;
+  --radius: 6px;
+  --card-radius: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-wire: #474C52; --ws-signal: #F2614C;
+    --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+    --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+    --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+    --ws-on-signal: #121416;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ws-wire: #474C52; --ws-signal: #F2614C;
+  --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+  --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+  --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #121416;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body {
+  margin: 0;
+  background: var(--ws-bg);
+  color: var(--ws-text);
+  font: 400 16px/24px var(--ws-font-text);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+
+/* top bar */
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 30; background: var(--ws-bg);
+}
+.topbar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20;
+  height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg);
+  border-bottom: 1px solid var(--ws-line);
+}
+.topbar img { height: 20px; width: auto; display: block; }
+.logo-dark { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-light { display: none !important; }
+  :root:not([data-theme="light"]) .logo-dark { display: block !important; }
+}
+:root[data-theme="dark"] .logo-light { display: none !important; }
+:root[data-theme="dark"] .logo-dark { display: block !important; }
+.crumb {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line);
+}
+
+main {
+  padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+main > .wide { max-width: var(--wide-w); }
+
+/* type */
+h1, h2, h3 { font-family: var(--ws-font-display); text-wrap: balance; color: var(--ws-text); }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted);
+}
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code {
+  background: var(--ws-panel); border: 1px solid var(--ws-line);
+  border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere;
+}
+pre {
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 14px; overflow-x: auto; line-height: 20px; margin: 0 0 16px;
+}
+.muted { color: var(--ws-text-muted); }
+
+/* meta strip */
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 32px; }
+.meta div { display: flex; flex-direction: column; }
+.meta .v { font-size: 14px; line-height: 20px; }
+
+/* contents */
+.contents { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px 24px; margin-bottom: 8px; }
+.contents ol { margin: 8px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 14px; line-height: 22px; }
+.contents li { break-inside: avoid; }
+@media (max-width: 640px) { .contents ol { columns: 1; } }
+
+/* sections */
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+section.chapter > .wide { max-width: var(--wide-w); }
+
+/* tables */
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th {
+  text-align: left; font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted);
+  padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ws-line); vertical-align: bottom;
+}
+td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--ws-line); vertical-align: top; }
+tr:hover td { background: var(--ws-panel); }
+td.pick { font-weight: 600; }
+
+/* callouts */
+.note {
+  background: var(--ws-panel); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.note strong { font-weight: 600; }
+
+/* diagrams */
+.figure { overflow-x: auto; margin: 8px auto 24px; border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.figure svg { display: block; min-width: 720px; width: 100%; height: auto; }
+.figure figcaption, .cap { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 8px; }
+svg .box { fill: var(--ws-bg); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-new { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; stroke-dasharray: 5 4; }
+svg .group { fill: var(--ws-panel); stroke: none; }
+svg .t { fill: var(--ws-text); font: 600 14px var(--ws-font-text); }
+svg .ts { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-mono); }
+svg .tl { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-text); }
+svg .ey { fill: var(--ws-text-muted); font: 500 11px var(--ws-font-mono); letter-spacing: .08em; }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .ln-strong { stroke: var(--ws-text); stroke-width: 2; fill: none; }
+svg .ln-dash { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .pill { fill: var(--ws-bg); stroke: var(--ws-text-muted); stroke-width: 1; }
+svg .pill-bad { fill: var(--ws-bg); stroke: var(--ws-signal); stroke-width: 1.5; }
+svg .head { fill: var(--ws-text-muted); }
+svg .head-strong { fill: var(--ws-text); }
+
+/* flow steps */
+.phase { display: flex; align-items: baseline; gap: 12px; margin: 40px auto 16px; }
+.phase h3 { margin: 0; }
+.steps { display: flex; flex-direction: column; gap: 16px; }
+.step {
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px;
+  border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 24px;
+}
+@media (max-width: 860px) { .step { grid-template-columns: minmax(0, 1fr); } }
+.step-head { grid-column: 1 / -1; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.step-num { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; color: var(--ws-text-muted); min-width: 2.5em; }
+.step-head h4 { margin: 0; font: 700 18px/24px var(--ws-font-display); letter-spacing: -.01em; }
+.step-head .tag { margin-left: auto; }
+.step p { margin: 0 0 12px; font-size: 15px; line-height: 24px; }
+.step pre { font-size: 12px; line-height: 18px; margin: 0; }
+.wire-label { margin-bottom: 6px; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+  border: 1px solid var(--ws-line); border-radius: 6px; font: 500 12px/16px var(--ws-font-text);
+  color: var(--ws-text-muted); background: var(--ws-bg); white-space: nowrap;
+}
+
+/* mock Core screen */
+.screen { border: 1px solid var(--ws-line); border-radius: var(--card-radius); overflow: hidden; background: var(--ws-bg); min-width: 0; }
+.screen-bar {
+  height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  border-bottom: 1px solid var(--ws-line); font-size: 12px; color: var(--ws-text-muted);
+}
+.screen-bar img { height: 14px; width: auto; }
+.screen-bar .path { margin-left: auto; font-family: var(--ws-font-mono); font-size: 11px; }
+.screen-body { padding: 16px; font-size: 14px; line-height: 20px; }
+.screen-title { font: 700 15px/20px var(--ws-font-display); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.screen-title .aside { margin-left: auto; font: 500 12px/16px var(--ws-font-text); color: var(--ws-text-muted); }
+.n-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--ws-line); flex-wrap: wrap; }
+.n-row .who { flex: 1; min-width: 140px; }
+.n-row .name { font-weight: 600; }
+.n-row .sub { font-size: 12px; line-height: 16px; color: var(--ws-text-muted); }
+.mbtn {
+  height: 30px; padding: 0 12px; border-radius: 6px; font: 600 13px/28px var(--ws-font-text);
+  border: 1px solid var(--ws-line); color: var(--ws-text); background: transparent; white-space: nowrap;
+}
+.mbtn.primary { background: var(--ws-signal); border-color: var(--ws-signal); color: var(--ws-on-signal); }
+.mbtn.danger { color: var(--ws-signal); }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px;
+  background: var(--ws-panel); color: var(--ws-text-muted); font: 500 12px/16px var(--ws-font-text); white-space: nowrap;
+}
+.chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--ws-text-muted); display: inline-block; }
+.chip.on { color: var(--ws-text); }
+.chip.on i { background: var(--ws-text); }
+.chip.bad { color: var(--ws-signal); }
+.chip.bad i { background: var(--ws-signal); }
+.form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.f label { display: block; font-size: 12px; line-height: 16px; color: var(--ws-text-muted); margin-bottom: 4px; }
+.f .in {
+  height: 34px; border: 1px solid var(--ws-line); border-radius: 6px; padding: 0 10px;
+  display: flex; align-items: center; font-size: 14px; background: var(--ws-bg);
+}
+.f .in.mono { font-family: var(--ws-font-mono); letter-spacing: .12em; }
+.f .in.locked { background: var(--ws-panel); color: var(--ws-text-muted); }
+.screen-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; align-items: center; }
+.screen-foot .hint { margin-right: auto; font-size: 12px; color: var(--ws-text-muted); }
+.dialog-back { background: var(--ws-panel); padding: 16px; }
+.dialog { background: var(--ws-bg); border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.checks { list-style: none; padding: 0; margin: 0; font-size: 14px; line-height: 26px; }
+.checks li::before { content: "✓"; font-family: var(--ws-font-mono); margin-right: 8px; color: var(--ws-text); }
+.checks li.wait::before { content: "…"; color: var(--ws-text-muted); }
+
+/* mini timeline (design system §6) */
+.tl { margin-top: 12px; border: 1px solid var(--ws-line); border-radius: 6px; overflow: hidden; }
+.tl-ruler {
+  display: grid; grid-template-columns: 136px 1fr; height: 24px; border-bottom: 1px solid var(--ws-line);
+  font: 500 11px/24px var(--ws-font-mono); color: var(--ws-text-subtle);
+}
+.tl-ruler span:last-child { display: flex; justify-content: space-between; padding: 0 8px; }
+.tl-lane { display: grid; grid-template-columns: 136px 1fr; height: 32px; }
+.tl-label { display: flex; align-items: center; gap: 6px; padding-left: 8px; font-size: 13px; font-weight: 500; border-right: 1px solid var(--ws-line); }
+.tl-label i { width: 8px; height: 8px; background: var(--ws-lane-uart); display: inline-block; }
+.tl-label small { font: 500 11px var(--ws-font-mono); color: var(--ws-text-subtle); }
+.tl-track { position: relative; }
+.tl-track::before { content: ""; position: absolute; left: 0; right: 0; top: 15px; height: 2px; background: var(--ws-wire); }
+.tl-block { position: absolute; top: 7px; height: 18px; border-radius: 4px; background: var(--ws-lane-uart); box-shadow: 0 0 0 1px var(--ws-bg); }
+
+.term { font-size: 12px; line-height: 18px; }
+
+/* sticker */
+.sticker-row { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; margin-bottom: 16px; }
+.sticker {
+  border: 1.5px solid var(--ws-text); border-radius: 8px; padding: 12px 16px; min-width: 220px;
+  font-family: var(--ws-font-mono); font-size: 13px; line-height: 22px;
+}
+.sticker .brand { font: 800 14px/20px var(--ws-font-display); letter-spacing: -.01em; margin-bottom: 4px; }
+.sticker .k { color: var(--ws-text-muted); display: inline-block; width: 3.5em; }
+.sticker .code { font-size: 18px; letter-spacing: .14em; font-weight: 600; }
+.sticker-row ul { flex: 1; min-width: 240px; margin: 0; }
+
+/* build order */
+.build { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 860px) { .build { grid-template-columns: minmax(0, 1fr); } }
+.build > div { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 20px; }
+.build h4 { margin: 4px 0 8px; font: 700 16px/22px var(--ws-font-display); }
+.build ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 22px; }
+
+footer {
+  margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--ws-line);
+  font-size: 13px; line-height: 20px; color: var(--ws-text-muted);
+}
+@media (max-width: 640px) {
+  h1 { font-size: 32px; line-height: 36px; }
+  .step { padding: 16px; }
+  .form { grid-template-columns: minmax(0, 1fr); }
+}
+/* endpoint cards (API reference) */
+.ep { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 20px 24px; margin-bottom: 16px; }
+.ep-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.ep-head .step-num { min-width: 2em; }
+.verb {
+  font: 600 12px/20px var(--ws-font-mono); letter-spacing: .04em; padding: 0 8px;
+  border: 1px solid var(--ws-text); border-radius: 4px; color: var(--ws-text);
+}
+.verb.get { border-color: var(--ws-line); color: var(--ws-text-muted); }
+.verb.del { border-color: var(--ws-signal); color: var(--ws-signal); }
+.ep-path { font: 600 15px/22px var(--ws-font-mono); overflow-wrap: anywhere; }
+.ep-head .tag { margin-left: auto; }
+.ep-facts { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-bottom: 12px; }
+.ep-facts b { font-weight: 600; color: var(--ws-text); }
+.ep p { font-size: 15px; line-height: 24px; margin: 0 0 12px; }
+.ep ol, .ep ul { font-size: 15px; line-height: 24px; margin: 0 0 12px; }
+.io { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 16px; }
+@media (max-width: 860px) { .io { grid-template-columns: minmax(0, 1fr); } }
+.io pre { font-size: 12px; line-height: 18px; margin: 0; }
+.errs { margin: 12px 0 0; font-size: 14px; line-height: 22px; padding-left: 18px; }
+.errs code { font-size: 12px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.two > div { min-width: 0; }
+.two pre { font-size: 12px; line-height: 18px; }
+td.keep { font-weight: 600; white-space: nowrap; }
+td.drop { font-weight: 600; white-space: nowrap; color: var(--ws-signal); }
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node · Proposal</span>
+</header>
+
+<main>
+  <div class="eyebrow">Proposal for discussion · not decided · version 2</div>
+  <h1>Core-controlled Node over HTTP</h1>
+  <p class="lede">How Core pairs a Node, opens a session on it, and starts and stops Capture and Actions, all over plain HTTP. The Node agent listens for Core's requests and sends its own status to Core. This version replaces the WebSocket draft of 2026-12-01.</p>
+
+  <div class="meta">
+    <div><span class="eyebrow">Area</span><span class="v">Node agent, Core Control Interface</span></div>
+    <div><span class="eyebrow">Requirements</span><span class="v mono">BR-MON-01 · BR-MON-04 · BR-ACT-01 · FR-ANA-01-1</span></div>
+    <div><span class="eyebrow">Date</span><span class="v mono">2026-12-03</span></div>
+  </div>
+
+  <nav class="contents" aria-label="Contents">
+    <span class="eyebrow">Contents</span>
+    <ol>
+      <li><a href="#changes">What changed since version 1</a></li>
+      <li><a href="#traffic">Three kinds of traffic</a></li>
+      <li><a href="#transport">Why HTTP both ways</a></li>
+      <li><a href="#architecture">Architecture</a></li>
+      <li><a href="#agent">Node agent design</a></li>
+      <li><a href="#states">Node states</a></li>
+      <li><a href="#configs">Two kinds of configuration</a></li>
+      <li><a href="#api-rules">API: common rules</a></li>
+      <li><a href="#api-node">API: Node agent endpoints</a></li>
+      <li><a href="#api-core">API: Core endpoint</a></li>
+      <li><a href="#sequence">One session, end to end</a></li>
+      <li><a href="#pairing">Pairing codes on stickers</a></li>
+      <li><a href="#reuse">What already exists</a></li>
+      <li><a href="#build">Build order</a></li>
+      <li><a href="#questions">Open questions</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section class="chapter" id="changes">
+    <div class="eyebrow">01</div>
+    <h2>What changed since version 1</h2>
+    <p>Three decisions from the Node team change the first draft:</p>
+    <ol>
+      <li><strong>HTTP stays.</strong> The Node agent is an HTTP endpoint that listens for Core's requests. It also sends updates to Core by itself, such as its status.</li>
+      <li><strong>Two JSON configurations.</strong> One common session configuration, the same for every Node in a session, and one configuration per function (Capture or Actions). The schemas are not written yet, so the fields on this page are examples.</li>
+      <li><strong>Start and stop per function.</strong> Creating a session sends the common configuration. Capture and Actions then each have their own start and stop.</li>
+    </ol>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>From version 1</th><th>In version 2</th></tr></thead>
+      <tbody>
+        <tr><td class="keep">Kept</td><td>Three kinds of traffic; events stay on Fluent Bit (D-27)</td><td>Unchanged</td></tr>
+        <tr><td class="keep">Kept</td><td>Node agent is the only program that drives <code>pi5la</code> and output pins</td><td>Unchanged</td></tr>
+        <tr><td class="keep">Kept</td><td>States Unpaired, Online, Ready, Running, Unreachable</td><td>Now mapped to API calls (§06)</td></tr>
+        <tr><td class="keep">Kept</td><td>Sticker pairing code, 5-try lockout, <code>--reset</code>, <code>--new-code</code>, mDNS</td><td><code>/setup</code> becomes <code>/pairing</code></td></tr>
+        <tr><td class="keep">Kept</td><td>Retry with backoff 1, 2, 4 … 30 s</td><td>Used for failed status sends</td></tr>
+        <tr><td class="keep">Kept</td><td>Safe retry of a start with the same session ID</td><td>Every start and stop can be repeated</td></tr>
+        <tr><td class="keep">Kept</td><td>Action rules: one whole action, Node does the timing, must be confirmed</td><td>Unchanged, under the session</td></tr>
+        <tr><td class="keep">Changed</td><td><code>configure</code> before <code>start</code></td><td>Common config on session create, function config on each start</td></tr>
+        <tr><td class="keep">Changed</td><td>Set up port closes after pairing</td><td>Port 8701 stays open as the API; every call needs the token</td></tr>
+        <tr><td class="drop">Dropped</td><td>WebSocket <code>/nodes</code>, ping and pong, <code>hello</code></td><td>Status <code>PUT</code> on change and every 5 s</td></tr>
+        <tr><td class="drop">Dropped</td><td><code>request_id</code> and the <code>reply</code> message</td><td>The HTTP response answers the request</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 02 -->
+  <section class="chapter" id="traffic">
+    <div class="eyebrow">02</div>
+    <h2>Three kinds of traffic</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Kind</th><th>Direction</th><th>Examples</th><th>Carried by</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Orders</td><td>Core → Node</td><td>pair, create session, start, stop, close</td><td>HTTP requests to the Node agent, port 8701</td></tr>
+        <tr><td class="pick">Status</td><td>Node → Core</td><td>state, burst count, action progress, last error</td><td>HTTP <code>PUT</code> to Core, on change and every 5 s</td></tr>
+        <tr><td class="pick">Events</td><td>Node → Core</td><td>Decoded UART bytes for the timeline</td><td>Fluent Bit over HTTP, as today</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note"><strong>Events do not move.</strong> <code>pi5la</code> → <code>sr2es</code> → Fluent Bit keeps working exactly as it does now, with its disk queue and retries (D-27). Orders and status never carry events.</div>
+  </section>
+
+  <!-- 03 -->
+  <section class="chapter" id="transport">
+    <div class="eyebrow">03</div>
+    <h2>Why HTTP both ways</h2>
+    <p>Each side calls the other with ordinary HTTP requests. Nobody keeps a connection open, so there is no reconnect logic, no request IDs and no message framing to write. Every request can be tried with <code>curl</code>, and FastAPI produces the API description for the Core team.</p>
+    <p>Three things the WebSocket gave for free now have to be done another way:</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Need</th><th>How it is met over HTTP</th></tr></thead>
+      <tbody>
+        <tr><td>Core needs the Node's address</td><td>mDNS finds the Node before pairing. After pairing, every status the Node sends carries its <code>address</code>, so a new DHCP address reaches Core within 5 s.</td></tr>
+        <tr><td>Core sees state changes at once</td><td>The Node sends its status on every change, not only on a timer.</td></tr>
+        <tr><td>Core notices a lost Node</td><td>The Node also sends its status every 5 s. Core marks it Unreachable after 15 s without one (3 missed).</td></tr>
+      </tbody>
+    </table></div>
+    <p>MQTT stays dropped for the reasons in version 1: one sender, a handful of Nodes, one network, and no need for a broker.</p>
+  </section>
+
+  <!-- 04 -->
+  <section class="chapter" id="architecture">
+    <div class="eyebrow">04</div>
+    <h2>Architecture</h2>
+    <p>Both Core and the Node agent accept HTTP. Orders go one way, status goes the other, and events keep their own path.</p>
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 880 360" role="img" aria-labelledby="arch-t arch-d">
+        <title id="arch-t">Core and Node architecture</title>
+        <desc id="arch-d">Core's control API sends orders to the Node agent's HTTP API on port 8701. The Node agent sends status to Core's control API. The Node agent starts pi5la and, later, Actions. pi5la listens to the DUT and sr2es forwards events to Fluent Bit on Core.</desc>
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="head"/></marker>
+          <marker id="ahs" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="head-strong"/></marker>
+        </defs>
+        <rect class="group" x="20" y="20" width="260" height="320" rx="10"/>
+        <text class="ey" x="36" y="44">CORE PC</text>
+        <rect class="group" x="380" y="20" width="320" height="320" rx="10"/>
+        <text class="ey" x="396" y="44">NODE · RASPBERRY PI 5</text>
+
+        <rect class="box" x="40" y="70" width="220" height="56" rx="6"/>
+        <text class="t" x="56" y="94">Control API</text>
+        <text class="ts" x="56" y="113">/api/v1/nodes/…</text>
+        <rect class="box" x="40" y="160" width="220" height="56" rx="6"/>
+        <text class="t" x="56" y="184">Web application</text>
+        <text class="tl" x="56" y="203">Nodes list, timeline</text>
+        <rect class="box" x="40" y="250" width="220" height="56" rx="6"/>
+        <text class="t" x="56" y="274">Fluent Bit</text>
+        <text class="tl" x="56" y="293">To Elasticsearch</text>
+        <line class="ln" x1="150" y1="128" x2="150" y2="156" marker-end="url(#ah)" marker-start="url(#ah)"/>
+        <line class="ln" x1="150" y1="248" x2="150" y2="220" marker-end="url(#ah)"/>
+
+        <rect class="box-new" x="400" y="70" width="280" height="56" rx="6"/>
+        <text class="t" x="416" y="94">Node agent</text>
+        <text class="ts" x="416" y="113">HTTP :8701 · owns the hardware</text>
+        <rect class="box-new" x="400" y="160" width="120" height="56" rx="6"/>
+        <text class="t" x="416" y="184">Actions</text>
+        <text class="tl" x="416" y="203">Later</text>
+        <rect class="box" x="560" y="160" width="120" height="56" rx="6"/>
+        <text class="t" x="576" y="184">pi5la</text>
+        <text class="tl" x="576" y="203">Capture</text>
+        <rect class="box" x="560" y="250" width="120" height="56" rx="6"/>
+        <text class="t" x="576" y="274">sr2es</text>
+        <text class="tl" x="576" y="293">Decode, forward</text>
+
+        <rect class="box" x="760" y="160" width="100" height="56" rx="6"/>
+        <text class="t" x="810" y="193" text-anchor="middle">DUT</text>
+
+        <line class="ln-strong" x1="264" y1="88" x2="396" y2="88" marker-end="url(#ahs)"/>
+        <text class="tl" x="330" y="80" text-anchor="middle">Orders, HTTP</text>
+        <line class="ln-strong" x1="396" y1="108" x2="264" y2="108" marker-end="url(#ahs)"/>
+        <text class="tl" x="330" y="126" text-anchor="middle">Status, HTTP PUT</text>
+
+        <line class="ln" x1="460" y1="128" x2="460" y2="156" marker-end="url(#ah)"/>
+        <line class="ln" x1="620" y1="128" x2="620" y2="156" marker-end="url(#ah)"/>
+        <line class="ln" x1="620" y1="218" x2="620" y2="246" marker-end="url(#ah)"/>
+        <line class="ln" x1="758" y1="188" x2="684" y2="188" marker-end="url(#ah)"/>
+        <text class="tl" x="720" y="180" text-anchor="middle">UART</text>
+        <path class="ln-dash" d="M558 278 L264 278" marker-end="url(#ah)"/>
+        <text class="tl" x="470" y="270">Events, HTTP</text>
+        <path class="ln-dash" d="M460 218 L460 326 L810 326 L810 220" marker-end="url(#ah)"/>
+        <text class="tl" x="716" y="318">Acts, later</text>
+      </svg>
+      <figcaption>Dashed boxes are new. Orders and status use the two thick arrows; events keep their Fluent Bit path.</figcaption>
+    </figure>
+  </section>
+
+  <!-- 05 -->
+  <section class="chapter" id="agent">
+    <div class="eyebrow">05</div>
+    <h2>Node agent design</h2>
+    <p>One Python program in <code>node/agent/</code>, run by systemd as <code>wiresploit-node-agent</code>. It uses FastAPI with uvicorn on port 8701. It is the only program that starts <code>pi5la</code> or drives an output pin, so Capture and Actions cannot fight over the hardware.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Part</th><th>Job</th><th>Built from</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">API</td><td>The routes in §09, the token check, and one error format</td><td>New, FastAPI</td></tr>
+        <tr><td class="pick">Models</td><td>Pydantic models for the common session config, the capture config and the action config. They check every request and generate <code>openapi.json</code> for the Core team.</td><td>New; filled in when the schemas are agreed</td></tr>
+        <tr><td class="pick">State machine</td><td>Holds the Node state, the open session and one lock. An order that does not fit the state gets <code>409 wrong_state</code>.</td><td>New</td></tr>
+        <tr><td class="pick">Capture runner</td><td>Turns the capture config into <code>pi5la</code> arguments, starts it in its own process group, and stops it</td><td><code>args.py capture_command()</code>, <code>app.py Runner</code>, <code>_spawn()</code>, <code>_force_stop()</code></td></tr>
+        <tr><td class="pick">Actions runner</td><td>Later. Runs one action at a time in a thread and does the timing itself. Checks its pins against Capture's.</td><td>New</td></tr>
+        <tr><td class="pick">Status reporter</td><td>A thread that sends the status to Core on every change and every 5 s, and retries with backoff</td><td>New</td></tr>
+        <tr><td class="pick">Pairing</td><td>The pairing code check and lockout, and the mDNS announcement</td><td>New; avahi is already on the Pi</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Files on the Pi</h3>
+<pre>&lt;install_dir&gt;/
+  node.conf                  PAIRING_CODE, NODE_TOKEN, CORE_URL, FLUENT_BIT_URL, NTP_SERVER  (mode 600)
+  captures/&lt;session_id&gt;/
+    session.json             the common session config, as received
+    capture.json             the capture config, as received, plus the pi5la arguments used
+    actions/&lt;action_id&gt;.json each action config and its result
+    *.sr, *.json             bursts and info files, as today</pre>
+    <p>The folder name is the session ID, so <code>sr2es.py session_id_for()</code> keeps putting Core's session ID on every event without any change. Saving each configuration next to the data means every capture records exactly how it was taken.</p>
+  </section>
+
+  <!-- 06 -->
+  <section class="chapter" id="states">
+    <div class="eyebrow">06</div>
+    <h2>Node states</h2>
+    <p>The BRD defines Online, Ready, Running and Unreachable. Pairing adds <strong>Unpaired</strong>, which needs adding to the terminology table (coding rules §1.5). Each change is caused by one API call.</p>
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 880 190" role="img" aria-labelledby="st-t st-d">
+        <title id="st-t">Node state machine</title>
+        <desc id="st-d">Unpaired goes to Online on pair, Online to Ready on create session, Ready to Running when Capture or Actions start, Running back to Ready when both have stopped, Ready back to Online on close session. Core shows a Node as Unreachable when no status arrives for 15 seconds; the next status brings back its real state.</desc>
+        <defs><marker id="ah2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="head"/></marker></defs>
+        <rect class="pill" x="20" y="50" width="110" height="44" rx="22"/><text class="t" x="75" y="77" text-anchor="middle">Unpaired</text>
+        <rect class="pill" x="200" y="50" width="110" height="44" rx="22"/><text class="t" x="255" y="77" text-anchor="middle">Online</text>
+        <rect class="pill" x="380" y="50" width="110" height="44" rx="22"/><text class="t" x="435" y="77" text-anchor="middle">Ready</text>
+        <rect class="pill" x="560" y="50" width="110" height="44" rx="22"/><text class="t" x="615" y="77" text-anchor="middle">Running</text>
+        <rect class="pill-bad" x="750" y="50" width="110" height="44" rx="22"/><text class="t" x="805" y="77" text-anchor="middle">Unreachable</text>
+        <line class="ln" x1="132" y1="72" x2="196" y2="72" marker-end="url(#ah2)"/><text class="tl" x="165" y="64" text-anchor="middle">pair</text>
+        <line class="ln" x1="312" y1="72" x2="376" y2="72" marker-end="url(#ah2)"/><text class="ts" x="345" y="40" text-anchor="middle">create session</text>
+        <line class="ln" x1="492" y1="72" x2="556" y2="72" marker-end="url(#ah2)"/><text class="tl" x="525" y="64" text-anchor="middle">start</text>
+        <line class="ln-dash" x1="672" y1="72" x2="746" y2="72" marker-end="url(#ah2)"/><text class="tl" x="710" y="88" text-anchor="middle">15 s silent</text>
+        <path class="ln" d="M615 96 L615 120 L455 120 L455 98" marker-end="url(#ah2)"/><text class="tl" x="535" y="138" text-anchor="middle">all stopped</text>
+        <path class="ln" d="M415 96 L415 160 L255 160 L255 98" marker-end="url(#ah2)"/><text class="tl" x="335" y="178" text-anchor="middle">close session</text>
+        <path class="ln-dash" d="M805 48 L805 22 L635 22 L635 46" marker-end="url(#ah2)"/><text class="tl" x="720" y="16" text-anchor="middle">next status</text>
+      </svg>
+      <figcaption>Unreachable is Core's view only: the Node never reports it. Unpair returns any state to Unpaired. Running means Capture, Actions or both are running.</figcaption>
+    </figure>
+    <div class="table-wrap"><table>
+      <thead><tr><th>State</th><th>Meaning</th><th>Calls accepted</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Unpaired</td><td>Not linked to a Core. Announced on mDNS with <code>state=unpaired</code>.</td><td><code>POST /pairing</code>, <code>GET /node</code></td></tr>
+        <tr><td class="pick">Online</td><td>Paired, sending status, no session open</td><td>Create session, read calls, unpair</td></tr>
+        <tr><td class="pick">Ready</td><td>Session open, nothing running</td><td>Start Capture or Actions, close session</td></tr>
+        <tr><td class="pick">Running</td><td>Capture, Actions or both running</td><td>Start the other function, stop either, close session</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 07 -->
+  <section class="chapter" id="configs">
+    <div class="eyebrow">07</div>
+    <h2>Two kinds of configuration</h2>
+    <p>Core sends two kinds of JSON object. The fields below are examples to show the split; the schemas are still to be written.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>Common session config</th><th>Function config</th></tr></thead>
+      <tbody>
+        <tr><td>Holds</td><td>What every Node in the session shares: DUT, time reference, limits</td><td>What one function does on this Node: buses, channels, rate; or the action steps</td></tr>
+        <tr><td>Same for every Node</td><td>Yes, Core sends the same object to all</td><td>No, one per Node and function</td></tr>
+        <tr><td>Sent with</td><td><code>POST /sessions</code></td><td><code>…/capture/start</code> or <code>…/actions/start</code></td></tr>
+        <tr><td>Saved as</td><td><code>session.json</code></td><td><code>capture.json</code>, <code>actions/&lt;action_id&gt;.json</code></td></tr>
+        <tr><td>Can change</td><td>No; close the session and open a new one</td><td>Yes, with stop and start again</td></tr>
+      </tbody>
+    </table></div>
+    <div class="two">
+      <div>
+        <div class="eyebrow wire-label">Common session config, example</div>
+<pre>{
+  "dut_id": "router-a",
+  "analyst": "analyst-1",
+  "time": {
+    "ntp_server": "&lt;core-host&gt;",
+    "max_clock_error_ms": 1
+  },
+  "limits": {
+    "max_duration_s": 3600,
+    "max_disk_mb": 2048
+  }
+}</pre>
+      </div>
+      <div>
+        <div class="eyebrow wire-label">Capture config, example</div>
+<pre>{
+  "rate": "50M",
+  "mode": "monitor",
+  "gap": "100ms", "pre": "10ms", "post": "50ms",
+  "channels": [
+    {"channel": 0, "name": "console_rx", "protocol": "uart",
+     "type": "rx", "bus_name": "console"},
+    {"channel": 2, "name": "flash_clk", "protocol": "spi",
+     "type": "clk", "bus_name": "flash"},
+    {"channel": 3, "name": "flash_mosi", "protocol": "spi",
+     "type": "mosi", "bus_name": "flash"}
+  ],
+  "buses": [
+    {"bus_name": "console", "protocol": "uart",
+     "wires": {"rx": 0},
+     "options": {"baud": 115200, "data_bits": 8,
+                 "parity": "none", "stop_bits": 1}},
+    {"bus_name": "flash", "protocol": "spi",
+     "wires": {"clk": 2, "mosi": 3},
+     "options": {"mode": 0, "bit_order": "msb_first",
+                 "cs_polarity": "active_low"}}
+  ]
+}</pre>
+      </div>
+    </div>
+    <p class="cap">Updated by D-34: <code>channels</code> lists every channel that is on; <code>buses</code> groups them into decoders, built by Core's channel screen (<code>docs/proposals/node-channel-config/</code>). The highest channel sets how many channels PIO records (here 4), and the rate must be 200&nbsp;MHz divided by a whole number, within the limit for that count. The agent writes the plan to <code>capture_plan.json</code> in the session folder. <code>sr2es</code> reads it and decodes every bus of each burst: UART, SPI, I2C and raw (D-35). The action config is shown with its endpoint in §09.</p>
+  </section>
+
+  <!-- 08 -->
+  <section class="chapter" id="api-rules">
+    <div class="eyebrow">08</div>
+    <h2>API: common rules</h2>
+    <ul>
+      <li><strong>Base path</strong> <code>/api/v1</code> on both sides. The Node agent listens on port 8701.</li>
+      <li><strong>JSON both ways,</strong> <code>Content-Type: application/json</code>.</li>
+      <li><strong>Token on every call</strong> except <code>POST /pairing</code> and <code>GET /node</code>: <code>Authorization: Bearer &lt;node_token&gt;</code>. Core makes the token at pairing; both directions use it.</li>
+      <li><strong>Times</strong> are UTC, ISO 8601, with nanoseconds, the same as events: <code>2026-12-03T09:40:01.592849000Z</code>.</li>
+      <li><strong>IDs</strong> (<code>session_id</code>, <code>action_id</code>) are made by Core: 1 to 64 characters from <code>A-Z a-z 0-9 _ -</code>, because they become folder and file names.</li>
+      <li><strong>Every order can be repeated.</strong> Sending the same start, stop or close again returns the same answer and changes nothing, so Core can retry after a timeout.</li>
+      <li><strong>Start and stop wait for the result.</strong> A capture start answers once <code>pi5la</code> is running (under 1 s); a stop answers once it has exited (up to 10 s). Only an action start answers at once (202), because actions can run for a long time.</li>
+    </ul>
+    <h3>Errors</h3>
+    <p>Every error has the same body. <code>state</code> is the Node's state at that moment, so Core can correct its view at once.</p>
+<pre>{"error": "wrong_state",
+ "detail": "a capture is already running in session S-42",
+ "state": "Running"}</pre>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Status</th><th><code>error</code></th><th>When</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">400</td><td class="mono">invalid_config</td><td>A field is missing or out of range. <code>field</code> names it.</td></tr>
+        <tr><td class="mono">401</td><td class="mono">unauthorized</td><td>Missing or wrong token</td></tr>
+        <tr><td class="mono">401</td><td class="mono">wrong_code</td><td>Wrong pairing code. <code>tries_left</code> says how many remain.</td></tr>
+        <tr><td class="mono">403</td><td class="mono">not_confirmed</td><td>An action without <code>"confirmed": true</code> (BR-ACT-01)</td></tr>
+        <tr><td class="mono">404</td><td class="mono">no_such_session</td><td>Unknown <code>session_id</code> or <code>action_id</code></td></tr>
+        <tr><td class="mono">409</td><td class="mono">wrong_state</td><td>The call does not fit the current state</td></tr>
+        <tr><td class="mono">409</td><td class="mono">pin_in_use</td><td>An action needs a GPIO that Capture is using. <code>gpio</code> names it.</td></tr>
+        <tr><td class="mono">423</td><td class="mono">pairing_locked</td><td>5 wrong codes. <code>retry_after_s</code> says when to try again.</td></tr>
+        <tr><td class="mono">500</td><td class="mono">start_failed</td><td><code>pi5la</code> exited during start. <code>detail</code> holds its last error line.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 09 -->
+  <section class="chapter" id="api-node">
+    <div class="eyebrow">09</div>
+    <h2>API: Node agent endpoints</h2>
+    <p>Core calls these. All paths start with <code>/api/v1</code>.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>Call</th><th>Does</th><th>State</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">1</td><td class="mono">POST /pairing</td><td>Links the Node to Core</td><td>Unpaired → Online</td></tr>
+        <tr><td class="mono">2</td><td class="mono">DELETE /pairing</td><td>Unlinks it</td><td>any → Unpaired</td></tr>
+        <tr><td class="mono">3</td><td class="mono">GET /node</td><td>Who the Node is and what it can do</td><td>—</td></tr>
+        <tr><td class="mono">4</td><td class="mono">POST /sessions</td><td>Opens a session with the common config</td><td>Online → Ready</td></tr>
+        <tr><td class="mono">5</td><td class="mono">GET /sessions/{session_id}</td><td>Session, Capture and Actions state</td><td>—</td></tr>
+        <tr><td class="mono">6</td><td class="mono">POST /sessions/{session_id}/capture/start</td><td>Starts <code>pi5la</code> with the capture config</td><td>Ready → Running</td></tr>
+        <tr><td class="mono">7</td><td class="mono">POST /sessions/{session_id}/capture/stop</td><td>Stops <code>pi5la</code></td><td>→ Ready if no action runs</td></tr>
+        <tr><td class="mono">8</td><td class="mono">POST /sessions/{session_id}/actions/start</td><td>Runs one confirmed action</td><td>→ Running</td></tr>
+        <tr><td class="mono">9</td><td class="mono">GET /sessions/{session_id}/actions/{action_id}</td><td>Progress of one action</td><td>—</td></tr>
+        <tr><td class="mono">10</td><td class="mono">POST /sessions/{session_id}/actions/stop</td><td>Aborts the running action</td><td>→ Ready if Capture is stopped</td></tr>
+        <tr><td class="mono">11</td><td class="mono">POST /sessions/{session_id}/close</td><td>Stops everything, closes the session</td><td>→ Online</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="wide">
+
+      <h3>Pairing and identity</h3>
+
+      <article class="ep" id="ep-1">
+        <div class="ep-head"><span class="step-num">01</span><span class="verb">POST</span><span class="ep-path">/api/v1/pairing</span><span class="tag">Unpaired → Online</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, when the analyst sets up a Node</span><span><b>Auth</b> pairing code, no token</span></div>
+        <p>Checks the code from the sticker, then saves Core's settings in <code>node.conf</code>, stops announcing <code>state=unpaired</code> on mDNS, sets NTP to Core's time reference (BR-MON-04), and starts the status reporter. Its first status goes out at once.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div>
+<pre>{"pairing_code": "482915",
+ "node_name": "pi5la-02",
+ "core_url": "http://&lt;core-host&gt;:8000",
+ "node_token": "&lt;random, made by Core&gt;",
+ "fluent_bit_url": "http://&lt;core-host&gt;:9880/",
+ "ntp_server": "&lt;core-host&gt;"}</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"node_id": "pi5la-02",
+ "state": "Online"}</pre></div>
+        </div>
+        <ul class="errs">
+          <li><code>401 wrong_code</code> with <code>tries_left</code></li>
+          <li><code>423 pairing_locked</code> after 5 wrong codes, for 60 s</li>
+          <li><code>409 wrong_state</code> if already paired: unpair first</li>
+        </ul>
+      </article>
+
+      <article class="ep" id="ep-2">
+        <div class="ep-head"><span class="step-num">02</span><span class="verb del">DELETE</span><span class="ep-path">/api/v1/pairing</span><span class="tag">any → Unpaired</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, when the analyst removes a Node</span><span><b>Auth</b> token</span></div>
+        <p>Stops Capture and Actions if they run and closes the open session. Sends one last status with <code>state: Unpaired</code>, then clears <code>CORE_URL</code>, <code>NODE_TOKEN</code> and <code>FLUENT_BIT_URL</code> and announces itself as unpaired again. Captured data stays on disk. <code>setup_pi.sh --reset</code> does the same from the Pi.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div><pre>(no body)</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div><pre>{"state": "Unpaired"}</pre></div>
+        </div>
+      </article>
+
+      <article class="ep" id="ep-3">
+        <div class="ep-head"><span class="step-num">03</span><span class="verb get">GET</span><span class="ep-path">/api/v1/node</span><span class="tag">No change</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, after mDNS finds a Node and before it builds a config form</span><span><b>Auth</b> none before pairing, token after</span></div>
+        <p>Says who the Node is, which functions it has and their limits, so Core can build its forms from what the Node really supports. Before pairing it returns only <code>node_id</code>, <code>kind</code>, <code>functions</code> and <code>state</code>.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div><pre>(no body)</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"node_id": "pi5la-02",
+ "kind": "pi5la",
+ "version": "&lt;agent version&gt;",
+ "functions": ["capture"],
+ "state": "Online",
+ "session_id": null,
+ "capture": {"channels": [1, 2, 4, 8],
+             "base_gpio": 2,
+             "max_rate": "200M"}}</pre></div>
+        </div>
+      </article>
+
+      <h3>Sessions</h3>
+
+      <article class="ep" id="ep-4">
+        <div class="ep-head"><span class="step-num">04</span><span class="verb">POST</span><span class="ep-path">/api/v1/sessions</span><span class="tag">Online → Ready</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, to every Node of a new session, with the same body</span><span><b>Auth</b> token</span></div>
+        <p>Checks the common config, creates <code>captures/&lt;session_id&gt;/</code> and saves the config there as <code>session.json</code>. Nothing starts yet. One session is open at a time.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div>
+<pre>{"session_id": "S-42",
+ "config": { …common session config, §07… }}</pre></div>
+          <div><div class="eyebrow wire-label">Response 201</div>
+<pre>{"session_id": "S-42",
+ "state": "Ready",
+ "created": "2026-12-03T09:39:58.104211000Z"}</pre></div>
+        </div>
+        <ul class="errs">
+          <li>Same <code>session_id</code> again: <code>200</code> with the same body</li>
+          <li><code>409 wrong_state</code> if another session is open</li>
+          <li><code>400 invalid_config</code> with <code>field</code></li>
+        </ul>
+      </article>
+
+      <article class="ep" id="ep-5">
+        <div class="ep-head"><span class="step-num">05</span><span class="verb get">GET</span><span class="ep-path">/api/v1/sessions/{session_id}</span><span class="tag">No change</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, when it needs detail beyond the status</span><span><b>Auth</b> token</span></div>
+        <p>The session and both functions. Closed sessions on disk can be read too, with <code>state: Closed</code>.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div><pre>(no body)</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"session_id": "S-42",
+ "state": "Running",
+ "created": "2026-12-03T09:39:58.104211000Z",
+ "capture": {
+   "state": "running",
+   "started": "2026-12-03T09:40:00.012000000Z",
+   "bursts": 23, "last_error": null},
+ "actions": {
+   "state": "idle",
+   "last": {"action_id": "A-7", "result": "done"}}}</pre></div>
+        </div>
+        <ul class="errs"><li><code>404 no_such_session</code></li></ul>
+      </article>
+
+      <h3>Capture</h3>
+
+      <article class="ep" id="ep-6">
+        <div class="ep-head"><span class="step-num">06</span><span class="verb">POST</span><span class="ep-path">/api/v1/sessions/{session_id}/capture/start</span><span class="tag">Ready → Running</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, when the analyst starts Capture</span><span><b>Auth</b> token</span></div>
+        <ol>
+          <li>Checks the capture config with the same rules as <code>capture_command()</code>: rate, channels 1, 2, 4 or 8, GPIO range.</li>
+          <li>Saves it as <code>capture.json</code>, with the <code>pi5la</code> arguments it built.</li>
+          <li>Starts <code>pi5la --monitor captures/S-42 …</code> in its own process group.</li>
+          <li>Answers once <code>pi5la</code> has been running for 0.5 s. If it exits before that, answers <code>500 start_failed</code>.</li>
+        </ol>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div>
+<pre>{ …capture config, §07… }</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"session_id": "S-42",
+ "state": "Running",
+ "capture": {
+   "state": "running",
+   "started": "2026-12-03T09:40:00.012000000Z",
+   "pi5la_args": [
+     "--rate", "2M", "--channels", "8",
+     "--base-gpio", "2",
+     "--monitor", "captures/S-42",
+     "--gap", "100ms", "--pre", "10ms",
+     "--post", "50ms",
+     "--protocol", "uart", "--decode-channel", "0",
+     "--baud", "115200", "--dut-id", "router-a"]}}</pre></div>
+        </div>
+        <ul class="errs">
+          <li>Same config while already running: <code>200</code>, same body</li>
+          <li>Different config while running: <code>409 wrong_state</code>; stop first</li>
+          <li><code>400 invalid_config</code>, <code>404 no_such_session</code>, <code>500 start_failed</code></li>
+        </ul>
+      </article>
+
+      <article class="ep" id="ep-7">
+        <div class="ep-head"><span class="step-num">07</span><span class="verb">POST</span><span class="ep-path">/api/v1/sessions/{session_id}/capture/stop</span><span class="tag">→ Ready if no action runs</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, when the analyst stops Capture</span><span><b>Auth</b> token</span></div>
+        <p>Sends SIGINT to <code>pi5la</code>'s process group, so it closes its last burst, and SIGKILL if it is still running after 10 s (<code>STOP_GRACE_S</code>). Answers when it has exited. Bursts not yet sent wait on disk for <code>sr2es</code>, as today.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div><pre>(no body)</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"session_id": "S-42",
+ "state": "Ready",
+ "capture": {
+   "state": "stopped",
+   "stopped": "2026-12-03T09:52:10.551000000Z",
+   "bursts": 23}}</pre></div>
+        </div>
+        <ul class="errs"><li>Already stopped: <code>200</code>, same body</li><li><code>404 no_such_session</code></li></ul>
+      </article>
+
+      <h3>Actions <span class="muted" style="font-weight:500">· later, shape only</span></h3>
+
+      <article class="ep" id="ep-8">
+        <div class="ep-head"><span class="step-num">08</span><span class="verb">POST</span><span class="ep-path">/api/v1/sessions/{session_id}/actions/start</span><span class="tag">→ Running</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, after the analyst confirms the action</span><span><b>Auth</b> token</span></div>
+        <p>Core sends the whole action at once and the Node does the timing itself, so network delay cannot change it. The Node refuses an action that is not confirmed, or that needs a GPIO Capture is using. Each injection is also sent as an event, so the timeline shows it next to the DUT's reply. One action runs at a time.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div>
+<pre>{"action_id": "A-7",
+ "confirmed": true,
+ "confirmed_by": "analyst-1",
+ "steps": [
+   {"op": "uart_send", "gpio": 20,
+    "baud": 115200, "data_hex": "0d0a"},
+   {"op": "wait", "ms": 10},
+   {"op": "pulse", "gpio": 21,
+    "level": 0, "ms": 100}]}</pre></div>
+          <div><div class="eyebrow wire-label">Response 202</div>
+<pre>{"action_id": "A-7",
+ "state": "Running",
+ "steps": 3}</pre></div>
+        </div>
+        <ul class="errs">
+          <li><code>403 not_confirmed</code>, <code>409 pin_in_use</code> with <code>gpio</code></li>
+          <li><code>409 wrong_state</code> if another action is running</li>
+          <li><code>400 invalid_config</code> for an unknown <code>op</code></li>
+        </ul>
+        <div class="note" style="margin:12px 0 0"><strong>Hardware safety.</strong> Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant; overvoltage destroys the RP1 chip and the Pi. Wire any external target through a 74LVC245 buffer with series resistors and a shared ground. Bare wires are safe only for a loopback between Pi header pins.</div>
+      </article>
+
+      <article class="ep" id="ep-9">
+        <div class="ep-head"><span class="step-num">09</span><span class="verb get">GET</span><span class="ep-path">/api/v1/sessions/{session_id}/actions/{action_id}</span><span class="tag">No change</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, to show progress</span><span><b>Auth</b> token</span></div>
+        <p>Progress of one action. The status push also carries it, so Core rarely needs this call.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div><pre>(no body)</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"action_id": "A-7",
+ "state": "done",
+ "step": 3, "steps": 3,
+ "started": "2026-12-03T09:45:02.000100000Z",
+ "ended": "2026-12-03T09:45:02.112400000Z",
+ "error": null}</pre></div>
+        </div>
+        <ul class="errs"><li><code>state</code> is one of <code>running</code>, <code>done</code>, <code>failed</code>, <code>stopped</code></li></ul>
+      </article>
+
+      <article class="ep" id="ep-10">
+        <div class="ep-head"><span class="step-num">10</span><span class="verb">POST</span><span class="ep-path">/api/v1/sessions/{session_id}/actions/stop</span><span class="tag">→ Ready if Capture is stopped</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, when the analyst aborts an action</span><span><b>Auth</b> token</span></div>
+        <p>Stops the running action after its current step and sets every output pin it used back to input.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div><pre>(no body)</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"action_id": "A-7",
+ "state": "stopped",
+ "step": 2, "steps": 3}</pre></div>
+        </div>
+        <ul class="errs"><li>No action running: <code>200</code> with the last action's result</li></ul>
+      </article>
+
+      <h3>Closing</h3>
+
+      <article class="ep" id="ep-11">
+        <div class="ep-head"><span class="step-num">11</span><span class="verb">POST</span><span class="ep-path">/api/v1/sessions/{session_id}/close</span><span class="tag">→ Online</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Core, when the analyst ends the session</span><span><b>Auth</b> token</span></div>
+        <p>Stops Capture and Actions if they still run, the same way as their stop calls, and closes the session. The session folder stays on disk and can still be read with <code>GET</code>.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div><pre>(no body)</pre></div>
+          <div><div class="eyebrow wire-label">Response 200</div>
+<pre>{"session_id": "S-42",
+ "state": "Online",
+ "bursts": 23}</pre></div>
+        </div>
+        <ul class="errs"><li>Already closed: <code>200</code>, same body</li><li><code>404 no_such_session</code></li></ul>
+      </article>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section class="chapter" id="api-core">
+    <div class="eyebrow">10</div>
+    <h2>API: Core endpoint</h2>
+    <p>The Node calls this one. The Core team hosts it.</p>
+    <div class="wide">
+      <article class="ep" id="ep-12">
+        <div class="ep-head"><span class="step-num">12</span><span class="verb">PUT</span><span class="ep-path">/api/v1/nodes/{node_id}/status</span><span class="tag">Node → Core</span></div>
+        <div class="ep-facts"><span><b>Caller</b> Node agent: at start, on every change, every 5 s</span><span><b>Auth</b> token</span></div>
+        <p>The whole current status every time, so a lost message never leaves Core wrong for more than 5 s, and receiving the same status twice does no harm. <code>reason</code> says why it was sent. <code>address</code> is where Core sends its orders.</p>
+        <div class="io">
+          <div><div class="eyebrow wire-label">Request</div>
+<pre>{"node_id": "pi5la-02",
+ "address": "http://&lt;node-ip&gt;:8701",
+ "state": "Running",
+ "session_id": "S-42",
+ "capture": {"state": "running", "bursts": 23},
+ "actions": {"state": "idle", "action_id": null},
+ "last_error": null,
+ "sent_at": "2026-12-03T09:40:05.000000000Z",
+ "reason": "heartbeat"}</pre></div>
+          <div><div class="eyebrow wire-label">Response 204</div><pre>(no body)</pre>
+            <div class="eyebrow wire-label" style="margin-top:16px"><code>reason</code></div>
+<pre>start      agent started, or first send after a failure
+change     state, capture or action changed
+heartbeat  the 5 s timer</pre></div>
+        </div>
+        <ul class="errs">
+          <li>No answer or 5xx: the Node retries after 1, 2, 4 … 30 s. The first send that works uses <code>reason: start</code>.</li>
+          <li><code>401</code>: the token was revoked. The Node stops sending and logs it.</li>
+        </ul>
+      </article>
+    </div>
+    <h3>How Core tells a Node is gone</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Time</th><th>What happens</th><th>Core shows</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">09:41:10</td><td>Last status arrives</td><td>Running</td></tr>
+        <tr><td class="mono">09:41:15, :20</td><td>Two heartbeats missing</td><td>Running</td></tr>
+        <tr><td class="mono">09:41:25</td><td>15 s without a status</td><td>Unreachable</td></tr>
+        <tr><td class="mono">09:41:40</td><td>The network is back. The Node's retry gets through with <code>reason: start</code>. <code>pi5la</code> kept recording the whole time.</td><td>Running</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 11 -->
+  <section class="chapter" id="sequence">
+    <div class="eyebrow">11</div>
+    <h2>One session, end to end</h2>
+    <p>One paired Node, from opening session <code>S-42</code> to closing it. Solid arrows are requests, dashed arrows are responses. Events go to Fluent Bit the whole time and are left out.</p>
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 880 688" role="img" aria-labelledby="sq-t sq-d">
+        <title id="sq-t">Sequence of one session</title>
+        <desc id="sq-d">Core opens session S-42 on the Node agent, starts Capture, which starts pi5la, runs one confirmed action, stops Capture and closes the session. The Node agent sends its status to Core after every change and every 5 seconds.</desc>
+        <defs><marker id="ah3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="head"/></marker><marker id="ah3s" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="head-strong"/></marker></defs>
+        <rect class="box" x="30" y="16" width="160" height="48" rx="6"/>
+        <text class="t" x="110" y="37" text-anchor="middle">Core</text><text class="ts" x="110" y="55" text-anchor="middle">control API</text>
+        <line class="ln-dash" x1="110" y1="66" x2="110" y2="680" style="stroke:var(--ws-line)"/>
+        <rect class="box-new" x="400" y="16" width="160" height="48" rx="6"/>
+        <text class="t" x="480" y="37" text-anchor="middle">Node agent</text><text class="ts" x="480" y="55" text-anchor="middle">:8701</text>
+        <line class="ln-dash" x1="480" y1="66" x2="480" y2="680" style="stroke:var(--ws-line)"/>
+        <rect class="box" x="720" y="16" width="160" height="48" rx="6"/>
+        <text class="t" x="800" y="37" text-anchor="middle">pi5la</text><text class="ts" x="800" y="55" text-anchor="middle">Capture</text>
+        <line class="ln-dash" x1="800" y1="66" x2="800" y2="680" style="stroke:var(--ws-line)"/>
+        <line class="ln-strong" x1="114" y1="96" x2="476" y2="96" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="89" text-anchor="middle">POST /sessions · S-42 + common config</text>
+        <line class="ln-dash" x1="476" y1="132" x2="114" y2="132" marker-end="url(#ah3)"/>
+        <text class="ts" x="295" y="125" text-anchor="middle">201 · Ready</text>
+        <line class="ln-strong" x1="476" y1="168" x2="114" y2="168" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="161" text-anchor="middle">PUT …/status · change · Ready</text>
+        <line class="ln-strong" x1="114" y1="204" x2="476" y2="204" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="197" text-anchor="middle">POST …/S-42/capture/start + capture config</text>
+        <line class="ln-strong" x1="484" y1="240" x2="796" y2="240" marker-end="url(#ah3s)"/>
+        <text class="ts" x="640" y="233" text-anchor="middle">start pi5la --monitor captures/S-42</text>
+        <line class="ln-dash" x1="476" y1="276" x2="114" y2="276" marker-end="url(#ah3)"/>
+        <text class="ts" x="295" y="269" text-anchor="middle">200 · Running · pi5la_args</text>
+        <line class="ln-strong" x1="476" y1="312" x2="114" y2="312" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="305" text-anchor="middle">PUT …/status · change · Running</text>
+        <rect class="group" x="50" y="328" width="490" height="28" rx="6"/>
+        <text class="ts" x="295" y="347" text-anchor="middle">every 5 s: PUT …/status · heartbeat</text>
+        <line class="ln-strong" x1="114" y1="384" x2="476" y2="384" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="377" text-anchor="middle">POST …/S-42/actions/start · confirmed</text>
+        <line class="ln-dash" x1="476" y1="420" x2="114" y2="420" marker-end="url(#ah3)"/>
+        <text class="ts" x="295" y="413" text-anchor="middle">202 · action_id A-7</text>
+        <line class="ln-strong" x1="476" y1="456" x2="114" y2="456" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="449" text-anchor="middle">PUT …/status · change · A-7 done</text>
+        <line class="ln-strong" x1="114" y1="492" x2="476" y2="492" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="485" text-anchor="middle">POST …/S-42/capture/stop</text>
+        <line class="ln-strong" x1="484" y1="528" x2="796" y2="528" marker-end="url(#ah3s)"/>
+        <text class="ts" x="640" y="521" text-anchor="middle">SIGINT, SIGKILL after 10 s</text>
+        <line class="ln-dash" x1="476" y1="564" x2="114" y2="564" marker-end="url(#ah3)"/>
+        <text class="ts" x="295" y="557" text-anchor="middle">200 · Ready · 23 bursts</text>
+        <line class="ln-strong" x1="114" y1="600" x2="476" y2="600" marker-end="url(#ah3s)"/>
+        <text class="ts" x="295" y="593" text-anchor="middle">POST …/S-42/close</text>
+        <line class="ln-dash" x1="476" y1="636" x2="114" y2="636" marker-end="url(#ah3)"/>
+        <text class="ts" x="295" y="629" text-anchor="middle">200 · Online</text>
+      </svg>
+      <figcaption>Every request that changes something is followed by a status with <code>reason: change</code>, so the Nodes list in Core updates without waiting for the timer.</figcaption>
+    </figure>
+  </section>
+
+  <!-- 12 -->
+  <section class="chapter" id="pairing">
+    <div class="eyebrow">12</div>
+    <h2>Pairing codes on stickers</h2>
+    <p>The pairing code stops anything else on the network from pairing with our Node, or pretending to be Core and giving it a wrong Fluent Bit URL. Before pairing, the Node announces itself on mDNS so Core can list it:</p>
+<pre>service  _wiresploit-node._tcp   port 8701
+TXT      id=pi5la-3f2a  fn=capture  channels=8  state=unpaired</pre>
+    <div class="sticker-row">
+      <div class="sticker" aria-label="Example label">
+        <div class="brand">Wiresploit Node</div>
+        <div><span class="k">ID</span>pi5la-3f2a</div>
+        <div><span class="k">Code</span><span class="code">482 915</span></div>
+      </div>
+      <ul>
+        <li><strong>One code per Pi, never shared.</strong> Made on that Pi by <code>setup_pi.sh</code> and kept in its <code>node.conf</code> (gitignored, mode 600). A Pi cloned from another SD card gets a new code on first start.</li>
+        <li><strong>Only works while the Node is Unpaired.</strong> After pairing, <code>POST /pairing</code> answers <code>409</code> and every other call needs Core's token. Reading the label later gives nothing.</li>
+        <li><strong>Re-pairing needs an unpair first,</strong> from Core or with <code>setup_pi.sh --reset</code> on the Pi.</li>
+        <li><strong>5 wrong codes lock pairing for 1 minute,</strong> so 1,000,000 codes cannot be tried by a script.</li>
+        <li><strong>A lost or copied label:</strong> <code>setup_pi.sh --new-code</code>, then print a new one.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 13 -->
+  <section class="chapter" id="reuse">
+    <div class="eyebrow">13</div>
+    <h2>What already exists</h2>
+    <p>Most of the capture runner is code the test page already has, moved into a shared module.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Agent job</th><th>Existing code</th></tr></thead>
+      <tbody>
+        <tr><td>Build and check the <code>pi5la</code> arguments</td><td class="mono">web_ui/args.py · capture_command()</td></tr>
+        <tr><td>Start <code>pi5la</code> in its own process group</td><td class="mono">web_ui/app.py · _spawn()</td></tr>
+        <tr><td>One capture at a time</td><td class="mono">web_ui/app.py · Runner.start()</td></tr>
+        <tr><td>Stop: SIGINT, then SIGKILL after 10 s</td><td class="mono">web_ui/app.py · Runner.stop(), _force_stop()</td></tr>
+        <tr><td>Put Core's session ID on every event</td><td class="mono">sr2es.py · session_id_for(), from the folder name</td></tr>
+        <tr><td>Per-machine settings</td><td class="mono">node.conf, lib/node_config.py</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 14 -->
+  <section class="chapter" id="build">
+    <div class="eyebrow">14</div>
+    <h2>Build order</h2>
+    <p>Each step works on its own. Step 1 does not wait for pairing, discovery or the Core team: a small fake Core receives the status in tests.</p>
+    <div class="build wide">
+      <div>
+        <span class="eyebrow">Step 1</span>
+        <h4>Agent, sessions, Capture</h4>
+        <ul>
+          <li><code>CORE_URL</code> and token typed in <code>node.conf</code></li>
+          <li>Endpoints 3 to 7 and 11</li>
+          <li>Status push and retry</li>
+          <li>Models with the first schemas</li>
+          <li>Fake Core and tests</li>
+        </ul>
+      </div>
+      <div>
+        <span class="eyebrow">Step 2</span>
+        <h4>Pairing and discovery</h4>
+        <ul>
+          <li>Endpoints 1 and 2</li>
+          <li>Pairing code, label, lockout</li>
+          <li><code>--reset</code>, <code>--new-code</code></li>
+          <li>mDNS announcement</li>
+        </ul>
+      </div>
+      <div>
+        <span class="eyebrow">Step 3</span>
+        <h4>Actions</h4>
+        <ul>
+          <li>Endpoints 8 to 10</li>
+          <li>Step list: send, wait, pulse</li>
+          <li>Pin check against Capture</li>
+          <li>Injections as events</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 15 -->
+  <section class="chapter" id="questions">
+    <div class="eyebrow">15</div>
+    <h2>Open questions</h2>
+    <h3>For the Core team</h3>
+    <ul>
+      <li>Will Core host <code>PUT /api/v1/nodes/{node_id}/status</code>, and on which port?</li>
+      <li>Will Core browse mDNS for <code>_wiresploit-node._tcp</code>, or list Nodes another way?</li>
+      <li>Plain HTTP on an isolated bench, or HTTPS from the start? The token crosses the network in every request.</li>
+      <li>What does the live UI need in the status: burst count, last error, clock error?</li>
+    </ul>
+    <h3>For the Node team</h3>
+    <ul>
+      <li>The schemas of the common session config, the capture config and the action config.</li>
+      <li>Does the common session config hold anything a Node must refuse, such as a <code>dut_id</code> it was not wired to?</li>
+      <li>Is an action a fixed list of steps the Node understands (send, wait, pulse), or code from Core? A fixed list is much safer.</li>
+    </ul>
+  </section>
+
+  <footer>
+    Proposal from the Node team, for discussion. Nothing here is decided. Once agreed, it becomes D-33 in <code>docs/03_Documentation/Node/decisions.md</code> and the update rule applies to <code>node/AGENTS.md</code>.
+  </footer>
+</main>

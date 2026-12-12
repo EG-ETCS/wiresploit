@@ -1,11 +1,11 @@
 docs/private/
 serve.bat
-site/
 # Build output
 build*/
 site/
 
-# Python
+# Python and secrets
+.env
 __pycache__/
 *.pyc
 .venv/

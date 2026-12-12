@@ -38,3 +38,25 @@ WEB_UI_PORT=9090
 # Override with FLUENT_BIT_URL in the environment. Example form:
 # http://<core-host>:9880/
 FLUENT_BIT_URL=
+
+# Node agent (agent/node_agent.py): the HTTP API Core uses to open sessions
+# and start and stop Capture. See docs/proposals/core-node-control/ (D-33).
+# Core's base URL; the agent sends its status to
+# <CORE_URL>/api/v1/nodes/<NODE_NAME>/status. Example form:
+# http://<core-host>:8000
+# Leave empty to use FLUENT_BIT_URL's host (Fluent Bit runs on the Core PC)
+# with CORE_PORT. Both empty: no status is sent.
+CORE_URL=
+CORE_PORT=8000
+# Bearer token shared with Core. Every order must carry it, and every status
+# sends it. Empty: every order is refused. Pairing will fill it in later; for
+# now paste the token Core made for this Node.
+NODE_TOKEN=
+# Where the agent listens. Core reaches it on this port.
+AGENT_HOST=0.0.0.0
+AGENT_PORT=8701
+
+# Folders the capability scan reads. For development and tests only: point
+# them at a fake tree. Empty means /sys and /dev.
+SYS_ROOT=
+DEV_ROOT=

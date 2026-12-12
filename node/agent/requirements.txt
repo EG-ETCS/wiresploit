@@ -1,0 +1,6 @@
+# Node agent (agent/node_agent.py) run-time packages. Debian Trixie ships
+# them as python3-fastapi, python3-uvicorn and python3-pydantic; any of these
+# versions or newer works.
+fastapi>=0.100
+uvicorn>=0.30
+pydantic>=2.0

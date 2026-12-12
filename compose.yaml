@@ -1,0 +1,67 @@
+services:
+  frontend:
+    build:
+      context: .
+      target: frontend
+    depends_on:
+      live-timeline-backend:
+        condition: service_healthy
+    ports:
+      - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+  live-timeline-backend:
+    build:
+      context: .
+      target: backend
+    env_file:
+      - path: ./core/backend/.env
+        required: false
+    environment:
+      # Use the stack's private Elasticsearch even if .env names a shared one.
+      ES_URL: http://elasticsearch:9200
+      ES_API_KEY: ""
+      ES_API: ""
+      ES_USER: ""
+      ES_PASS: ""
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/live/stats', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_CORE_PORT:-8000}:8000"
+    restart: unless-stopped
+
+  fluent-bit:
+    build:
+      context: .
+      target: fluent-bit
+    depends_on:
+      live-timeline-backend:
+        condition: service_healthy
+    ports:
+      - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_INGEST_PORT:-9880}:9880"
+    restart: unless-stopped
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      node.store.allow_mmap: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=3s"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    restart: unless-stopped
+
+volumes:
+  elasticsearch-data:

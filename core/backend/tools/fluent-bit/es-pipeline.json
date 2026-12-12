@@ -1,0 +1,6 @@
+{
+  "description": "Fluent Bit adds fluentbit_time to every event; remove it so only the node's timestamp is stored in wiresploit-event.",
+  "processors": [
+    { "remove": { "field": "fluentbit_time", "ignore_missing": true } }
+  ]
+}

@@ -20,6 +20,12 @@ A Node is the device attached to the DUT. It has two functions:
 - **Actions** (`node/actions/`): performs configured actions on the DUT. Not
   started; the folder is a placeholder.
 
+The **Node agent** (`node/agent/`, D-33) is how Core controls the Node: an
+HTTP API on port 8701 (FastAPI) that opens sessions and starts and stops
+Capture, and a thread that sends the Node's status to Core. It is the only
+program that starts pi5la in production. The API and the two kinds of
+configuration are described in `docs/proposals/core-node-control/`.
+
 Around the C core: live UART listening (`--stream` and `uart-listen`), unbounded
 and monitor recording (`src/record.c`), the Fluent Bit HTTP exporter
 (`node/exporter/sr2es.py`), and a Flask monitor test page
@@ -69,8 +75,8 @@ Test levels (details in `docs/02_Engineering/04_Testing.md`):
 
 1. **Unit** (`test.sh unit`): C tests in `node/capture/tests/unit/`
    (`test_record` builds on the host with `tests/unit/stubs/piolib.h`), plus the
-   Python tests in `exporter/tests/`, `capture/tools/web_ui/tests/` and
-   `lib/tests/`. pytest is configured in `node/pyproject.toml`.
+   Python tests in `exporter/tests/`, `capture/tools/web_ui/tests/`,
+   `lib/tests/` and `agent/tests/`. pytest is configured in `node/pyproject.toml`.
 2. **Integration** (`test.sh integration`): synthetic `.sr` samples in
    `node/capture/tests/integration/samples/` run through the real pipeline
    (`test_pipeline`) and the real exporter (`test_decode.py`), compared with
@@ -140,6 +146,11 @@ machine-specific path in code, scripts or docs.
   (`DUT_ID_RE`) and `setup_pi.sh` (`is_dut_id`) apply the same rule. Change
   them together.
 - Relative paths in `node.conf` resolve against the Node root.
+- The Node agent reads `CORE_URL` (Core's base URL, for example
+  `http://<core-host>:8000`; empty sends no status), `NODE_TOKEN` (the bearer
+  token shared with Core; empty refuses every order), `AGENT_HOST` and
+  `AGENT_PORT` (default `0.0.0.0:8701`). `NODE_TOKEN` is a credential: only in
+  `node.conf` or the environment, never in the repo or a log.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given
   with `--sr2es PATH`; `sr2es.py` next to its own binary (the build folder);
   `sr2es` next to its own binary (an install folder); then `sr2es` on `PATH`.
@@ -150,6 +161,7 @@ The install folder on a Pi:
 <install_dir>/
     bin/        pi5la ratesweep bitprobe fdebugtest sr2es uart-listen test_pi.sh
     web_ui/     monitor test page
+    agent/      Node agent (node_agent.py and its modules)
     lib/        node_config.py
     scripts/    setup_pi.sh lib/
     node.conf.example  node.conf  captures/
@@ -295,6 +307,16 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 - `sr2es.py` documents have a **flat `psf`**: a common core plus the declared
   protocol's fields, no sub-objects. A new protocol is a `PROTOCOLS` entry and
   must not shadow a core field name; an import-time assert enforces this.
+- When a session folder has `capture_plan.json` (written by the Node agent),
+  `sr2es.py` decodes every bus in it from each burst (D-35): one generic
+  sigrok runner (`run_sigrok`, `decode_bus`) and one `BUS_DECODERS`
+  description per protocol (uart, spi, i2c; raw needs none). A new protocol
+  is a new description plus the protocol in Core's channel screen and
+  `agent_models.py`. sigrok-cli 0.7 prints annotations without their class,
+  so ask for one direction per run. `exporter/tests/srgen.py` draws bursts
+  with known UART, SPI and I2C traffic; `test_sr2es_plan.py` decodes them
+  with the real sigrok-cli when `SIGROK_CLI` or `sigrok-cli` on `PATH` is
+  found, and replays recorded annotations otherwise.
 - **Event shape is Core's strict mapping.** Top-level fields, in order:
   `timestamp`, `node_id`, `session_id`, `dut_id`, `event_type`, `protocol`,
   `duration`, `length_bytes`, `payload_hex` (UART only), `psf`. The index
@@ -312,6 +334,31 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 - `sr2es.py` timestamps are UTC ISO 8601 with zero-padded date/time fields and
   nine fractional digits. Validate timestamps before HTTP forwarding; never
   replace an invalid capture timestamp with the current time.
+- **Node agent** (D-33). `agent_state.py` holds the state machine and has no
+  HTTP; `agent_api.py` maps routes to it and turns `AgentError` into the one
+  error body `{"error", "detail", "state", ...}`. Keep that split so the state
+  machine stays testable without FastAPI. Every order must stay repeatable
+  with the same answer, because Core retries after a timeout. Capture
+  arguments come only from `web_ui/args.py capture_command()`; a capture rule
+  changes there, for the agent and the test page together. Request bodies are
+  Pydantic models in `agent_models.py` that refuse unknown fields; change
+  them together with the proposal page and tell the Core team. Rules that
+  need several fields of the capture body (channels against buses, rate
+  against the recorded block) live in `capture_plan.py`, the same rules as
+  Core's channel screen (D-34); the plan it builds is written to
+  `capture_plan.json` in the session folder for sr2es. The status
+  reporter uses only the standard library. Route functions are plain `def`,
+  so a 10 s stop never blocks other requests.
+- **Capabilities** (D-38). `capabilities.py` scans `/sys` device classes (no
+  device table) and the onboard analyzer (`pi5la` binary plus `/dev/pio0`,
+  `id: onboard`); `CapabilityWatcher` polls every 2 s and calls
+  `NodeAgent.set_capabilities`. Set `SYS_ROOT` and `DEV_ROOT` in `node.conf`
+  to scan a fake tree in tests. `GET /node` returns `capabilities` and
+  `capabilities_rev`, and keeps `capture` for older Cores. Every status
+  carries `capabilities_rev`; the list is added on `reason: start` and when
+  the rev in Core's last 2xx reply differs. Core must echo the rev in that
+  reply, and an older Core without it gets the list each time. Capture
+  functions and `Start` depend on the onboard record, so keep that id.
 - New hardware behaviour should be verifiable by loopback (generator → a
   channel), so it can be checked without an external target.
 - Usage examples and docs write commands as `<install_dir>/bin/…` and hosts as
@@ -342,6 +389,8 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 | Test page | `capture/tools/web_ui/` | Flask monitor page that runs `pi5la --monitor` as a subprocess; `static/brand/` holds the copied brand assets. Local testing only, no authentication |
 | Exporter | `exporter/sr2es.py` | Decode with sigrok-cli, build stable-ID events, forward to Fluent Bit |
 | Tests | `capture/tests/unit/`, `capture/tests/integration/`, `*/tests/` | C and Python unit tests, sample-based integration tests |
+| Node agent | `agent/node_agent.py`, `agent_api.py`, `agent_state.py`, `agent_models.py`, `agent_errors.py`, `capture_plan.py`, `capture_runner.py`, `status_reporter.py`, `capabilities.py` | HTTP API for Core, state machine, pi5la runner, status push (D-33), capability scan (D-38) |
+| Fake Core | `agent/fake_core.py` | Accepts the status PUT like Core; for tests and the bench, not installed |
 | Actions | `actions/README.md` | Placeholder for the Actions function |
 
 ## Documentation
@@ -375,7 +424,15 @@ capture and the silence timeout. The Fluent Bit forwarding path has host tests
 but has not yet been exercised on a Pi against the Core PC deployment. Open:
 the PulseView visual check (M6), an external target through the 74LVC245
 buffer, M8 (RLE and pre-trigger ring buffer, skipped by agreement), and the
-Core output integration after its ingestion interface is defined.
+Core output integration after its ingestion interface is defined. The Node
+agent (D-33) has its first step: sessions, Capture start and stop, and the
+status push, tested on a laptop with a fake pi5la and a fake Core. Capture
+start takes channels and buses and writes a capture plan (D-34), and sr2es
+decodes every bus in it (D-35), checked against the real sigrok-cli 0.7.2 with
+generated bursts, not yet on a Pi. Core's Node client speaks this API and
+takes the status push (D-36); `core/backend/tests/test_node_agent.py` runs
+Core against the real agent. Not yet:
+running it on the Pi as a systemd service, pairing and mDNS, Actions.
 
 ## Using this file as a template
 
