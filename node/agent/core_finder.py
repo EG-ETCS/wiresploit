@@ -128,7 +128,9 @@ class CoreFinder:
 
     def _store(self, zc, type_, name) -> None:
         info = zc.get_service_info(type_, name, LOOKUP_TIMEOUT_MS)
-        record = record_from_info(info) if info is not None else None
+        if info is None:
+            return  # lookup timed out: keep what we know
+        record = record_from_info(info)
         with self._lock:
             if record is None:
                 changed = self._records.pop(name, None) is not None

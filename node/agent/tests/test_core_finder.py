@@ -144,6 +144,20 @@ class FinderTest(unittest.TestCase):
             [r.url for r in self.finder.cores()], ["http://192.0.2.99:8000"]
         )
 
+    def test_update_unresolved_keeps_known_core(self):
+        info = make_info("A")
+        self.add(info)
+        del self.zc.infos[info.name]
+        self.finder.update_service(self.zc, TYPE, info.name)
+        self.assertEqual([r.core_id for r in self.finder.cores()], ["A"])
+
+    def test_update_to_invalid_removes_core(self):
+        info = make_info("A")
+        self.add(info)
+        self.zc.infos[info.name] = make_info("A", api="v2")
+        self.finder.update_service(self.zc, TYPE, info.name)
+        self.assertEqual(self.finder.cores(), [])
+
     def test_update_moves_core_to_front(self):
         a, b = make_info("A"), make_info("B", addrs=("192.0.2.11",))
         self.add(a)
