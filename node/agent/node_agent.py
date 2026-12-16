@@ -13,10 +13,12 @@ Settings come from node.conf, then the environment, then these flags
 (AGENTS.md, "Paths and settings"):
 
 - ``CORE_URL``: Core's base URL, for example ``http://<core-host>:8000``.
-  Empty: the host of ``FLUENT_BIT_URL`` on ``CORE_PORT`` (8000), because
-  Fluent Bit runs on the Core PC. Both empty: no status is sent.
+  Set: the only Core the Node uses (announce, then status once paired).
+  Empty: the Node finds Cores by mDNS and is paired to one of them.
 - ``NODE_TOKEN``: an override bearer token. A paired Node accepts the token
-  Core gave it at pairing; ``NODE_TOKEN`` is accepted too when set.
+  Core gave it at pairing; ``NODE_TOKEN`` is accepted too when set. With
+  ``NODE_TOKEN`` and no pairing, the Node sends status to ``CORE_URL`` (or
+  the host of ``FLUENT_BIT_URL`` on ``CORE_PORT``) as before (D-37).
 - ``PAIRING_CODE``, ``PAIRING_FILE``: the sticker code and the pairing record.
 - ``AGENT_HOST``, ``AGENT_PORT``: where the API listens (0.0.0.0:8701).
 - ``NODE_NAME``, ``CAPTURES_DIR``, ``PI5LA_BIN``: as for the rest of the Node.
@@ -83,17 +85,23 @@ def build(config, port):
         port: The port the API listens on, sent to Core as ``address``.
 
     Returns:
-        ``(app, agent, reporter, watcher)``. ``reporter`` is None when
-        ``CORE_URL`` or ``NODE_TOKEN`` is empty. The caller runs
-        ``watcher.scan_now()`` and ``watcher.start()``.
+        ``(app, agent, reporter, watcher)``. The caller starts
+        ``reporter.finder`` (mDNS opens a socket), runs ``watcher.scan_now()``
+        and ``watcher.start()``, then ``reporter.start()``.
     """
     sys.path.insert(0, HERE)
     import agent_api
     from agent_state import NodeAgent, utc_now
     from capabilities import CapabilityWatcher, interface_for_ip, scan
     from capture_runner import CaptureRunner, load_args_module
+    from core_finder import CoreFinder, fixed_core
     from pairing import PairingFile, read_node_id
-    from status_reporter import StatusReporter, core_url_from, local_address, status_url
+    from status_reporter import (
+        FixedFinder,
+        StatusReporter,
+        core_url_from,
+        local_address,
+    )
 
     args_module = load_args_module(config.root)
     runner = CaptureRunner(config.get_pi5la_bin(), args_module.capture_command)
@@ -110,29 +118,46 @@ def build(config, port):
     )
 
     token = config.get("NODE_TOKEN")
+    configured_url = config.get("CORE_URL")
     core_url = core_url_from(
-        config.get("CORE_URL"), config.get("FLUENT_BIT_URL"), config.get("CORE_PORT")
+        configured_url, config.get("FLUENT_BIT_URL"), config.get("CORE_PORT")
     )
-    reporter = None
-    if not token:
-        LOG.warning("NODE_TOKEN is not set: every order will be refused with 401")
-    if core_url and token:
-        reporter = StatusReporter(
-            agent.status,
-            status_url(core_url, agent.node_id),
-            token,
-            local_address(core_url, port),
-            utc_now,
-            get_capabilities=lambda: agent.capabilities,
-        )
-        agent.on_change = reporter.notify
-        source = "CORE_URL" if config.get("CORE_URL") else "FLUENT_BIT_URL's host"
-        LOG.info("sending status to %s (from %s)", reporter.url, source)
+    if configured_url:
+        finder = FixedFinder(fixed_core(configured_url))
     else:
-        LOG.warning(
-            "no Core address (CORE_URL, or FLUENT_BIT_URL's host) or no NODE_TOKEN: "
-            "no status is sent to Core"
-        )
+        finder = CoreFinder()  # started in main(), so tests open no socket
+    # NODE_TOKEN with no pairing: today's behaviour (D-37).
+    legacy_core = fixed_core(core_url) if token and core_url else None
+
+    def address_for(core):
+        return local_address(core.url, port)
+
+    def revoked():
+        pairing_file.clear()
+        agent.pairing = None
+        LOG.error("Core revoked the pairing: pairing record removed")
+
+    reporter = StatusReporter(
+        agent.status,
+        finder,
+        lambda: agent.pairing,
+        address_for,
+        utc_now,
+        on_core_lost=agent.on_core_lost,
+        on_led_color=None,  # the LED is wired in Task 11
+        on_revoked=revoked,
+        get_capabilities=lambda: agent.capabilities,
+        legacy_token=token if legacy_core is not None else "",
+        legacy_core=legacy_core,
+    )
+    agent.on_change = reporter.notify
+    agent.on_pairing_change = reporter.notify
+    if configured_url:
+        LOG.info("Core is fixed by CORE_URL: %s", configured_url)
+    elif legacy_core is not None:
+        LOG.info("NODE_TOKEN is set: legacy status to %s until paired", core_url)
+    else:
+        LOG.info("looking for Core by mDNS")
     uplink = None
     if core_url:
         address = urllib.parse.urlsplit(local_address(core_url, port)).hostname
@@ -150,8 +175,7 @@ def build(config, port):
 
     def on_capabilities(records, rev):
         agent.set_capabilities(records, rev)
-        if reporter is not None:
-            reporter.notify()
+        reporter.notify()
 
     watcher = CapabilityWatcher(scan_fn, on_capabilities)
     app = agent_api.create_app(agent, token, pairing_file, config.get("PAIRING_CODE"))
@@ -174,15 +198,15 @@ def main(argv=None):
 
     watcher.scan_now()  # before the reporter, so its first send has the list
     watcher.start()
-    if reporter is not None:
-        reporter.start()
+    reporter.finder.start()
+    reporter.start()
     try:
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     finally:
         agent.shutdown()
         watcher.stop()
-        if reporter is not None:
-            reporter.stop()
+        reporter.stop()
+        reporter.finder.stop()
     return 0
 
 
