@@ -169,3 +169,18 @@
 .cap-status.is-ok { color: var(--status-ok); }
 .cap-status.is-muted { color: var(--text-faint); }
 .cap-status.is-error { color: var(--signal); }
+
+/* pairing: LED colour dot, Not paired group, pair and forget */
+.led-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--border-soft); box-sizing: content-box; flex: none; }
+.node-unpaired { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.node-group { display: flex; justify-content: space-between; margin: 0; font: 500 12.5px var(--sans); color: var(--text-faint); }
+.node-card-static { cursor: default; }
+.node-card-static:hover { background: var(--bg2); }
+.node-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.pair-form { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.pair-form .input { font-size: var(--text-lg); letter-spacing: 0.08em; text-transform: uppercase; }
+.pair-form .input::placeholder { text-transform: none; }
+.input.is-invalid { border-color: var(--signal); }
+.pair-error { margin: 0; font-size: 12px; color: var(--signal); }
+.ns-forget { margin-top: auto; padding-top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.ns-forget-confirm p { margin: 0; color: var(--text); max-width: 60ch; }

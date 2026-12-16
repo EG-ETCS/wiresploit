@@ -19,6 +19,7 @@ from app.models.node_configuration import (
 from app.node.client import NodeClient, NodeCommandError
 from app.node.configuration_repository import NodeConfigurationRepository
 from app.node.directory import NodeDirectory
+from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
 from app.models.capture import default_capture
 
@@ -30,7 +31,9 @@ class NodeConfigurationService:
         directory: NodeDirectory,
         client: NodeClient,
         sessions: NodeService,
+        pairing_store: PairingStore | None = None,
     ):
+        self._pairing_store = pairing_store
         self._repository = repository
         self._directory = directory
         self._client = client
@@ -126,10 +129,16 @@ class NodeConfigurationService:
         )
 
     def _config_for(self, record: NodeConfigurationRecord) -> NodeConfig:
-        return self._configs.get(record.node_id) or NodeConfig(
-            name=record.node_id,
+        saved = self._configs.get(record.node_id)
+        if saved:
+            return saved
+        # A paired Node shows the NODE_NAME it announced, not its Pi serial.
+        paired = self._pairing_store.get(record.node_id) if self._pairing_store else None
+        name = paired.name if paired and paired.name else record.node_id
+        return NodeConfig(
+            name=name,
             setup=NodeSetup(
-                node_name=record.node_id,
+                node_name=name,
                 max_capture_size_bytes=268_435_456,
                 dma_buffer_size_bytes=524_288,
                 dma_periods=4,
@@ -173,8 +182,11 @@ class NodeConfigurationService:
                 except NodeCommandError as exc:
                     connection, note = "unreachable", str(exc)
             state = statuses.get(target.node_id, NodeState.ONLINE).value
+            paired = self._pairing_store.get(target.node_id) if self._pairing_store else None
             return NodeConfigurationResponse(
-                node_id=target.node_id, address=target.address, connection=connection,
+                node_id=target.node_id,
+                name=paired.name if paired else None,
+                led_color=paired.led_color if paired else None, address=target.address, connection=connection,
                 connection_note=note, state=state,
                 port=str(info.get("port") or record.port),
                 link=str(info.get("link") or record.link),

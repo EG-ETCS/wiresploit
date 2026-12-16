@@ -41,20 +41,33 @@ FLUENT_BIT_URL=
 
 # Node agent (agent/node_agent.py): the HTTP API Core uses to open sessions
 # and start and stop Capture. See docs/proposals/core-node-control/ (D-33).
-# Core's base URL; the agent sends its status to
-# <CORE_URL>/api/v1/nodes/<NODE_NAME>/status. Example form:
+# Core's base URL, for a network that blocks mDNS. Example form:
 # http://<core-host>:8000
-# Leave empty to use FLUENT_BIT_URL's host (Fluent Bit runs on the Core PC)
-# with CORE_PORT. Both empty: no status is sent.
+# Empty (the normal case): the Node finds Core by mDNS, announces itself and
+# is paired from Core's web application (D-39).
 CORE_URL=
+# Used with FLUENT_BIT_URL's host when CORE_URL is empty and NODE_TOKEN is set.
 CORE_PORT=8000
-# Bearer token shared with Core. Every order must carry it, and every status
-# sends it. Empty: every order is refused. Pairing will fill it in later; for
-# now paste the token Core made for this Node.
+# Legacy: a bearer token shared with Core (WIRESPLOIT_NODE_TOKEN). Orders from
+# Core need the pairing token or this one. Empty: only the pairing token works
+# once paired, and an unpaired Node accepts no orders.
 NODE_TOKEN=
 # Where the agent listens. Core reaches it on this port.
 AGENT_HOST=0.0.0.0
 AGENT_PORT=8701
+
+# Pairing. PAIRING_CODE is the code on this Node's sticker, in the form
+# XXXXX-XXXXX. setup_pi.sh makes one when it is empty; keep it secret. Empty:
+# the Node cannot be paired.
+PAIRING_CODE=
+# GPIO pins of the identify LED, as a comma-separated list. Empty: no LED.
+# Use 13,19,26 for red, green, blue (header pins 33, 35, 37; GND on pin 39),
+# each through a 330 ohm resistor. Pi GPIO is 3.3 V and not 5 V tolerant: see
+# "Hardware safety" in node/AGENTS.md before you connect anything.
+LED_PINS=
+# Where the Node keeps the Core it is paired with. Relative to this folder.
+# Delete it (scripts/unpair.sh) to pair again.
+PAIRING_FILE=pairing.json
 
 # Folders the capability scan reads. For development and tests only: point
 # them at a fake tree. Empty means /sys and /dev.

@@ -173,3 +173,25 @@ class CaptureConfig(StrictModel):
     post: str = Field(default="50ms", pattern=DURATION_PATTERN)
     channels: list[Channel] = Field(min_length=1, max_length=8)
     buses: list[Bus] = Field(default_factory=list, max_length=8)
+
+
+# The identify LED colours, in the palette's order. White is never assigned.
+LED_COLORS = ("red", "green", "blue", "yellow", "cyan", "magenta", "orange", "purple")
+
+
+class PairBody(StrictModel):
+    """Body of ``POST /api/v1/pair``. ``led_color`` is checked against
+    ``LED_COLORS`` by the route, so a bad colour answers 422."""
+
+    code: str = Field(max_length=64)
+    token: str = Field(min_length=1, max_length=256)
+    core_id: str = Field(min_length=1, max_length=128)
+    led_color: str
+
+
+class IdentifyBody(StrictModel):
+    """Body of ``POST /api/v1/identify``. The route checks ``color`` against
+    ``LED_COLORS`` and ``seconds`` against 1 to 30, so a bad value answers 422."""
+
+    color: str
+    seconds: int

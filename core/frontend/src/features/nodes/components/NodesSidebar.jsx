@@ -6,12 +6,14 @@
  *          dialog, which the gear and a click on a Node open.
  * Owner: Full Stack team
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import NodeList from './NodeList.jsx'
 import NodeSettingsDialog from './NodeSettingsDialog.jsx'
+import PairNodeDialog from './PairNodeDialog.jsx'
 import { useNodes } from '../hooks/useNodes.js'
 import { useResizable } from '../../../shared/hooks/useResizable.js'
 import { NODE_STATUS } from '../lib/nodeConfig.js'
+import { identifyErrorText } from '../lib/pairingCode.js'
 import '../nodes.css'
 
 const HIDDEN_KEY = 'wiresploit.nodes.hidden'
@@ -30,11 +32,14 @@ function readHidden() {
 }
 
 export default function NodesSidebar() {
-  const { nodes, isScanning, error, rescan, saveNode } = useNodes()
+  const { nodes, isScanning, error, rescan, saveNode, pairNode, identifyNode, forgetNode } = useNodes()
   const [isHidden, setIsHidden] = useState(readHidden)
   const [selectedId, setSelectedId] = useState(null)
   // undefined: closed; null: open on the first Node; an id: open on that Node.
   const [dialogFor, setDialogFor] = useState(undefined)
+  // The not paired Node being paired, or null.
+  const [pairFor, setPairFor] = useState(null)
+  const [identifyNote, setIdentifyNote] = useState(null)
   const width = useResizable({ axis: 'x', min: MIN_WIDTH_PX, max: MAX_WIDTH_PX, storageKey: 'wiresploit.nodes.width' })
 
   const setHidden = (hidden) => {
@@ -49,6 +54,25 @@ export default function NodesSidebar() {
   const selectNode = (nodeId) => {
     setSelectedId(nodeId)
     setDialogFor(nodeId)
+  }
+  // Ask the Node to show its colour on its LED for 5 s. The note belongs to
+  // that Node, goes away after 5 s and is replaced by the next Identify.
+  const identifyTimer = useRef(null)
+  useEffect(() => () => window.clearTimeout(identifyTimer.current), [])
+  const identify = async (nodeId) => {
+    window.clearTimeout(identifyTimer.current)
+    setIdentifyNote(null)
+    const node = nodes.find((entry) => entry.id === nodeId)
+    const name = node?.config.name || nodeId
+    let text
+    try {
+      const result = await identifyNode(nodeId)
+      text = `The LED on ${name} shows ${result?.color ?? 'its colour'} for ${result?.seconds ?? 5} s.`
+    } catch (cause) {
+      text = identifyErrorText(cause?.status)
+    }
+    setIdentifyNote({ nodeId, text })
+    identifyTimer.current = window.setTimeout(() => setIdentifyNote(null), 5000)
   }
   const isSessionRunning = nodes.some((node) => node.status === NODE_STATUS.RUNNING)
 
@@ -75,7 +99,8 @@ export default function NodesSidebar() {
             <div className="nodes-sidebar-body">
               {error && <p className="hint" role="alert">Could not load nodes: {error}</p>}
               {!error && isScanning && nodes.length === 0 && <p className="hint">Loading nodes from Core…</p>}
-              <NodeList nodes={nodes} selectedId={selectedId} onSelect={selectNode} />
+              <NodeList nodes={nodes} selectedId={selectedId} onSelect={selectNode}
+                onIdentify={identify} onPair={setPairFor} identifyNote={identifyNote} />
             </div>
           </aside>
           <div {...width.handleProps} aria-label="Resize nodes panel" />
@@ -90,8 +115,16 @@ export default function NodesSidebar() {
           isSessionRunning={isSessionRunning}
           onRescan={rescan}
           onSave={saveNode}
+          onIdentify={identify}
+          onPair={setPairFor}
+          onForget={forgetNode}
+          identifyNote={identifyNote}
           onClose={() => setDialogFor(undefined)}
         />
+      )}
+
+      {pairFor && (
+        <PairNodeDialog node={pairFor} onPair={pairNode} onClose={() => setPairFor(null)} />
       )}
     </>
   )
