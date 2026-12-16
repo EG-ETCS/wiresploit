@@ -215,3 +215,13 @@ def test_client_sends_per_node_token():
     asyncio.run(client.describe(own))
     asyncio.run(client.describe(shared))
     assert seen == [f"Bearer {'n' * 43}", f"Bearer {SHARED}"]
+
+
+def test_shared_token_refused_for_paired_node(env):
+    client, store, _ = env
+    paired = store.add("pi-a", "Bench Pi", "http://pi-a:8701")
+    assert status(client, "pi-a", paired.token, state="Running").status_code == 200
+    before = client.app.state.node_service.record_status("pi-a", {}).state
+    reply = status(client, "pi-a", SHARED, state="Online")
+    assert reply.status_code == 401
+    assert client.app.state.node_service.record_status("pi-a", {}).state == before

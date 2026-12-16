@@ -93,6 +93,9 @@ async def node_status(
         raise HTTPException(401, "missing or wrong Node token")
     if owner is None and not token_matches(authorization, state.node_token):
         raise HTTPException(401, "missing or wrong Node token")
+    if owner is None and store.get(node_id) is not None:
+        # A paired Node must use its own token, not the shared one.
+        raise HTTPException(401, "missing or wrong Node token")
     nodes = state.node_service
     if status.get("node_id") not in (None, node_id):
         raise HTTPException(400, f"body is for {status.get('node_id')}, not {node_id}")
