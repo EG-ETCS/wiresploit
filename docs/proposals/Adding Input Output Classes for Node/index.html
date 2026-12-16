@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Node Capture source and exporter reference</title>
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="brand/fonts.css">
+  <link rel="stylesheet" href="brand/colors.css">
+  <style>
+    :root {
+      --ws-wire:#D3D6DA; --ws-signal:#D63A25; --ws-lane-network:#2A78D6;
+      --ws-lane-uart:#C98500; --ws-lane-spi:#199E70; --ws-lane-i2c:#6250D6;
+      --ws-lane-wireless:#D55181; --ws-lane-snapshot:#8A9099;
+      --ws-bg:#FFFFFF; --ws-panel:#F3F4F5; --ws-line:#E3E5E8;
+      --ws-text:#121416; --ws-text-muted:#5F6670; --ws-text-subtle:#8A9099;
+      --ws-on-signal:#FFFFFF; --ws-font-display:'WS Inter Tight','Inter Tight',Inter,system-ui,sans-serif;
+      --ws-font-text:'WS Inter',Inter,system-ui,sans-serif;
+      --ws-font-mono:'WS JetBrains Mono','JetBrains Mono',ui-monospace,monospace;
+      --topbar-h:56px; --read-w:46rem; --wide-w:68rem; --radius:6px; --card-radius:10px;
+      color-scheme:light;
+    }
+    @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--ws-wire:#474C52;--ws-signal:#F2614C;--ws-lane-network:#3987E5;--ws-lane-i2c:#9085E9;--ws-lane-snapshot:#A9AFB6;--ws-bg:#121416;--ws-panel:#1A1D20;--ws-line:#2A2E33;--ws-text:#F3F4F5;--ws-text-muted:#A9AFB6;--ws-text-subtle:#8A9099;--ws-on-signal:#121416;color-scheme:dark}}
+    :root[data-theme="dark"]{--ws-wire:#474C52;--ws-signal:#F2614C;--ws-lane-network:#3987E5;--ws-lane-i2c:#9085E9;--ws-lane-snapshot:#A9AFB6;--ws-bg:#121416;--ws-panel:#1A1D20;--ws-line:#2A2E33;--ws-text:#F3F4F5;--ws-text-muted:#A9AFB6;--ws-text-subtle:#8A9099;--ws-on-signal:#121416;color-scheme:dark}
+    *{box-sizing:border-box}html{scroll-padding-top:calc(var(--topbar-h) + 16px)}body{margin:0;background:var(--ws-bg);color:var(--ws-text);font:400 16px/24px var(--ws-font-text);-webkit-font-smoothing:antialiased}
+    a{color:inherit;text-decoration-color:var(--ws-text-subtle);text-underline-offset:3px}a:hover{text-decoration-color:var(--ws-text)}:focus-visible{outline:2px solid var(--ws-text);outline-offset:2px;border-radius:2px}
+    body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:var(--ws-bg)}
+    .topbar{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;height:var(--topbar-h);display:flex;align-items:center;gap:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));background:var(--ws-bg);border-bottom:1px solid var(--ws-line)}
+    .topbar img{height:20px;width:auto;display:block}.logo-dark{display:none!important}@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .logo-light{display:none!important}:root:not([data-theme="light"]) .logo-dark{display:block!important}}:root[data-theme="dark"] .logo-light{display:none!important}:root[data-theme="dark"] .logo-dark{display:block!important}
+    .crumb,.eyebrow{font:500 11px/16px var(--ws-font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ws-text-muted)}.crumb{padding-left:16px;border-left:1px solid var(--ws-line)}
+    main{padding-block:40px 96px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}main>*{max-width:var(--read-w);margin-left:auto;margin-right:auto}main>.wide{max-width:var(--wide-w)}
+    h1,h2,h3{font-family:var(--ws-font-display);text-wrap:balance;color:var(--ws-text)}h1{font-size:40px;line-height:44px;font-weight:800;letter-spacing:-.03em;margin:8px auto 16px}h2{font-size:24px;line-height:30px;font-weight:700;letter-spacing:-.02em;margin:0 auto 12px}h3{font-size:18px;line-height:24px;font-weight:700;letter-spacing:-.01em;margin:32px auto 8px}
+    p,ul,ol{margin-top:0;margin-bottom:16px}ul,ol{padding-left:22px}li+li{margin-top:4px}.eyebrow{font-weight:500}.lede{font-size:18px;line-height:28px;color:var(--ws-text-muted)}
+    code,pre,.mono{font-family:var(--ws-font-mono);font-size:13px;font-weight:500}:not(pre)>code{background:var(--ws-panel);border:1px solid var(--ws-line);border-radius:4px;padding:0 4px;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-x:auto;background:var(--ws-panel);border:1px solid var(--ws-line);border-radius:var(--radius);padding:12px 14px;line-height:20px;margin:0 0 16px}.muted,.small{color:var(--ws-text-muted)}
+    .meta{display:flex;flex-wrap:wrap;gap:8px 24px;margin-bottom:32px}.meta div{display:flex;flex-direction:column}.meta .v{font-size:14px;line-height:20px}
+    .contents{border:1px solid var(--ws-line);border-radius:var(--card-radius);padding:16px 24px;margin-bottom:8px}.contents ol{margin:8px 0 0;padding-left:20px;columns:2;column-gap:32px;font-size:14px;line-height:22px}.contents li{break-inside:avoid}@media(max-width:640px){.contents ol{columns:1}}
+    main>section.chapter{max-width:none}section.chapter{padding-top:56px;margin-top:56px;border-top:1px solid var(--ws-line)}section.chapter>*{max-width:var(--read-w);margin-left:auto;margin-right:auto}section.chapter>.wide{max-width:var(--wide-w)}
+    .table-wrap{overflow-x:auto;margin:8px auto 16px}table{width:100%;border-collapse:collapse;font-size:14px;line-height:20px}th{text-align:left;font:600 12px/16px var(--ws-font-text);color:var(--ws-text-muted);padding:8px 12px 8px 0;border-bottom:1px solid var(--ws-line);vertical-align:bottom}td{padding:10px 12px 10px 0;border-bottom:1px solid var(--ws-line);vertical-align:top}tr:hover td{background:var(--ws-panel)}
+    .card,.note{border:1px solid var(--ws-line);border-radius:var(--card-radius);padding:16px 20px;margin:12px auto 16px}.card h3{margin:0 0 8px}.card p:last-child{margin-bottom:0}.note{background:var(--ws-panel);font-size:15px;line-height:24px}.sig{display:block;font:500 13px/20px var(--ws-font-mono);background:var(--ws-panel);border-left:2px solid var(--ws-text-muted);padding:8px 12px;margin:18px 0 6px;overflow-wrap:anywhere}.small{font-size:14px}
+    .flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px auto 20px}.flow div{border:1px solid var(--ws-line);border-radius:6px;padding:10px;background:var(--ws-panel);font-size:14px}.flow b{display:block;margin-bottom:4px}@media(max-width:760px){.flow{grid-template-columns:repeat(2,minmax(0,1fr))}}footer{max-width:var(--read-w);margin:64px auto 0;padding-top:24px;border-top:1px solid var(--ws-line);font-size:13px;line-height:20px;color:var(--ws-text-muted)}
+    @media(max-width:640px){h1{font-size:32px;line-height:36px}.card,.note{padding:16px}}
+  </style>
+</head>
+<body>
+<header class="topbar"><img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit"><img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit"><span class="crumb">Node · Proposal</span></header>
+<main>
+  <div class="eyebrow">Source reference · Capture and exporter</div>
+  <h1>Capture source: inputs, outputs and functions</h1>
+  <p class="lede">A source reference for <code>node/capture/src/</code> and <code>node/exporter/sr2es.py</code>. Capture is C11 and uses structs and functions; the exporter defines Python classes.</p>
+  <div class="meta"><div><span class="eyebrow">Capture source</span><span class="v mono">node/capture/src/</span></div><div><span class="eyebrow">Exporter</span><span class="v mono">node/exporter/sr2es.py</span></div></div>
+
+  <nav class="contents" aria-label="Contents"><span class="eyebrow">Contents</span><ol>
+    <li><a href="#flow">Data flow</a></li><li><a href="#capture-input">Capture inputs</a></li><li><a href="#capture-processing">Capture processing</a></li><li><a href="#capture-output">Capture outputs</a></li><li><a href="#python-classes">sr2es.py classes</a></li><li><a href="#export-functions">sr2es.py functions</a></li><li><a href="#examples">Examples</a></li>
+  </ol></nav>
+
+  <section class="chapter" id="flow"><div class="eyebrow">01</div><h2>Data flow</h2>
+    <div class="wide flow"><div><b>Input</b>CLI configuration and GPIO signals</div><div><b>Acquire</b>PIO samples, cyclic DMA returns packed words</div><div><b>Process</b>Unpack, scan activity, choose sample ranges</div><div><b>Capture output</b>Sigrok archive and JSON metadata</div><div><b>Exporter input</b>Archive, sidecar and optional bus plan</div><div><b>Decode</b>sigrok annotations grouped into messages</div><div><b>Map</b>Messages to event documents</div><div><b>Exporter output</b>NDJSON and Fluent Bit HTTP</div></div>
+    <pre>GPIO → PIO → DMA words → unpack → record → .sr + .meta.json
+                                        ↓
+                    sr2es.py → decode → event documents → NDJSON / HTTP</pre>
+    <p>The capture code does not decode UART, SPI or I2C. It records samples and declared capture metadata. <code>sr2es.py</code> applies the protocol decoder.</p>
+  </section>
+
+  <section class="chapter" id="capture-input"><div class="eyebrow">02</div><h2>Capture inputs</h2>
+    <h3>Command input — <a href="../../../node/capture/src/main.c"><code>main.c</code></a></h3>
+    <div class="sig">[main(argc, argv) → int]</div>
+    <p><strong>Arguments:</strong> <code>argc</code> is the argument count; <code>argv</code> contains options such as <code>--rate</code>, <code>--channels</code>, <code>--base-gpio</code>, <code>--out</code> or <code>--monitor</code>. <strong>Result:</strong> process exit code: 0 success, 1 error, 2 dropped samples.</p>
+    <p><code>main()</code> parses command-line settings into <code>capture_config_t</code> and <code>record_opts_t</code>. The signal handler sets the shared stop flag. Output modes include finite memory capture, continuous file recording, monitor recording, packed raw output and normalized stdout streaming.</p>
+    <h3>Hardware capture input — <a href="../../../node/capture/src/capture.h"><code>capture.h</code></a>, <a href="../../../node/capture/src/capture.c"><code>capture.c</code></a></h3>
+    <div class="card"><strong><code>capture_config_t</code> fields</strong><p><code>base_gpio</code> — GPIO for channel 0; <code>channels</code> — 1, 2, 4 or 8; <code>div</code> — PIO clock divider; <code>samples</code> — finite capture length; <code>mode</code> — DMA or diagnostic naive mode; <code>trig</code> and <code>trig_pin</code> — trigger; <code>dma_buf_bytes</code> — DMA period size; <code>stop</code> — signal-safe stop flag.</p></div>
+    <div class="sig">[capture_run(pio, cfg, res) → int]</div><p><strong>Inputs:</strong> PIO instance, capture configuration and result storage. Captures a finite number of samples into memory. <strong>Output:</strong> packed words and timing/drop statistics in <code>capture_result_t</code>; returns 0 or -1.</p>
+    <div class="sig">[capture_stream(pio, cfg, sink, ctx, res) → int]</div><p><strong>Inputs:</strong> PIO instance; capture configuration; callback <code>sink(words, n_words, ctx)</code>; opaque callback context; streaming result storage. Calls the callback once per completed DMA period. <strong>Output:</strong> stream statistics, start and latest-period wall-clock timestamps, overflow/stall/interruption flags; returns 0 or -1.</p>
+    <p><code>capture_result_t</code> owns finite-capture words until <code>capture_result_free(res)</code>. <code>capture_stream_result_t</code> reports streamed bytes, rate, timing and stop status.</p>
+    <h3>DMA input — <a href="../../../node/capture/src/dmacyclic.h"><code>dmacyclic.h</code></a></h3>
+    <div class="sig">[dmacyclic_config(fd, sm, period_bytes, periods) → int]</div><p>Arguments: `/dev/pio0` file descriptor; PIO state machine number; bytes per period; ring period count (up to 4). Configures cyclic receive.</p>
+    <div class="sig">[dmacyclic_read(fd, sm, period_bytes, buf) → int]</div><p>Arguments: same file descriptor and state machine; configured period size; destination buffer. Blocks for the next complete period. Returns 0 or -1 with errno, including <code>EOVERFLOW</code> when unread ring data was overwritten.</p>
+    <h3>PIO program input — <a href="../../../node/capture/src/progbuild.h"><code>progbuild.h</code></a></h3>
+    <div class="sig">[la_build_program(channels, trig, trig_pin, out) → bool]</div><p>Arguments: channel count; trigger type; trigger channel relative to the GPIO base; destination <code>la_prog_t</code>. Returns false for invalid channels or trigger.</p>
+    <div class="sig">[trig_parse(text, type, pin) → bool]</div><p>Parses trigger text such as <code>rising:0</code>; writes trigger type and pin to output arguments.</p>
+  </section>
+
+  <section class="chapter" id="capture-processing"><div class="eyebrow">03</div><h2>Capture processing</h2>
+    <h3>Sample conversion — <a href="../../../node/capture/src/unpack.h"><code>unpack.h</code></a></h3>
+    <div class="sig">[unpack_words(words, n_words, channels, out, samples) → void]</div><p>Arguments: packed word input; word count; channel count; caller-owned output buffer; sample count. Writes chronological samples, one byte per sample, with channel N in bit N. The bit positions use the measured map in <code>unpack.c</code>.</p>
+    <div class="sig">[unpack_channels_valid(channels) → bool]</div><p>Accepts channel counts 1, 2, 4 or 8. <code>unpack_samples_per_word(channels)</code> returns 32 divided by the channel count.</p>
+    <h3>Activity scan — <a href="../../../node/capture/src/idle.h"><code>idle.h</code></a></h3>
+    <div class="sig">[idle_scan_init(scanner, channels) → void]</div><p>Initializes persistent scan state for a supported channel count.</p>
+    <div class="sig">[idle_scan_range(scanner, words, n, change_begin, change_end) → bool]</div><p>Scans packed words while carrying the previous ending level across calls. Returns whether any word changed; outputs first changed word index and one-past-last changed word index.</p>
+    <h3>Burst state — <a href="../../../node/capture/src/burst.h"><code>burst.h</code></a></h3>
+    <div class="sig">[burst_init(state, pre_samples, post_samples, gap_samples) → void]</div>
+    <div class="sig">[burst_feed(state, n_samples, changed, first_change, last_change, action) → void]</div>
+    <p><code>burst_feed()</code> receives one period length, change flag and changed offsets. It fills <code>burst_action_t</code> with begin/write/end flags and absolute sample ranges. <code>burst_flush(state, end_at)</code> ends an open burst when capture stops.</p>
+    <h3>Recording coordinator — <a href="../../../node/capture/src/record.h"><code>record.h</code></a></h3>
+    <div class="card"><strong><code>record_opts_t</code> inputs</strong><p>Continuous output path or monitor directory; silence timeout; burst gap, pre-roll and post-roll durations; sample and byte caps; declared protocol and decode channel; baud; Fluent Bit URL and <code>sr2es</code> path; UART type and port; DUT ID.</p></div>
+    <div class="sig">[record_run(pio, cfg, opts, stats, sres) → int]</div><p>Arguments: PIO instance; capture config; recording options; output <code>record_stats_t</code>; capture stream result. Runs until stop, cap, or silence timeout. Writes either one continuous archive or monitor burst archives plus index and sidecars. Returns 0 or -1.</p>
+    <h3>Other functions in <code>node/capture/src/</code></h3>
+    <div class="wide table-wrap"><table><thead><tr><th>File / function</th><th>Arguments</th><th>Result</th></tr></thead><tbody>
+      <tr><td><code>idle_scan_words(s, words, n, change_end)</code></td><td>Scanner state; packed words; word count; output index.</td><td>Whether activity occurred and one-past-last changed word.</td></tr>
+      <tr><td><code>parse_duration(text, seconds)</code></td><td>Duration text; output seconds pointer.</td><td>True for a valid positive number with optional ms/s/m unit.</td></tr>
+      <tr><td><code>burst_flush(state, end_at)</code></td><td>Burst state; output end sample pointer.</td><td>True and end position if a burst was open.</td></tr>
+      <tr><td><code>capture_result_free(result)</code></td><td>Finite capture result.</td><td>Frees and clears its packed-word buffer.</td></tr>
+      <tr><td><code>capture_selftest_programs()</code></td><td>None.</td><td>Checks runtime PIO encoding against compiled reference programs.</td></tr>
+      <tr><td><code>pio_enc_in_pins(count)</code>, <code>pio_enc_wait_pin(polarity, pin)</code></td><td>Pin count; or wait level and relative pin.</td><td>Encoded 16-bit PIO instructions.</td></tr>
+      <tr><td><code>trig_name(type)</code></td><td>Trigger enum.</td><td>Trigger name string, including <code>none</code>.</td></tr>
+      <tr><td><code>analyze_runs(samples, n, ch, expected, out)</code></td><td>Sample bytes; count; channel; expected run length (0 disables check); result struct.</td><td>Transition, run, min/max and violation counts.</td></tr>
+      <tr><td><code>fdebug_open()</code>, <code>fdebug_close(fd)</code></td><td>Close takes the opened file descriptor.</td><td>Open returns `/dev/pio0` descriptor or -1; close releases it.</td></tr>
+      <tr><td><code>fdebug_read(fd, value)</code>, <code>fdebug_clear(fd, mask)</code></td><td>Descriptor; output register word or write-one-to-clear mask.</td><td>0 on success, -1 with errno on failure.</td></tr>
+      <tr><td><code>generator_start(pio, gpio, freq_hz, gen)</code></td><td>PIO instance; output GPIO; requested frequency; generator state.</td><td>0 and populated state, or -1. Selects fast or slow PIO program.</td></tr>
+      <tr><td><code>generator_start_div(pio, gpio, div, gen)</code>, <code>generator_stop(gen)</code></td><td>PIO; GPIO; explicit divider; state. Stop takes the running state.</td><td>Starts divider-locked square wave; stop releases the PIO state machine/program.</td></tr>
+      <tr><td><code>srzip_write(path, samples, n_samples, samplerate_hz, channels, probe_names)</code></td><td>Output path; in-memory samples; count; rate; channels; optional names.</td><td>0 on archive success, -1 on error.</td></tr>
+      <tr><td><code>srzip_write_file(path, payload_path, samplerate_hz, channels, probe_names)</code></td><td>Output path; input payload path; rate; channel count; optional names.</td><td>Creates `.sr` from a file without loading all samples in memory.</td></tr>
+      <tr><td><code>srzip_format_samplerate(hz, buf, len)</code></td><td>Rate in Hz; output text buffer and capacity.</td><td>Human-readable sigrok sample-rate string.</td></tr>
+      <tr><td><code>srzip_build_metadata(buf, len, samplerate_hz, channels, probe_names)</code></td><td>Output text buffer/capacity; rate; channels; optional names.</td><td>Metadata byte count or -1 if the buffer is too small.</td></tr>
+      <tr><td><code>parse_si(text, out)</code>, <code>parse_si_u64(text, out)</code></td><td>Number text; output double or unsigned 64-bit integer.</td><td>True when valid; accepts k/M/G suffixes.</td></tr>
+      <tr><td><code>clkdiv_for_hz(freq_hz, out)</code></td><td>Requested frequency; output divider.</td><td>True when representable by the PIO divider.</td></tr>
+      <tr><td><code>clkdiv_value(div)</code>, <code>clkdiv_hz(div)</code>, <code>clkdiv_is_integer(div)</code></td><td>PIO clock divider.</td><td>Numeric divider, resulting sample frequency, or fractional-divider check.</td></tr>
+      <tr><td><code>monotonic_s()</code>, <code>realtime_ns()</code>, <code>clocksync_read(out)</code></td><td>Clock calls take no input; sync read fills a <code>clocksync_t</code>.</td><td>Monotonic seconds; realtime integer nanoseconds; clock sync status and error.</td></tr>
+      <tr><td><code>shipper_url_is_usable(url)</code></td><td>Fluent Bit HTTP/HTTPS URL.</td><td>True when scheme, host and optional port are usable and forbidden components are absent.</td></tr>
+      <tr><td><code>record_dut_id_is_valid(id)</code></td><td>Candidate DUT ID string.</td><td>True for 1–64 ASCII letters/digits plus <code>.</code>, <code>_</code>, <code>:</code> or <code>-</code>.</td></tr>
+      <tr><td><code>node_conf_value(path, key, buf, size)</code>, <code>node_conf_lookup(key, buf, size)</code></td><td>Config path (first form); key; destination buffer and size.</td><td>1 when found, 0 when absent, -1 when the value cannot fit.</td></tr>
+      <tr><td><code>shipper_config_url(path, url, size)</code></td><td>Config path; URL buffer; buffer size.</td><td>Reads <code>FLUENT_BIT_URL</code> using the config reader result convention.</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="chapter" id="capture-output"><div class="eyebrow">04</div><h2>Capture outputs</h2>
+    <h3>Sigrok archive writer — <a href="../../../node/capture/src/srwriter.h"><code>srwriter.h</code></a> and <a href="../../../node/capture/src/srzip.h"><code>srzip.h</code></a></h3>
+    <div class="sig">[srwriter_open(writer, out_path) → int]</div><p>Opens a writer and creates its temporary payload file.</p>
+    <div class="sig">[srwriter_write(writer, samples, n) → int]</div><p>Appends <code>n</code> one-byte samples to the temporary payload.</p>
+    <div class="sig">[srwriter_truncate(writer, samples) → int]</div><p>Truncates the payload to the requested sample count, used to remove trailing idle samples.</p>
+    <div class="sig">[srwriter_finish(writer, samplerate_hz, channels, probe_names) → int]</div><p>Builds a sigrok session archive using the rate, channel count and optional probe names; closes the writer and removes the payload temp file.</p>
+    <div class="sig">[srwriter_abort(writer) → void]</div><p>Closes the writer and deletes its temporary payload without producing an archive.</p>
+    <p><code>srzip_write()</code> writes an archive from an in-memory sample buffer. <code>srzip_write_file()</code> copies a sample payload file into an archive without loading the whole capture into memory.</p>
+    <h3>Monitor metadata output — <a href="../../../node/capture/src/record.c"><code>record.c</code></a></h3>
+    <p>Continuous recording produces a `.sr` archive and metadata sidecar. Monitor recording produces numbered <code>burst-NNNN.sr</code> archives, one sidecar per finalized burst and an <code>index.json</code>. The sidecar includes capture rate, sample counts, channel/GPIO details, declared protocol, DUT identity, first-edge time and clock state.</p>
+    <h3>Exporter handoff — <a href="../../../node/capture/src/shipper.h"><code>shipper.h</code></a></h3>
+    <div class="sig">[shipper_init(shipper, opts, stats, base_gpio) → int]</div><p>Arguments: shipper state; recording options; statistics counters; GPIO for channel 0. Resolves exporter path and forwarding URL.</p>
+    <div class="sig">[shipper_notify(shipper) → void]</div><p>Called after a burst closes. Starts a background exporter sweep without waiting for decoding or HTTP.</p>
+    <div class="sig">[shipper_finish(shipper) → void]</div><p>Waits for an active exporter and performs the final sweep at capture shutdown.</p>
+    <div class="note"><strong>Output safety:</strong> `.sr` is finalized before its metadata sidecar is written. Exporter completion is tracked on disk. A busy or failed exporter leaves the burst available for another sweep.</div>
+  </section>
+
+  <section class="chapter" id="python-classes"><div class="eyebrow">05</div><h2>Classes in <code>sr2es.py</code></h2>
+    <div class="wide table-wrap"><table><thead><tr><th>Class</th><th>Constructor / input</th><th>Behavior / output</th></tr></thead><tbody>
+      <tr><td><code>Error(Exception)</code></td><td><code>Error(message, retryable=False)</code></td><td>Exporter failure with message and retryability flag.</td></tr>
+      <tr><td><code>NoRedirectHandler(HTTPRedirectHandler)</code></td><td>Standard library HTTP redirect handler.</td><td><code>redirect_request(req, fp, code, msg, headers, newurl)</code> returns None; a redirect is not treated as accepted delivery.</td></tr>
+      <tr><td><code>ProtocolSpec</code></td><td><code>ProtocolSpec(name, decode=None, group=None, fields=None)</code></td><td>Describes one declared legacy protocol: decoder callback, event grouping callback and protocol PSF-fields callback.</td></tr>
+      <tr><td><code>Stream</code></td><td><code>Stream(direction, wire, classes, classes_with=None)</code></td><td>Describes annotation direction, needed plan wire and annotation classes. <code>classes_for(wires)</code> selects classes for the actual bus wiring.</td></tr>
+      <tr><td><code>BusDecoder</code></td><td><code>BusDecoder(name, decoder, pins, options, streams, fields, messages=None)</code></td><td>Describes sigrok decoder, wire-to-pin mapping, option conversion, streams, PSF fields and optional message parser.</td></tr>
+    </tbody></table></div>
+    <p>There are two registries: <code>PROTOCOLS</code> maps declared single-protocol captures (UART and raw); <code>BUS_DECODERS</code> describes capture-plan buses (UART, SPI, I2C and raw handling). <code>ProtocolSpec</code> and <code>BusDecoder</code> serve these different input formats.</p>
+  </section>
+
+  <section class="chapter" id="export-functions"><div class="eyebrow">06</div><h2>Functions in <code>sr2es.py</code></h2>
+    <h3>Capture artifact input</h3>
+    <div class="sig">[load_meta(path) → list[(sr_path, start_ns, samplerate_hz, extra_psf)]]</div><p>Reads a `.sr` sidecar or all burst sidecars in a session directory. For older sessions without sidecars, reads the session index.</p>
+    <div class="sig">[load_plan(sr_path) → dict | None]</div><p>Reads the versioned <code>capture_plan.json</code> beside the burst. Returns None when absent; invalid or unsupported plans raise <code>Error</code>.</p>
+    <div class="sig">[session_id_for(path) → str]</div><p>Derives session identity from the session directory or capture file path.</p>
+    <h3>Decode and group</h3>
+    <div class="sig">[decode_bus(sr_path, bus, base_gpio, sigrok, gap_bytes=10.0) → list[message]]</div><p>Maps bus wires to GPIO names, converts decoder options, calls sigrok for each required direction and returns messages sorted by sample range.</p>
+    <div class="sig">[parse_annotations(lines) → list[event]]</div><p>Parses sigrok annotation text into sample start/end, text, decoded bytes and error flags.</p>
+    <div class="sig">[group_messages(events, gap_samples) → list[list[event]]]</div><p>Groups decoded byte events into messages using an idle gap measured in samples.</p>
+    <div class="sig">[i2c_messages(lines, stream, bus) → list[message]]</div><p>Groups I2C start/address/data/ACK/NACK/stop annotations into transactions and records direction and address fields.</p>
+    <div class="sig">[documents_for(path, opts) → list[document]]</div><p>Top-level decode entry point. Reads metadata and plan, decodes every planned bus or applies the declared protocol, builds documents and returns them in capture order.</p>
+    <div class="sig">[plan_documents(sr_path, start_ns, rate_hz, opts, extra, plan) → list[document]]</div><p>Decodes each bus from one burst using plan wiring and protocol settings; sorts all resulting event documents by timestamp and sample position.</p>
+    <h3>Event output</h3>
+    <div class="sig">[build_document(message, start_ns, rate_hz, opts, extra_psf, spec=None) → document]</div><p>Maps decoded protocol bytes and annotations to the event schema. Timestamp is capture start plus first sample offset divided by sample rate. Adds duration, payload, protocol PSF fields and stable event ID.</p>
+    <div class="sig">[build_raw_document(start_ns, rate_hz, opts, extra_psf, samples) → document]</div><p>Maps an undecoded active burst to a raw event with sample and edge metadata.</p>
+    <div class="sig">[stamp_event_id(document) → document]</div><p>Places a stable SHA-256 identity in <code>psf.event_id</code>, preserving a valid existing ID for resends.</p>
+    <div class="sig">[write_ndjson(docs, path) → path]</div><p>Writes one JSON event per line to a temporary file, flushes and fsyncs it, then atomically renames it to the destination.</p>
+    <h3>HTTP output and retries</h3>
+    <div class="sig">[batch_events(events, max_bytes=None) → list[list[event]]]</div><p>Creates ordered JSON-array-sized batches. An individual event is never divided across requests.</p>
+    <div class="sig">[forward_events(events, fluent_bit_url, timeout=15, urlopen=None) → HTTP status]</div><p>Validates each timestamp and stable event ID, POSTs one event array and requires a 2xx response. Raises <code>Error</code> on rejection or connection failure.</p>
+    <div class="sig">[forward_ndjson(path, fluent_bit_url, retries=3, sleep=time.sleep, urlopen=None, max_request_bytes=None) → accepted event count]</div><p>Validates the whole NDJSON file before sending, batches by byte limit and retries retryable failures with exponential backoff.</p>
+    <div class="sig">[ship_directory(directory, opts) → exit code]</div><p>Finds outstanding bursts, locks each burst and continues the sweep even when one fails.</p>
+    <div class="sig">[ship_burst(directory, work, opts) → bool]</div><p>Decodes or reuses a burst's NDJSON; forwards events; marks the burst shipped only after acceptance. Failed artifacts remain available for retry.</p>
+  </section>
+
+  <section class="chapter" id="examples"><div class="eyebrow">07</div><h2>Examples</h2>
+    <h3>Capture input settings and output</h3>
+<pre>pi5la --rate 2M --channels 8 --base-gpio 2 \
+  --monitor captures/S-42 --gap 100ms --pre 10ms --post 50ms \
+  --protocol uart --decode-channel 0 --baud 115200 --dut-id router-a
+
+Output:
+captures/S-42/burst-0001.sr
+captures/S-42/burst-0001.sr.meta.json
+captures/S-42/index.json</pre>
+    <p>PIO/DMA supplies packed words. The recorder detects activity, writes a burst archive and metadata. The protocol and baud are recorded for the exporter; they do not affect sample acquisition.</p>
+    <h3>Decode and forward</h3>
+<pre>sr2es.py --ship captures/S-42 \
+  --fluent-bit-url http://&lt;core-host&gt;:9880/
+
+Exporter input:
+  burst-0001.sr + burst-0001.sr.meta.json + capture_plan.json (if present)
+
+Exporter output:
+  burst-0001.sr.ndjson → HTTP JSON array(s) → Fluent Bit
+  burst-0001.sr.preview.json</pre>
+    <p>A burst with a capture plan is decoded for each configured bus. Without a plan, the sidecar's declared protocol selects the decoder. Event IDs remain stable if the burst is sent again.</p>
+  </section>
+  <footer>Scope is limited to <code>node/capture/src/</code> and <code>node/exporter/sr2es.py</code>. All listed classes and functions exist in those source files; C components are documented as structs and functions.</footer>
+</main>
+</body>
+</html>
