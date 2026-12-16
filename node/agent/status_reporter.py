@@ -29,7 +29,8 @@ Each round is one ``tick()``; the thread calls it, then waits 5 s (less when
 A 401 from the paired Core means it revoked the pairing: ``on_revoked`` is
 called (the agent clears ``pairing.json``) and the next tick announces again.
 Legacy mode: with ``NODE_TOKEN`` set and no pairing, the status goes to the
-configured Core with that token as before (D-37); a 401 there stops reporting.
+configured Core with that token as before (D-37); a 401 there stops the legacy send (the Node then announces, so it can be
+paired) and a later pairing reports normally.
 
 Capabilities: the status body always carries ``capabilities_rev``. The whole
 capability list rides along only on the first send after a start or failure
@@ -212,7 +213,8 @@ class StatusReporter:
         send_post: ``send_post(url, body) -> (status, body)``.
         heartbeat_s: Seconds between rounds.
         lost_after: Failed rounds in a row before Core counts as lost.
-        on_core_lost: Called once per loss.
+        on_core_lost: Called once per loss; when it returns False (the
+            session did not end) it is called again on the next failed tick.
         on_led_color: Called with the ``led_color`` of each status reply.
         on_revoked: Called on a 401 from the paired Core.
         get_capabilities: Returns the capability record list
@@ -315,7 +317,7 @@ class StatusReporter:
             self._tick_reporting(
                 self.finder.find(pairing.core_id), pairing.token, paired=True
             )
-        elif self.legacy_token:
+        elif self.legacy_token and not self.revoked:
             core = self.legacy_core
             if core is None:
                 found = self.finder.cores()
@@ -355,8 +357,9 @@ class StatusReporter:
                 if self.on_revoked is not None:
                     self.on_revoked()
             else:
-                LOG.error("Core refused NODE_TOKEN (401): status reporting stopped")
+                LOG.error("Core refused NODE_TOKEN (401): legacy status stopped")
                 self.revoked = True
+                self.mode = "looking"
             return
         if outcome == "ok":
             self._reset_loss()
@@ -367,10 +370,12 @@ class StatusReporter:
         if self._failures >= self.lost_after:
             self.mode = "lost"
             if not self._lost_reported:
-                self._lost_reported = True
                 LOG.error("Core lost after %d failed sends", self._failures)
+                # False means the session did not end: try again next tick.
+                done = True
                 if self.on_core_lost is not None:
-                    self.on_core_lost()
+                    done = self.on_core_lost() is not False
+                self._lost_reported = done
 
     def _reset_loss(self):
         self._failures = 0
@@ -412,7 +417,5 @@ class StatusReporter:
                 self.tick()
             except Exception:  # one bad round must not end the thread
                 LOG.exception("status round failed")
-            if self.revoked:
-                return
             self._wake.wait(self.heartbeat_s)
             self._wake.clear()

@@ -9,6 +9,7 @@ Owner: node
 import os
 import unittest
 
+from agent_errors import AgentError
 from test_agent_state import CAPTURE_CONFIG, AgentTestCase, read_json
 
 
@@ -28,6 +29,21 @@ class TestCoreLost(AgentTestCase):
     def test_on_core_lost_with_no_session_does_nothing(self):
         self.agent.on_core_lost()
         self.assertEqual(self.agent.state, "Online")
+
+    def test_on_core_lost_close_fails_still_stops_capture(self):
+        self.open_session("S-9")
+        self.agent.capture_start("S-9", CAPTURE_CONFIG)
+
+        def broken(session_id):
+            raise AgentError(500, "boom", "close failed")
+
+        self.agent.close_session = broken
+        self.assertFalse(self.agent.on_core_lost())
+        self.assertFalse(self.runner.is_running())
+        self.assertIsNotNone(self.agent.session)
+        del self.agent.close_session
+        self.assertTrue(self.agent.on_core_lost())
+        self.assertIsNone(self.agent.session)
 
 
 if __name__ == "__main__":

@@ -540,17 +540,31 @@ class NodeAgent:
         """Core is lost: stop Capture and close the open session.
 
         The session folder stays on disk, closed; the Node goes back to
-        Online. With no open session this does nothing.
+        Online. If closing fails, Capture is stopped directly so recording
+        ends anyway.
+
+        Returns:
+            True when no session is open any more; False when the close
+            failed (the caller may try again).
         """
         with self._lock:
             session = self.session
         if session is None:
-            return
+            return True
         LOG.error("Core lost: closing session %s", session.session_id)
         try:
             self.close_session(session.session_id)
-        except AgentError as error:
+            return True
+        except Exception as error:  # fall back: recording must end
             LOG.error("could not close session %s: %s", session.session_id, error)
+        try:
+            with self._orders:
+                if session.capture_state == "running":
+                    self._stop_capture(session)
+                    self._changed()
+        except Exception as error:
+            LOG.error("could not stop Capture of %s: %s", session.session_id, error)
+        return False
 
     def shutdown(self):
         """Stop Capture when the agent itself is stopped. The session stays open

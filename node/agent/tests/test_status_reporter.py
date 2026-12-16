@@ -430,6 +430,38 @@ class TestTick(unittest.TestCase):
         self.assertTrue(reporter.revoked)
         self.assertEqual(self.revoked, 0)
 
+    def test_legacy_401_then_pairing_resumes_status(self):
+        self.finder = FakeFinder(CORE_A)
+        self.put_code = 401
+        reporter = self.make(
+            legacy_token="n" * 43, legacy_core=CoreRecord("", "http://legacy:8000")
+        )
+        reporter.tick()
+        reporter.tick()
+        self.assertEqual(len(self.puts), 1)  # no further legacy sends
+        self.assertEqual(len(self.posts), 1)  # announces so it can be paired
+        self.put_code = 200
+        self.pairing = PAIRING_X
+        reporter.tick()
+        self.assertEqual(self.puts[-1][2], "p" * 43)
+        self.assertEqual(reporter.mode, "paired")
+
+    def test_core_lost_retries_until_closed(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_code = "down"
+        results = [False, False, True]
+        calls = []
+
+        def lost():
+            calls.append(1)
+            return results[len(calls) - 1] if len(calls) <= 3 else True
+
+        reporter = self.make(on_core_lost=lost)
+        for _ in range(8):
+            reporter.tick()
+        self.assertEqual(len(calls), 3)
+
     def test_legacy_core_lost_fires(self):
         self.put_code = "down"
         reporter = self.make(
