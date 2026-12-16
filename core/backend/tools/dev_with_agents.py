@@ -60,7 +60,9 @@ from app.node.configuration_router import router as configuration_router  # noqa
 from app.node.configuration_service import NodeConfigurationService  # noqa: E402
 from app.node.directory import AnnouncedNodeDirectory  # noqa: E402
 from app.node.service import NodeService  # noqa: E402
+from app.node.pairing_store import PairingStore  # noqa: E402
 from app.node.status_router import router as status_router  # noqa: E402
+from app.node.unpaired import UnpairedNodes  # noqa: E402
 from app.session.repository import (  # noqa: E402
     InMemoryDutRepository,
     InMemoryEventRepository,
@@ -201,6 +203,9 @@ def build_core():
         app.include_router(router)
     app.state.live_timeline = LiveTimelineService(ReorderBuffer(delay_ns=0))
     app.state.announced_nodes = directory
+    app.state.pairing_store = PairingStore(os.path.join(tempfile.mkdtemp(prefix='core-paired-'), 'paired_nodes.json'))
+    app.state.unpaired_nodes = UnpairedNodes()
+    app.state.core_id = 'dev-core'
     app.state.node_service = nodes
     app.state.node_token = TOKEN
     app.state.node_configuration_service = configs

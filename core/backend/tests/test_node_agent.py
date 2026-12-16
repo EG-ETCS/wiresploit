@@ -24,7 +24,9 @@ from app.node.configuration_router import router as configuration_router
 from app.node.configuration_service import NodeConfigurationService
 from app.node.directory import AnnouncedNodeDirectory
 from app.node.service import NodeService
+from app.node.pairing_store import PairingStore
 from app.node.status_router import router as status_router
+from app.node.unpaired import UnpairedNodes
 from app.session.repository import (
     InMemoryDutRepository,
     InMemoryEventRepository,
@@ -99,6 +101,9 @@ def env():
     for router in (session_router, configuration_router, status_router):
         app.include_router(router)
     app.state.announced_nodes = directory
+    app.state.pairing_store = PairingStore(os.path.join(tempfile.mkdtemp(prefix='core-paired-'), 'paired_nodes.json'))
+    app.state.unpaired_nodes = UnpairedNodes()
+    app.state.core_id = 'dev-core'
     app.state.node_service = nodes
     app.state.node_token = TOKEN
     app.state.node_configuration_service = configs

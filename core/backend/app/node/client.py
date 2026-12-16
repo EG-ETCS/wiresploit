@@ -51,7 +51,7 @@ class NodeClient:
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_s, read=max(timeout_s, 15.0)), transport=transport
         )
-        self._headers = {"Authorization": f"Bearer {token}"} if token else {}
+        self._token = token
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -88,12 +88,17 @@ class NodeClient:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def _headers_for(self, node: NodeTarget) -> dict[str, str]:
+        """The Node's own token when it has one, otherwise the shared token."""
+        token = node.token or self._token
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
     async def _send(
         self, node: NodeTarget, method: str, path: str, body: dict[str, Any] | None
     ) -> httpx.Response:
         try:
             response = await self._client.request(
-                method, node.address + path, json=body, headers=self._headers
+                method, node.address + path, json=body, headers=self._headers_for(node)
             )
         except httpx.TimeoutException as exc:
             raise NodeCommandError("did not answer in time") from exc
