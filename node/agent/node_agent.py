@@ -85,9 +85,9 @@ def build(config, port):
         port: The port the API listens on, sent to Core as ``address``.
 
     Returns:
-        ``(app, agent, reporter, watcher)``. The caller starts
+        ``(app, agent, reporter, watcher, led)``. The caller starts
         ``reporter.finder`` (mDNS opens a socket), runs ``watcher.scan_now()``
-        and ``watcher.start()``, then ``reporter.start()``.
+        and ``watcher.start()``, ``led.start()``, then ``reporter.start()``.
     """
     sys.path.insert(0, HERE)
     import agent_api
@@ -95,6 +95,7 @@ def build(config, port):
     from capabilities import CapabilityWatcher, interface_for_ip, scan
     from capture_runner import CaptureRunner, load_args_module
     from core_finder import CoreFinder, fixed_core
+    from led import LedController, make_driver
     from pairing import PairingFile, read_node_id
     from status_reporter import (
         FixedFinder,
@@ -137,6 +138,12 @@ def build(config, port):
         agent.pairing = None
         LOG.error("Core revoked the pairing: pairing record removed")
 
+    led = LedController(
+        make_driver(config.get("LED_PINS")),
+        lambda: reporter.mode,
+        lambda: agent.state,
+    )
+
     reporter = StatusReporter(
         agent.status,
         finder,
@@ -144,7 +151,7 @@ def build(config, port):
         address_for,
         utc_now,
         on_core_lost=agent.on_core_lost,
-        on_led_color=None,  # the LED is wired in Task 11
+        on_led_color=led.set_color,
         on_revoked=revoked,
         get_capabilities=lambda: agent.capabilities,
         legacy_token=token if legacy_core is not None else "",
@@ -178,8 +185,14 @@ def build(config, port):
         reporter.notify()
 
     watcher = CapabilityWatcher(scan_fn, on_capabilities)
-    app = agent_api.create_app(agent, token, pairing_file, config.get("PAIRING_CODE"))
-    return app, agent, reporter, watcher
+    app = agent_api.create_app(
+        agent,
+        token,
+        pairing_file,
+        config.get("PAIRING_CODE"),
+        identify=lambda color, seconds: led.identify(color, seconds),
+    )
+    return app, agent, reporter, watcher, led
 
 
 def main(argv=None):
@@ -188,7 +201,7 @@ def main(argv=None):
     node_config = _import_node_config()
     config = node_config.load_config(HERE)
     args = parse_args(argv, config)
-    app, agent, reporter, watcher = build(config, args.port)
+    app, agent, reporter, watcher, led = build(config, args.port)
     if args.print_openapi:
         json.dump(app.openapi(), sys.stdout, indent=2)
         sys.stdout.write("\n")
@@ -198,6 +211,7 @@ def main(argv=None):
 
     watcher.scan_now()  # before the reporter, so its first send has the list
     watcher.start()
+    led.start()
     reporter.finder.start()
     reporter.start()
     try:
@@ -207,6 +221,7 @@ def main(argv=None):
         watcher.stop()
         reporter.stop()
         reporter.finder.stop()
+        led.stop()
     return 0
 
 

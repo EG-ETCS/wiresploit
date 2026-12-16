@@ -36,8 +36,9 @@ DEFAULTS = {
     "WEB_UI_HOST": "0.0.0.0",
     "WEB_UI_PORT": "9090",
     "FLUENT_BIT_URL": "",
-    # Node agent (agent/node_agent.py, D-33). Empty CORE_URL: no status is
-    # sent. Empty NODE_TOKEN: every order from Core is refused.
+    # Node agent (agent/node_agent.py, D-33). CORE_URL fixes Core's address
+    # (empty: find Core by mDNS). NODE_TOKEN is the legacy shared token; a
+    # paired Node accepts its pairing token and NODE_TOKEN (D-39).
     "CORE_URL": "",
     # Core's control API port, used with FLUENT_BIT_URL's host when CORE_URL
     # is empty.

@@ -10,7 +10,10 @@ Owner: node
     python3 node/agent/fake_core.py --port 8000 --token <token>
 
 Then set ``CORE_URL=http://<this-host>:8000`` and the same ``NODE_TOKEN`` in
-the Node's node.conf. Each status is printed as one JSON line. A status
+the Node's node.conf. This is the legacy mode (D-37, D-39): there are no
+announce or pairing routes, so an unpaired Node without ``NODE_TOKEN`` gets
+404 on its announce here. To try pairing, use
+core/backend/tools/dev_with_agents.py. Each status is printed as one JSON line. A status
 with a wrong or missing token gets 401, like Core.
 
 Only the standard library is used. Not installed on the Pi.

@@ -28,7 +28,8 @@ first appeared.
 | D-33 | Core controls each Node over HTTP through the Node agent, port 8701, `/api/v1`, bearer token; every order repeatable |
 | D-34 | The capture config body (channels and buses) and its rules |
 | D-36 | Two JSONs per Node: the common session config at setup, its own capture config at Start; status reports |
-| D-37 | Nodes announce themselves under their `NODE_NAME`; `WIRESPLOIT_NODES` is optional |
+| D-37 | Nodes announce themselves under their `NODE_NAME`; `WIRESPLOIT_NODES` is optional. The registration part is replaced by D-39 |
+| D-39 | Nodes find Core by mDNS and are paired with a sticker code; Core lost after 3 failed heartbeats; the LED pins |
 
 ---
 
@@ -288,6 +289,36 @@ first appeared.
 - **Why:** reports keep Core right when a Node changes on its own (pi5la
   crashes, the agent restarts) and not only when Core gives an order.
 - **Date:** 2026-12-06.
+
+### C-24. Core advertises itself by mDNS and pairs Nodes
+
+- **Decision:** Core advertises `_wiresploit-core._tcp` with its `core_id`
+  (a UUID made at the first start and kept in `/data/core_id`), the API port
+  and Fluent Bit's HTTP input port (`api=v1`, `events=<port>`). Nodes that
+  announce appear under "Not paired" for 30 s. Pairing makes one token
+  (`secrets.token_urlsafe(32)`) and one LED colour per Node and keeps them in
+  `/data/paired_nodes.json` (mode 600), not in the shared Elasticsearch. The
+  Backend container runs with `network_mode: host`, so the multicast packets
+  leave the PC. Settings: `WIRESPLOIT_DATA_DIR` (default `/data`),
+  `WIRESPLOIT_MDNS` (`on` or `off`), `WIRESPLOIT_EVENTS_PORT` (9880),
+  `WIRESPLOIT_API_PORT` (8000). Where multicast is blocked, set
+  `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`.
+    - A status with an unknown or wrong token gets 401, which unpairs the
+      Node.
+    - An announce needs no token. An announce from a node_id Core has paired
+      drops that pairing, because the Node says it has none (it was reset).
+      Anyone on the network can therefore unpair a Node by announcing its
+      node_id. This is accepted, like plain HTTP: nothing is encrypted, and
+      the lab network is one the team controls. It means BR-SEC-04 (a
+      "Could") is only partly met.
+    - A Node set up by hand keeps working (legacy, D-37): its
+      `NODE_TOKEN` matches `WIRESPLOIT_NODE_TOKEN`, and a Node in
+      `WIRESPLOIT_NODES` is still called.
+    - If `/data` is deleted, Core gets a new `core_id` and every paired Node
+      refuses it until each is reset (`unpair.sh`) and paired again.
+- **Why:** Nodes should find Core and be paired from the web application
+  without anyone typing an address or copying a shared token (D-39).
+- **Date:** 2026-12-16.
 
 ## Stored sessions
 
