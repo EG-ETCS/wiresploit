@@ -41,7 +41,7 @@ UART_CONFIG_TEXT="
 $UART_CONFIG_LINE"
 # Settings asked for on screen; everything else in node.conf is left alone.
 DIALOG_KEYS=(NODE_NAME DUT_ID WEB_UI_HOST WEB_UI_PORT FLUENT_BIT_URL)
-SECRET_KEYS=()
+SECRET_KEYS=(PAIRING_CODE NODE_TOKEN)
 
 show_usage() {
     cat <<'EOF'
