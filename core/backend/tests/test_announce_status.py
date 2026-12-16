@@ -226,3 +226,12 @@ def test_shared_token_refused_for_paired_node(env):
     reply = status(client, "pi-a", SHARED, state="Online")
     assert reply.status_code == 401
     assert client.app.state.node_service.record_status("pi-a", {}).state == before
+
+
+def test_paired_node_default_name_is_its_announced_name(env):
+    client, store, _ = env
+    store.add("serial1", "Bench Pi", "http://pi-a:8701")
+    body = client.get("/nodes/serial1").json()
+    assert body["name"] == "Bench Pi"
+    assert body["config"]["name"] == "Bench Pi"
+    assert body["config"]["setup"]["node_name"] == "Bench Pi"

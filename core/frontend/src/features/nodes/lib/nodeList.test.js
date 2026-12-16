@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, displayName, groupNodes, isDirty, isPaired, LED_HEX, ledHex, listSummary, pickSelected, stateLabel, stateTone, unpairedNode,
+  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, displayName, groupNodes, isDirty, isPaired, LED_HEX, ledHex, listSummary, pickSelected, stateLabel, stateTone, toUiNode, unpairedNode,
 } from './nodeList.js'
 
 const n = (id, status = 'online', role = 'capture', extra = {}) => ({ id, status, role, config: {}, ...extra })
@@ -156,4 +156,14 @@ test('displayName prefers the saved name, then the reported name, then the node_
   assert.equal(displayName({ node_id: 'serial1', name: null }, {}), 'serial1')
   assert.equal(displayName({ node_id: 'serial1', name: 'Bench Pi' }, { node_name: 'Saved' }), 'Saved')
   assert.equal(displayName({ node_id: 'serial1', name: 'Bench Pi', config: { name: 'Cfg' } }), 'Cfg')
+})
+
+test('a paired Node with the default config shows its announced name, not its serial', () => {
+  const entry = {
+    node_id: 'serial1', name: 'Bench Pi', led_color: 'red', address: 'http://pi:8701',
+    connection: 'online', state: 'online',
+    config: { name: 'Bench Pi', setup: { node_name: 'Bench Pi', max_capture_size_bytes: 268435456 } },
+  }
+  assert.equal(toUiNode(entry, 0).config.name, 'Bench Pi')
+  assert.equal(toUiNode(entry, 0).ledColor, 'red')
 })
