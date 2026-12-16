@@ -100,17 +100,28 @@ each one.
 token in `/data/paired_nodes.json`: only in `.env`, `/data` or the environment.
 
 **Docker and mDNS.** Multicast packets do not leave a container on Docker's
-default bridge network. The Backend container needs `network_mode: host`
-(Linux). `compose.yaml` mounts the named volume `core-data` on `/data`, so
-`core_id` and the pairings survive a rebuild. It does not set host networking
-yet: with it the frontend's nginx and Fluent Bit can no longer reach the
-Backend by its service name, so that change needs those two reconfigured with
-it. Until then run
-with `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`, or put an avahi
-service file on the host with the same TXT values (`core_id`, `api=v1`,
-`events`). Docker Desktop on Windows or macOS: host networking only works in
-recent versions. WSL2: set `networkingMode=mirrored` in `.wslconfig`. A
-university or office Wi-Fi often blocks multicast: use the lab's own router or
+default bridge network, so in `compose.yaml` the Backend runs with
+`network_mode: host` (C-24). That changes how the other services reach it:
+
+- The Backend listens on the host's port 8000 directly; it has no `ports:`
+  entry, and `WIRESPLOIT_CORE_PORT` no longer applies. Nothing else on the PC
+  may use port 8000 (stop a local uvicorn first).
+- nginx (`docker/nginx.conf`) and Fluent Bit (`docker/fluent-bit.conf`) reach
+  it at `host.docker.internal:8000`; `extra_hosts: host-gateway` maps that
+  name to the host. A host firewall must allow the Docker bridge to reach
+  port 8000.
+- The Backend reaches Elasticsearch at `127.0.0.1:${WIRESPLOIT_ES_PORT:-9200}`,
+  which `compose.yaml` publishes on loopback only.
+- `compose.yaml` mounts the named volume `core-data` on `/data`, so `core_id`
+  and the pairings survive a rebuild.
+
+Check it with `avahi-browse -rt _wiresploit-core._tcp`: the record must carry
+the PC's lab-network address, not a Docker one. To turn advertising off, start
+the stack with `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`. Host
+networking works on Linux only; Docker Desktop on Windows or macOS needs it
+turned on in its settings (recent versions), otherwise use
+`WIRESPLOIT_MDNS=off` and `CORE_URL`. WSL2: set `networkingMode=mirrored` in
+`.wslconfig`. A university or office Wi-Fi often blocks multicast: use the lab's own router or
 `CORE_URL`. No IP address or hostname in committed files: write
 `<core-host>`, `<pi-host>`, `<es-host>`. Core advertises the IPv4 address of
 every interface except loopback and docker, br-, veth and virbr ones;

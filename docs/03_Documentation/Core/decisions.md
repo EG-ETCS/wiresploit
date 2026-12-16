@@ -298,12 +298,12 @@ first appeared.
   announce appear under "Not paired" for 30 s. Pairing makes one token
   (`secrets.token_urlsafe(32)`) and one LED colour per Node and keeps them in
   `/data/paired_nodes.json` (mode 600), not in the shared Elasticsearch. The
-  Backend container must run with host networking (`network_mode: host`) and
-  a persistent `/data` volume, so the multicast packets leave the PC and
-  `core_id` and the pairings survive a rebuild. `compose.yaml` now mounts the
-  named volume `core-data` on `/data`; it does not set host networking yet
-  (see `core/AGENTS.md`, "Docker and mDNS"), so until it does Core runs
-  with `WIRESPLOIT_MDNS=off` and each Node gets `CORE_URL`. Core advertises
+  Backend container runs with host networking (`network_mode: host`) and the
+  persistent volume `core-data` on `/data`, so the multicast packets leave
+  the PC with its real address and `core_id` and the pairings survive a
+  rebuild. nginx and Fluent Bit reach the Backend at `host.docker.internal`,
+  and the Backend reaches Elasticsearch on its loopback-only port (see
+  `core/AGENTS.md`, "Docker and mDNS"). Core advertises
   every IPv4 address except loopback and docker, br-, veth and virbr
   interfaces (`WIRESPLOIT_MDNS_INTERFACES` limits it); the Node prefers an
   address on one of its own subnets. The web application reaches the pairing
