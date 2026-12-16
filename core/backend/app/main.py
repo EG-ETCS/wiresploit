@@ -14,6 +14,7 @@ Sessions and DUTs: see app/config.py for their settings (ES_URL, ES_API_KEY,
 ES_USER, ES_PASS, WIRESPLOIT_NODES, NODE_TIMEOUT_S, SESSION_SYNC_S).
 """
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -25,13 +26,23 @@ from app.errors import register_error_handlers
 from app.live_timeline.reorder_buffer import ReorderBuffer
 from app.live_timeline.router import router as live_timeline_router
 from app.live_timeline.service import STOP_GRACE_S, LiveTimelineService
+from app.node.advertiser import CoreAdvertiser
 from app.node.client import NodeClient
 from app.node.configuration_repository import ElasticsearchNodeConfigurationRepository
 from app.node.configuration_router import router as node_configuration_router
 from app.node.configuration_service import NodeConfigurationService
-from app.node.directory import AnnouncedNodeDirectory, CompositeNodeDirectory, EnvNodeDirectory
+from app.node.core_identity import load_core_id
+from app.node.directory import (
+    AnnouncedNodeDirectory,
+    CompositeNodeDirectory,
+    EnvNodeDirectory,
+    PairedNodeDirectory,
+)
+from app.node.pairing_router import router as pairing_router
+from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
 from app.node.status_router import router as node_status_router
+from app.node.unpaired import UnpairedNodes
 from app.session.repository import (
     ElasticsearchDutRepository,
     ElasticsearchEventRepository,
@@ -41,6 +52,8 @@ from app.session.router import router as session_router
 from app.session.service import DutService, SessionService
 
 
+log = logging.getLogger(__name__)
+
 REORDER_DELAY_MS = int(os.environ.get("REORDER_DELAY_MS", "0"))
 
 
@@ -49,6 +62,26 @@ async def lifespan(app: FastAPI):
     # Parsed first: a typo in WIRESPLOIT_NODES stops startup with a clear error.
     settings = load_settings()
     environment_nodes = EnvNodeDirectory.from_string(settings.nodes)
+    app.state.core_id = load_core_id(settings.data_dir)
+    advertiser = None
+    if settings.mdns:
+        advertiser = CoreAdvertiser(
+            app.state.core_id,
+            settings.api_port,
+            settings.events_port,
+            interfaces=list(settings.mdns_interfaces),
+        )
+        try:
+            await advertiser.start()
+        except Exception as error:  # no multicast interface, socket errors
+            log.warning(
+                "mDNS advertising failed: %s; Nodes need CORE_URL "
+                "(set WIRESPLOIT_MDNS=off to silence)",
+                error,
+            )
+            advertiser = None
+    else:
+        log.info("mDNS advertising is off (WIRESPLOIT_MDNS=off)")
 
     buffer = ReorderBuffer(delay_ns=REORDER_DELAY_MS * 1_000_000)
     app.state.live_timeline = LiveTimelineService(buffer)
@@ -58,15 +91,23 @@ async def lifespan(app: FastAPI):
         settings.es_url, settings.es_user, settings.es_pass, api_key=settings.es_api_key
     )
     node_configuration_repository = ElasticsearchNodeConfigurationRepository(store)
-    # Nodes announce themselves with their status (D-37); WIRESPLOIT_NODES is
-    # optional. Saved node records (roles) do not list Nodes: Elasticsearch
-    # may be shared by several Cores.
+    # Paired Nodes (their tokens and LED colours) live in the data folder; an
+    # unpaired Node announces itself and is listed for 30 s. A Node with the
+    # shared token still announces itself with its status (D-37);
+    # WIRESPLOIT_NODES is optional. Saved node records (roles) do not list
+    # Nodes: Elasticsearch may be shared by several Cores.
     app.state.announced_nodes = AnnouncedNodeDirectory()
-    node_directory = CompositeNodeDirectory(app.state.announced_nodes, environment_nodes)
+    app.state.pairing_store = PairingStore(settings.data_dir / "paired_nodes.json")
+    app.state.unpaired_nodes = UnpairedNodes()
+    node_directory = CompositeNodeDirectory(
+        PairedNodeDirectory(app.state.pairing_store), app.state.announced_nodes, environment_nodes
+    )
     node_client = NodeClient(timeout_s=settings.node_timeout_s, token=settings.node_token)
+    app.state.node_client = node_client
     node_service = NodeService(node_directory, node_client)
     app.state.node_configuration_service = NodeConfigurationService(
-        node_configuration_repository, node_directory, node_client, node_service
+        node_configuration_repository, node_directory, node_client, node_service,
+        pairing_store=app.state.pairing_store,
     )
     # Start sends each Node the capture config saved for it (D-34).
     node_service.capture_configs = app.state.node_configuration_service.capture_body
@@ -93,6 +134,8 @@ async def lifespan(app: FastAPI):
     sync_task = asyncio.create_task(app.state.session_service.run_sync(settings.session_sync_s))
     yield
     sync_task.cancel()
+    if advertiser is not None:
+        await advertiser.stop()
     app.state.session_service.cancel_scheduled_recount()
     await node_client.close()
     await store.close()
@@ -103,5 +146,8 @@ app = FastAPI(title="Wiresploit Core", lifespan=lifespan)
 register_error_handlers(app)
 app.include_router(live_timeline_router)
 app.include_router(session_router)
+# The pairing router goes before the configuration router: GET /nodes/unpaired
+# must win over GET /nodes/{node_id}.
+app.include_router(pairing_router)
 app.include_router(node_configuration_router)
 app.include_router(node_status_router)

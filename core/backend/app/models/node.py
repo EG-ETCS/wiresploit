@@ -1,7 +1,7 @@
 """Node: what the session and node modules share about a node."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
@@ -14,6 +14,8 @@ class NodeTarget:
 
     node_id: str
     address: str  # base URL, e.g. http://10.0.0.11:9000
+    # The Node's own token; None means the shared one. Not in repr: logs show targets.
+    token: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,7 +1,7 @@
 /**
  * Module: api
- * Purpose: Requests and the live SSE stream for the live-timeline service
- *          on the main Backend.
+ * Purpose: Live timeline requests, session event queries, and the live SSE
+ *          stream on the main Backend.
  * Owner: Full Stack team
  */
 import { API_BASE_URL, readJson } from '../../shared/api/http.js'
@@ -11,14 +11,38 @@ import { buildPageQuery } from './lib/storedWindow.js'
 // Capture start/stop is a session start/stop: see features/session/api.js.
 
 /**
- * Substring search inside payloads, run server-side against Elasticsearch.
+ * Case-insensitive substring search across one session's event fields.
  * @param {string} query Text to look for.
+ * @param {string} sessionId Session whose stored events should be searched.
+ * @param {AbortSignal} [signal] Cancels an outdated search.
  * @returns {Promise<object[]>} Matching packets.
  */
-export async function readMatchingPackets(query) {
-  const response = await fetch(`${API_BASE_URL}/search?q=${encodeURIComponent(query)}`)
-  const data = await readJson(response, 'search')
-  return data.results || []
+export async function readMatchingPackets(query, sessionId, signal) {
+  const response = await fetch(
+    `${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/search?q=${encodeURIComponent(query)}`,
+    { signal },
+  )
+  if (!response.ok) await readJson(response, 'search')
+  const data = parseEventJson(await response.text())
+  return {
+    packets: (data.results || []).map(addPacketId),
+    truncated: Boolean(data.truncated),
+  }
+}
+
+/**
+ * PSF keys found across every stored event in one session.
+ * @param {string} sessionId Session whose events should be inspected.
+ * @param {AbortSignal} [signal] Cancels an outdated lookup.
+ * @returns {Promise<string[]>} Unique leaf paths relative to `psf`.
+ */
+export async function readSessionPsfKeys(sessionId, signal) {
+  const response = await fetch(
+    `${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/psf-keys`,
+    { signal },
+  )
+  const data = await readJson(response, 'PSF field lookup')
+  return data.keys || []
 }
 
 // The node puts a unique psf.event_id on every event; use it as the row id.

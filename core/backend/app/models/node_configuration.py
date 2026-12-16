@@ -130,6 +130,8 @@ class NodeConfigurationRecord(BaseModel):
 
 class NodeConfigurationResponse(BaseModel):
     node_id: str
+    name: str | None = None
+    led_color: str | None = None
     address: str
     connection: Literal["online", "unreachable"] = "online"
     connection_note: str | None = None

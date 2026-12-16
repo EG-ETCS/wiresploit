@@ -251,6 +251,25 @@ class SessionService:
                 continue
         return SessionEvents(session_id=session_id, events=events, truncated=truncated)
 
+    async def search_events(self, session_id: str, query: str) -> tuple[list[dict], bool]:
+        """Search every stored event field for one session."""
+        await self._record(session_id)
+        if not query.strip():
+            return [], False
+        sources, truncated = await self._events.search_for_session(session_id, query)
+        events = []
+        for source in sources:
+            try:
+                events.append(Event.from_dict(source).to_dict())
+            except (ValueError, TypeError):
+                continue
+        return events, truncated
+
+    async def psf_keys(self, session_id: str) -> list[str]:
+        """Return the PSF leaf keys found in every stored event for a session."""
+        await self._record(session_id)
+        return await self._events.psf_keys_for_session(session_id)
+
     async def create(self, data: SessionInput) -> SessionSetup:
         async with self._lock:
             dut = _checked(await self._duts.get(data.dut_id))

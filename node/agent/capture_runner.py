@@ -20,6 +20,7 @@ import importlib.util
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -163,6 +164,11 @@ class CaptureRunner:
         argv, more = self.build_command(
             form, pi5la=self.pi5la_bin, out_path=session_dir
         )
+        # The development fake is a Python script. Windows cannot execute a
+        # .py file directly with CreateProcess, so invoke it with this agent's
+        # interpreter. On Linux and the Pi, retain the executable/shebang path.
+        if os.name == "nt" and str(argv[0]).lower().endswith(".py"):
+            argv.insert(0, sys.executable)
         # sr2es decodes from the plan, so the test page's note about raw
         # bursts keeping their samples does not apply here.
         more = [w for w in more if not w.startswith(RAW_PAGE_WARNING)]
@@ -189,13 +195,16 @@ class CaptureRunner:
                 raise RuntimeError("pi5la is already running")
             self._log_path = os.path.join(session_dir, LOG_FILE_NAME)
             with open(self._log_path, "ab") as log_file:
-                self._proc = subprocess.Popen(
-                    argv,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
+                process_options = {
+                    "stdin": subprocess.DEVNULL,
+                    "stdout": log_file,
+                    "stderr": subprocess.STDOUT,
+                }
+                if os.name == "nt":
+                    process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+                else:
+                    process_options["start_new_session"] = True
+                self._proc = subprocess.Popen(argv, **process_options)
             self._stopping = False
             proc = self._proc
         deadline = time.monotonic() + self.start_check_s
@@ -238,6 +247,15 @@ class CaptureRunner:
 
 def _signal_group(proc, sig):
     """Send a signal to a child's whole process group, if it still exists."""
+    if os.name == "nt":
+        try:
+            if sig == signal.SIGINT:
+                proc.send_signal(signal.CTRL_BREAK_EVENT)
+            else:
+                proc.kill()
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        return
     try:
         os.killpg(os.getpgid(proc.pid), sig)
     except (ProcessLookupError, PermissionError, OSError):

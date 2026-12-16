@@ -31,6 +31,7 @@ Core's session ID on every event without any change.
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -39,6 +40,8 @@ import agent_errors as errs
 from agent_errors import AgentError
 from capture_plan import PLAN_FILE_NAME, PlanError
 from capture_runner import StartFailedError, count_bursts
+
+LOG = logging.getLogger("node_agent.state")
 
 ONLINE = "Online"
 READY = "Ready"
@@ -109,7 +112,8 @@ class NodeAgent:
     """The Node's state and the orders Core can give it.
 
     Args:
-        node_id: This Node's name (``NODE_NAME``).
+        node_id: This Node's ID: the Pi serial number (``NODE_NAME`` on a
+            machine with no serial).
         captures_dir: Where session folders are created.
         runner: A ``CaptureRunner``. Its ``on_exit`` is set to this agent.
         capabilities: The capability records (``capabilities.scan``); the
@@ -117,12 +121,31 @@ class NodeAgent:
             ``GET /node``. ``set_capabilities`` replaces them.
         on_change: Called with no arguments after every state change; the
             status reporter uses it to send a status at once.
+        name: The label Core shows (``NODE_NAME``). Defaults to ``node_id``.
+        pairing: The saved ``Pairing``, or None while the Node is not paired.
+
+    Attributes:
+        on_pairing_change: Called with no arguments after pairing and after
+            unpairing; the agent uses it to stop or start announcing.
     """
 
     def __init__(
-        self, node_id, captures_dir, runner, capabilities=None, on_change=None
+        self,
+        node_id,
+        captures_dir,
+        runner,
+        capabilities=None,
+        on_change=None,
+        name=None,
+        pairing=None,
     ):
         self.node_id = node_id
+        self.name = name or node_id
+        self.pairing = pairing
+        # Held by everything that changes ``pairing``: the pair and unpair
+        # routes and the revoked-token handler.
+        self.pairing_lock = threading.Lock()
+        self.on_pairing_change = None
         self.captures_dir = captures_dir
         self.runner = runner
         self.runner.on_exit = self._capture_exited
@@ -176,6 +199,8 @@ class NodeAgent:
             onboard = self._onboard()
             info = {
                 "node_id": self.node_id,
+                "name": self.name,
+                "paired": self.pairing is not None,
                 "kind": AGENT_KIND,
                 "functions": ["capture"] if onboard else [],
                 "state": self.state,
@@ -263,6 +288,7 @@ class NodeAgent:
                 }
             return {
                 "node_id": self.node_id,
+                "name": self.name,
                 "state": self.state,
                 "session_id": session.session_id if session else None,
                 "capture": capture,
@@ -512,6 +538,36 @@ class NodeAgent:
                 "state": self.state,
                 "bursts": count_bursts(session.folder),
             }
+
+    def on_core_lost(self):
+        """Core is lost: stop Capture and close the open session.
+
+        The session folder stays on disk, closed; the Node goes back to
+        Online. If closing fails, Capture is stopped directly so recording
+        ends anyway.
+
+        Returns:
+            True when no session is open any more; False when the close
+            failed (the caller may try again).
+        """
+        with self._lock:
+            session = self.session
+        if session is None:
+            return True
+        LOG.error("Core lost: closing session %s", session.session_id)
+        try:
+            self.close_session(session.session_id)
+            return True
+        except Exception:  # recording must end
+            LOG.exception("could not close session %s", session.session_id)
+        try:
+            with self._orders:
+                if session.capture_state == "running":
+                    self._stop_capture(session)
+                    self._changed()
+        except Exception:  # retried next tick
+            LOG.exception("could not stop Capture of %s", session.session_id)
+        return False
 
     def shutdown(self):
         """Stop Capture when the agent itself is stopped. The session stays open

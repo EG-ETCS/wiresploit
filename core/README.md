@@ -36,17 +36,30 @@ under `/api/v1` with a shared bearer token (D-33, D-36 in
 - its **own capture config** at Start: the channels and buses saved for it in
   the Nodes panel (Save keeps it in Core and checks it; nothing is sent then).
 
-The agents report their state to `PUT /api/v1/nodes/{node_id}/status`. The
-first report adds the Node under its `NODE_NAME` (D-37), so on a Pi set
-`CORE_URL=http://<core-host>:8000` and `NODE_TOKEN` in `node.conf`; nothing
-needs listing in Core.
+A Node finds Core by mDNS (`_wiresploit-core._tcp`), announces itself, and
+shows under "Not paired" in the Nodes panel. Pair it there with the code on its
+sticker: Core gives it its own token and an LED colour (D-39, C-24). A paired
+Node reports its state to `PUT /api/v1/nodes/{node_id}/status` every 5 s;
+nothing needs listing in Core and no address is typed. Where multicast is
+blocked, set `CORE_URL=http://<core-host>:8000` in the Node's `node.conf`. A Node
+set up by hand with `NODE_TOKEN` still works (D-37).
+
+Core keeps its `core_id` and the paired Nodes in `WIRESPLOIT_DATA_DIR`
+(default `/data`, a volume in Docker). The Backend container needs
+`network_mode: host` for mDNS to leave the PC (`compose.yaml` mounts the
+`/data` volume but does not set host networking yet, so until then use
+`WIRESPLOIT_MDNS=off` and `CORE_URL` on each Node); see `core/AGENTS.md`, "Docker
+and mDNS"; `WIRESPLOIT_MDNS=off` turns advertising off.
 
 Settings in `backend/.env` (copy `backend/.env.example`):
 
 | Setting | Meaning |
 |---|---|
-| `WIRESPLOIT_NODES` | Optional. Nodes appear by themselves when their agent sends its status to this Core (D-37). List here, as `id=http://<pi-host>:8701,...`, only a Node that cannot reach Core |
-| `WIRESPLOIT_NODE_TOKEN` | The token every Node has as `NODE_TOKEN` in its `node.conf` |
+| `WIRESPLOIT_NODES` | Optional. Nodes appear by themselves when they announce (D-39). List here, as `id=http://<pi-host>:8701,...`, only a Node that cannot reach Core |
+| `WIRESPLOIT_NODE_TOKEN` | Legacy: the token of a Node set up by hand, as `NODE_TOKEN` in its `node.conf`. Paired Nodes do not need it |
+| `WIRESPLOIT_DATA_DIR` | Where `core_id` and `paired_nodes.json` are kept (default `/data`; `.env.example` sets `.dev-data` for a run outside Docker) |
+| `WIRESPLOIT_MDNS_INTERFACES` | Optional, comma separated interface names to advertise; default every interface except loopback and docker, br-, veth and virbr ones |
+| `WIRESPLOIT_MDNS` | `on` (default) or `off`: advertise Core by mDNS |
 | `ES_URL`, `ES_API_KEY` | Elasticsearch for DUTs, sessions and node metadata |
 
 ### Try it without a Pi or Elasticsearch
@@ -60,9 +73,10 @@ cd core/frontend && npm install && npm run dev
 ```
 
 Core runs on 127.0.0.1:8000 with in-memory storage and two real Node agents
-(pi-a on 8701, pi-b on 8702) using the fake pi5la. In the Nodes panel, the
-gear or a click on a Node opens Node settings: set the role and channels, Save,
-then Configure session, Start and Stop.
+(pi-a on 8701, pi-b on 8702) using the fake pi5la. The agents start unpaired
+and print their pairing codes: in the Nodes panel, pair each one under "Not
+paired" with its code. Then the gear or a click on a Node opens Node settings:
+set the role and channels, Save, then Configure session, Start and Stop.
 
 Tests: `cd core/backend && pytest` (`tests/test_node_agent.py` runs Core
 against the real agent) and `cd core/frontend && npm test`.

@@ -10,12 +10,13 @@ import { useEffect, useRef } from 'react'
 /**
  * @param {object} props
  * @param {string} props.title
+ * @param {boolean} [props.narrow] Use the narrow dialog width instead of the wide one.
  * @param {import('react').ReactNode} [props.subtitle]
  * @param {() => void} props.onClose
  * @param {import('react').ReactNode} props.children Dialog body.
  * @param {import('react').ReactNode} [props.footer] Contents of the button row.
  */
-export default function NodeDialog({ title, subtitle, onClose, children, footer }) {
+export default function NodeDialog({ title, subtitle, narrow = false, onClose, children, footer }) {
   const dialogRef = useRef(null)
   // The parent passes a new onClose on every render (the Nodes list reloads
   // every 3 s), so keep the latest in a ref: the effects below then run once,
@@ -37,7 +38,7 @@ export default function NodeDialog({ title, subtitle, onClose, children, footer 
 
   return (
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div ref={dialogRef} className="modal modal-wide panel" role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={dialogRef} className={'modal panel' + (narrow ? '' : ' modal-wide')} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-header">
           <div>
             <h2>{title}</h2>

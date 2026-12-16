@@ -689,6 +689,10 @@ say something new: add a new one that replaces it, and mark the old one
   sees only the Nodes whose `CORE_URL` points at it, and the Node's name has
   one source: `NODE_NAME` in its `node.conf`.
 - **Date:** 2026-12-08.
+- **Registration part replaced by D-39** (2026-12-16). Nodes still announce
+  themselves, but by `POST /api/v1/nodes/announce` and pairing, not by the
+  first status report. A Node set up by hand with `NODE_TOKEN` still works
+  (D-39).
 
 ### D-38. Nodes detect their capabilities and report them to Core
 
@@ -722,3 +726,53 @@ say something new: add a new one that replaces it, and mark the old one
   that cannot work. `pyudev` and udev rules were rejected: the agent needs a
   full scan at start anyway, and both add a dependency or a deploy step.
 - **Date:** 2026-12-10.
+
+### D-39. Nodes find Core by mDNS and are paired with a sticker code
+
+- **Decision:** a Node finds Core by browsing `_wiresploit-core._tcp` (mDNS,
+  DNS-SD). Not paired, it announces itself to every Core it finds
+  (`POST /api/v1/nodes/announce`, every 5 s); the analyst pairs it in the web
+  application with the code on its sticker, and Core sends it its own token,
+  its `core_id` and an LED colour. Paired, it sends its status every 5 s to
+  that Core only, found again by `core_id` if Core's address changes, and
+  refuses every other Core. Replaces the registration part of D-37.
+    - `node_id` is the Pi serial (`/sys/firmware/devicetree/base/serial-number`);
+      `NODE_NAME` is a label. `PAIRING_CODE` is in `node.conf` (mode 600);
+      the pairing is in `<install_dir>/pairing.json` (mode 600). `unpair.sh`
+      deletes it.
+    - Core lost: after 3 failed 5 s heartbeats in a row the agent stops
+      Capture and closes the session folder, once, and the state becomes
+      Online. It then looks for Core again and keeps its pairing. A 401 from
+      its own Core means Core forgot it: the agent deletes `pairing.json` and
+      announces again.
+    - Core's TXT record also carries `events` (Fluent Bit's port) and the agent
+      parses it, but nothing uses it yet: `FLUENT_BIT_URL` is still required
+      for forwarding events. Learning it from mDNS is a follow-up.
+    - A Node with `NODE_TOKEN` set never announces and cannot be paired from
+      the web application: clear `NODE_TOKEN` in `node.conf` to pair it.
+    - `CORE_URL` stays as an override for networks that block multicast. When
+      it is set the Node uses only that Core and does no `core_id` check for
+      it, because a fixed URL carries no `core_id`. It announces there while
+      not paired and reports there once paired.
+    - `NODE_TOKEN` stays as a legacy mode (D-37). A Node with `NODE_TOKEN`
+      and no pairing sends status to `CORE_URL` (or the host of
+      `FLUENT_BIT_URL` on `CORE_PORT`) with that token, as before. A paired
+      Node accepts both its pairing token and `NODE_TOKEN`. A Node in this
+      mode shows no LED colour (white).
+    - LED pins: `LED_PINS=13,19,26` in `node.conf` (red, green, blue, header
+      pins 33, 35, 37; GND on pin 39). Empty means no LED. GPIO 19 is also
+      SPI1 MISO, so the LED and the `spi1` overlay cannot be used together.
+      The driver closes the lines low if it fails. Never use GPIO 2 to 9, 14,
+      15 or 20 (Capture, UART, loopback test).
+    - Plain HTTP is accepted on the lab network: anyone on it can read a
+      Node's token in `POST /pair` or a status report.
+- **Hardware safety:** Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant. Overvoltage destroys the RP1 chip, which is soldered to the board, so the Pi is lost. Connect the LEDs only between GPIO 13,
+  19 and 26 and GND, each through a 330 Ω resistor. Never connect them to
+  pin 2 or 4 (5 V).
+- **Why:** every Node needed `CORE_URL` and a shared `NODE_TOKEN` typed into
+  its `node.conf`, and each new address on the lab network meant editing every
+  Pi. mDNS is the standard way to announce a service on a local network, needs
+  no internet (BR-ENV-02) and was cheaper and sturdier than our own UDP
+  broadcast format. A token per Node, given at pairing, replaces the shared
+  one.
+- **Date:** 2026-12-16.

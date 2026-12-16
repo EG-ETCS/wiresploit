@@ -52,7 +52,8 @@ The Backend writes `wiresploit-dut` and `wiresploit-session`. It only reads
 ```bash
 # Backend (from core/backend/)
 pip install -r requirements.txt
-cp .env.example .env            # then fill it in; .env is gitignored
+cp .env.example .env            # then fill it in; .env is gitignored. It sets
+                                # WIRESPLOIT_DATA_DIR=.dev-data, so the run needs no /data
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --env-file .env --timeout-graceful-shutdown 3
 pytest
 
@@ -64,8 +65,13 @@ npm test
 
 - **Without Elasticsearch or a Pi:** `python tools/dev_with_agents.py` (from
   `core/backend/`) runs Core in memory on 127.0.0.1:8000 with two real Node
-  agents (`pi-a` on 8701, `pi-b` on 8702) using the fake pi5la. Then open the
-  Nodes panel, configure a Node, Configure session, Start and Stop.
+  agents (`pi-a` on 8701, `pi-b` on 8702) using the fake pi5la. The agents
+  start unpaired, reach Core with a fixed `CORE_URL` (no mDNS) and print their
+  pairing codes at start. Open the Nodes panel, pair a Node under "Not paired"
+  with its code, configure it, Configure session, Start and Stop. Paired Nodes
+  are kept in `core/backend/.dev-data/` (gitignored). `--only core` and
+  `--only agents` run one half alone, with `--captures <folder>` for the
+  agents, to stop and start Core while a capture runs.
 - `tests/test_node_agent.py` runs Core against the real Node agent, so a change
   to the agent's API breaks it. Run it after any change on either side.
 - `--timeout-graceful-shutdown 3` is needed: an open `/stream` connection
@@ -80,15 +86,36 @@ each one.
 | Setting | Default | Meaning |
 |---|---|---|
 | `ES_URL`, `ES_API_KEY` | `http://localhost:9200`, none | Elasticsearch, for DUTs, sessions and the event count |
-| `WIRESPLOIT_NODE_TOKEN` | empty | Bearer token shared with every Node (`NODE_TOKEN` in `node.conf`). Empty: every order and every status report is refused |
+| `WIRESPLOIT_NODE_TOKEN` | empty | Legacy: bearer token shared with a Node set up by hand (`NODE_TOKEN` in `node.conf`, D-37). Paired Nodes use their own token (C-24). Empty: a shared-token report is refused |
+| `WIRESPLOIT_MDNS_INTERFACES` | all but virtual | Comma separated interface names to advertise (`eth0,wlan0`); by default every interface except loopback and docker, br-, veth and virbr ones |
+| `WIRESPLOIT_DATA_DIR` | `/data` | Folder for Core's own files: `core_id` and `paired_nodes.json` (mode 600). Keep it on a volume: deleting it gives Core a new `core_id` and every paired Node refuses it until reset (C-24) |
+| `WIRESPLOIT_MDNS` | `on` | `on` advertises `_wiresploit-core._tcp` by mDNS; `off` does not, and each Node needs `CORE_URL` |
+| `WIRESPLOIT_API_PORT`, `WIRESPLOIT_EVENTS_PORT` | `8000`, `9880` | The API port and Fluent Bit's HTTP input port, both advertised to Nodes in the mDNS record |
 | `WIRESPLOIT_NODES` | empty | Optional `id=http://<pi-host>:8701,...`, only for a Node that cannot reach Core (D-37) |
 | `NODE_TIMEOUT_S` | `5` | How long Core waits for one Node to answer |
 | `SESSION_SYNC_S` | `5` | How often Core resends the session (and Start, while recording) to Nodes that lack it, stops Nodes still recording an ended session, and counts stopped sessions |
 | `REORDER_DELAY_MS` | `0` | Hold before releasing live events; 0 is "show now, fix later" (C-08) |
 
-`WIRESPLOIT_NODE_TOKEN` and `ES_API_KEY` are credentials: only in `.env` or the
-environment. No IP address or hostname in committed files: write
-`<core-host>`, `<pi-host>`, `<es-host>`.
+`WIRESPLOIT_NODE_TOKEN` and `ES_API_KEY` are credentials, and so is every
+token in `/data/paired_nodes.json`: only in `.env`, `/data` or the environment.
+
+**Docker and mDNS.** Multicast packets do not leave a container on Docker's
+default bridge network. The Backend container needs `network_mode: host`
+(Linux). `compose.yaml` mounts the named volume `core-data` on `/data`, so
+`core_id` and the pairings survive a rebuild. It does not set host networking
+yet: with it the frontend's nginx and Fluent Bit can no longer reach the
+Backend by its service name, so that change needs those two reconfigured with
+it. Until then run
+with `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`, or put an avahi
+service file on the host with the same TXT values (`core_id`, `api=v1`,
+`events`). Docker Desktop on Windows or macOS: host networking only works in
+recent versions. WSL2: set `networkingMode=mirrored` in `.wslconfig`. A
+university or office Wi-Fi often blocks multicast: use the lab's own router or
+`CORE_URL`. No IP address or hostname in committed files: write
+`<core-host>`, `<pi-host>`, `<es-host>`. Core advertises the IPv4 address of
+every interface except loopback and docker, br-, veth and virbr ones;
+`WIRESPLOIT_MDNS_INTERFACES=eth0,wlan0` limits it to the named ones. The Node
+takes the advertised address on one of its own subnets.
 
 ## Critical constraints
 
@@ -176,6 +203,26 @@ These are load-bearing. Each links to the decision that explains it.
 19. **A Node's capture config cannot change while a session runs** (C-13):
     the Node records exactly what came with its Start.
 
+### Search and PSF columns
+
+20. **Search and PSF key discovery are scoped to one session.** Both take the
+    `session_id` of the session shown in the Live timeline and match it exactly.
+    Never mix events from different sessions.
+21. **Search is a case-insensitive substring match** against every event value,
+    nested `psf` values included. `GET /sessions/{id}/search` scans at most the
+    first 100,000 events in timestamp order and answers `truncated: true` when
+    it stops there; the UI reports it. Moving it into Elasticsearch is part of
+    the payload search (C-18).
+22. **PSF keys come from every stored event of the session**
+    (`GET /sessions/{id}/psf-keys`). Nested object keys are flattened into
+    dotted paths; an array is one field.
+23. **The selected event is one selection.** The details and payload panes show
+    the same event whether it was picked in the packet table or in the lane
+    view.
+24. **Columns and the Lanes/Packets choice live in this browser's local
+    storage** (`wiresploit.liveTimeline.preferences`), not in Elasticsearch,
+    and are not synced between browsers.
+
 ## Hardware safety
 
 Core never drives hardware, but what it accepts reaches the bench. The DUT
@@ -188,7 +235,7 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Area | Files | Role |
 |---|---|---|
 | Wiring | `backend/app/main.py`, `backend/app/config.py` | Services, routers, the sync task; every setting and the voltage range |
-| Session | `backend/app/session/` (`router`, `service`, `repository`) | `/duts`, `/sessions`, setup, Start, Stop, sync loop, event count; stored sessions: list, summary, events by page (event-type filter, newest page), event types, delete |
+| Session | `backend/app/session/` (`router`, `service`, `repository`) | `/duts`, `/sessions`, setup, Start, Stop, sync loop, event count; stored sessions: list, summary, events by page (event-type filter, newest page), event types, delete, search (`/search`), PSF keys (`/psf-keys`) |
 | Session models | `backend/app/models/session.py`, `dut.py` | Records, API bodies, strict mappings, voltage check |
 | Live timeline | `backend/app/live_timeline/` (`router`, `service`, `reorder_buffer`) | `/ingest`, `/stream` (SSE), `/live/stats`, session filter |
 | Event model | `backend/app/models/event.py` | Event fields, `iso_to_ns` |
@@ -198,7 +245,7 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Tests | `backend/tests/` | `test_session_dut.py`, `test_live_timeline.py`, `test_node_agent.py` |
 | Dev tools | `backend/tools/` | `dev_with_agents.py`, `watch_stream.py`, `late_demo.py`, `recording_session.py`; `check_event_counts.py` checks every stored event count (read only) |
 | UI: session | `frontend/src/features/session/`, `frontend/src/app/FileMenu.jsx` | Session dialog (the 5 newest DUTs, C-23), Node state list, session API calls; File menu, Open session dialog, session tabs (`lib/sessionTabs.js`) |
-| UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), event type labels and colours (`lib/eventTypes.js`), details |
+| UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), event type labels and colours (`lib/eventTypes.js`), details, Lanes and Packets views, PSF column picker |
 | UI: Nodes | `frontend/src/features/nodes/` | Nodes panel, Capture channels, settings |
 
 ## Documentation
@@ -221,7 +268,8 @@ sessions (list, summary, events by page, delete; C-15 to C-17) with the File
 menu, Open session dialog and session tabs in the web application, the
 event-type filter in Elasticsearch for live and stored tabs (C-18), the live
 timeline, the Node client against the real agent, Node announcements and
-status reports, and per-Node capture configs.
+status reports, and per-Node capture configs, the Lanes and Packets views, the all-values
+search (`/search`), and PSF column discovery (`/psf-keys`).
 
 Not yet:
 
@@ -230,8 +278,9 @@ Not yet:
   queries were checked against it on 2026-12-08 (read only).
 - The session tabs and Open session dialog in a browser against stored
   sessions (unit tests and `vite build` pass).
-- The payload search (text or hex) in Elasticsearch (C-18). The search box
-  still calls `/search`, which the Backend does not have.
+- The payload search (text or hex) in Elasticsearch (C-18). Today the search
+  box calls `/search`, which scans the session's first 100,000 events in the
+  Backend (constraint 21).
 - The event-type filter, the packet limits and "Jump to newest" (C-19) in a
   browser. Unit tests and `vite build` pass, and the hooks were run against
   a fake Backend; scrolling itself is not tested.

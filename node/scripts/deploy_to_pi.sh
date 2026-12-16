@@ -23,7 +23,7 @@ Assembles the Node install folder and copies it to the Pi:
   <install_dir>/web_ui/   capture test page (without its tests)
   <install_dir>/agent/    Node agent (without its tests and fake_core.py)
   <install_dir>/lib/      node_config.py
-  <install_dir>/scripts/  setup_pi.sh and lib/
+  <install_dir>/scripts/  setup_pi.sh, unpair.sh and lib/
   <install_dir>/node.conf.example
 
 Nothing on the Pi is deleted: its node.conf and captures/ stay as they are, and
@@ -197,6 +197,7 @@ rsync -a --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r \
 chmod 755 "$stage_dir/agent/node_agent.py"
 install -m 644 "$NODE_ROOT/lib/node_config.py" "$stage_dir/lib/node_config.py"
 install -m 755 "$SCRIPT_DIR/setup_pi.sh" "$stage_dir/scripts/setup_pi.sh"
+install -m 755 "$SCRIPT_DIR/unpair.sh" "$stage_dir/scripts/unpair.sh"
 install -m 644 "$SCRIPT_DIR/lib/config.sh" "$stage_dir/scripts/lib/config.sh"
 install -m 644 "$NODE_ROOT/node.conf.example" "$stage_dir/node.conf.example"
 

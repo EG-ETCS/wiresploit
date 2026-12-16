@@ -1,14 +1,17 @@
 /**
  * Module: LiveTimelineView
- * Purpose: Live timeline view: filter bar, packet table, and the details
- *          and payload panes for the selected packet. The session tabs along
- *          the bottom choose what the table shows: the Live tab (the session
- *          recording now) or a stored session, read page by page.
+ * Purpose: Live timeline view: filter bar, packet table or protocol lanes, and
+ *          the details and payload panes for the selected packet. The session
+ *          tabs along the bottom choose what the table shows: the Live tab (the
+ *          session recording now) or a stored session, read page by page.
  * Owner: Full Stack team
  *
  * Live and stored packets never mix: live ones come from useCapture, a
  * stored session's from useStoredSession, and only the selected tab's are
  * shown.
+ *
+ * Both Live and stored tabs have Lanes and Packets views; stored tabs remain read-only. The view, the PSF columns and auto-scroll are kept in this
+ * browser's local storage (lib/timelinePreferences.js).
  *
  * The event-type chips (C-18) offer only the types the session has, and each
  * tab keeps its own. A stored tab is filtered by Elasticsearch, page by page.
@@ -20,16 +23,22 @@
  * page around the row the analyst was on. The Live tab follows the newest
  * packets; once the analyst scrolls up it stops following, reads older ones
  * from the database, and offers "Jump to newest".
+ *
+ * Search: a session-scoped substring match over event values. Live also merges
+ * matching packets that arrived after the backend search began.
  */
+import { compileSearch, payloadHighlightTerm } from './lib/eventsearch.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppContext } from '../../app/AppContext.jsx'
 import { readMatchingPackets } from './api.js'
 import { getTimestampMs } from '../../shared/lib/format.js'
-import FilterBar, { EventTypeChips } from './components/FilterBar.jsx'
+import FilterBar from './components/FilterBar.jsx'
 import PacketTable from './components/PacketTable.jsx'
 import PacketDetails from './components/PacketDetails.jsx'
 import PayloadView from './components/PayloadView.jsx'
+import TimelineLanes from './components/TimelineLanes.jsx'
 import SessionTabStrip from '../session/components/SessionTabStrip.jsx'
+import { readTimelinePreferences, writeTimelinePreferences } from './lib/timelinePreferences.js'
 import { useResizable } from '../../shared/hooks/useResizable.js'
 import { forgetClosedSessions, useStoredSession } from './hooks/useStoredSession.js'
 import { isHistoryCurrent, liveWindow } from './lib/storedWindow.js'
@@ -37,7 +46,23 @@ import { useEventTypes } from './hooks/useEventTypes.js'
 import { isEveryTypeHidden, excludedEventTypes, filterLocally, mergeLiveMatches, orderEventTypes } from './lib/eventFilter.js'
 import './liveTimeline.css'
 
+// The lanes draw every block, so they hold fewer rows than the virtual table.
+const MAX_LANE_ROWS = 1500
 const SEARCH_DEBOUNCE_MS = 200
+const PSF_COLUMNS_STORAGE_KEY = 'wiresploit.timeline.psfColumnsBySession.v1'
+const EMPTY_PSF_COLUMNS = Object.freeze([])
+
+function readPsfColumnsBySession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PSF_COLUMNS_STORAGE_KEY) || '{}')
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+    return Object.fromEntries(Object.entries(saved).filter(([key, columns]) =>
+      key.startsWith('session:') && Array.isArray(columns) && columns.every((column) => typeof column === 'string')
+    ))
+  } catch {
+    return {}
+  }
+}
 const MIN_TABLE_HEIGHT_PX = 120
 const MIN_PANE_WIDTH_PX = 220
 
@@ -52,6 +77,31 @@ export default function LiveTimelineView() {
   const tabId = sessionTabs.activeId
   // The session the Live tab shows: its packets', or the one set up now.
   const liveSessionId = packets[packets.length - 1]?.session_id ?? session.current?.session_id ?? null
+  const searchSessionId = isLive ? liveSessionId : tabId
+
+  // Kept in this browser: the Lanes/Packets view and auto-scroll.
+  const [preferences, setPreferences] = useState(readTimelinePreferences)
+  const { shouldAutoScroll, viewMode } = preferences
+
+  // Columns belong to a capture session, not to the global timeline preferences.
+  // The same capture uses the same configuration when reopened as a stored tab.
+  const columnSessionKey = searchSessionId ? `session:${searchSessionId}` : 'live:idle'
+  const [psfColumnsBySession, setPsfColumnsBySession] = useState(readPsfColumnsBySession)
+  const selectedPsfColumns = psfColumnsBySession[columnSessionKey] ?? EMPTY_PSF_COLUMNS
+  useEffect(() => {
+    try {
+      const saved = Object.fromEntries(Object.entries(psfColumnsBySession).filter(([key]) => key.startsWith('session:')))
+      localStorage.setItem(PSF_COLUMNS_STORAGE_KEY, JSON.stringify(saved))
+    } catch {
+      // The current session remains usable when browser storage is unavailable.
+    }
+  }, [psfColumnsBySession])
+  const updatePreference = (key, value) => {
+    setPreferences((previous) => ({ ...previous, [key]: value }))
+  }
+  useEffect(() => {
+    writeTimelinePreferences(preferences)
+  }, [preferences])
 
   // Event types turned off, per tab.
   const [hiddenByTab, setHiddenByTab] = useState({})
@@ -79,9 +129,9 @@ export default function LiveTimelineView() {
   }, [sessionTabs.tabs])
 
   const [searchTerm, setSearchTerm] = useState('')
-  const [shouldAutoScroll, setShouldAutoScroll] = useState(true)
   // Elasticsearch results while a search term is set; null means live view.
   const [searchResults, setSearchResults] = useState(null)
+  const [searchTruncated, setSearchTruncated] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const [searchError, setSearchError] = useState(null)
 
@@ -97,33 +147,60 @@ export default function LiveTimelineView() {
     max: () => (detailHeight.targetRef.current?.clientWidth ?? 800) - MIN_PANE_WIDTH_PX,
   })
 
-  // A search term switches to a debounced substring search in Elasticsearch
-  // (payload / protocol / event_type).
+  // Search the currently selected session, whether Live or Stored.
   useEffect(() => {
     const trimmedTerm = searchTerm.trim()
-    // The search covers the live session only; stored ones get theirs later (C-17).
-    if (!trimmedTerm || !isLive) {
+
+    if (!trimmedTerm || !searchSessionId) {
       setSearchResults(null)
+      setSearchTruncated(false)
       setSearchError(null)
+      setIsSearching(false)
       return undefined
     }
+
+    try { compileSearch(trimmedTerm) } catch (error) {
+      setSearchResults([])
+      setSearchTruncated(false)
+      setSearchError(error.message)
+      setIsSearching(false)
+      return undefined
+    }
+
+    const controller = new AbortController()
     setIsSearching(true)
+    setSearchResults([])
+    setSearchTruncated(false)
+    setSearchError(null)
+
     const debounceTimer = setTimeout(async () => {
       try {
-        setSearchResults(await readMatchingPackets(trimmedTerm))
+        const result = await readMatchingPackets(
+          trimmedTerm,
+          searchSessionId,
+          controller.signal
+        )
+        if (controller.signal.aborted) return
+        setSearchResults(result.packets)
+        setSearchTruncated(result.truncated)
         setSearchError(null)
       } catch (error) {
+        if (controller.signal.aborted || error.name === 'AbortError') return
         setSearchResults([])
+        setSearchTruncated(false)
         setSearchError(String(error.message || error))
       } finally {
-        setIsSearching(false)
+        if (!controller.signal.aborted) setIsSearching(false)
       }
     }, SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(debounceTimer)
-  }, [searchTerm, packetCount, isLive])
+
+    return () => {
+      clearTimeout(debounceTimer)
+      controller.abort()
+    }
+  }, [searchTerm, searchSessionId])
 
   const isSearchMode = searchResults !== null
-  const sourcePackets = isSearchMode ? searchResults : packets
 
   // The Live tab with a chip off (and no search): Elasticsearch for what is
   // stored, newest page first; holds nothing otherwise.
@@ -134,16 +211,17 @@ export default function LiveTimelineView() {
     notBefore: capture.clearedThrough,
   })
 
-  // The analyst scrolled up on the Live tab (no filter, no search): the
-  // table holds what it showed then, stops following, and reads older and
-  // newer packets from the database. null while following.
+  // The analyst scrolled up on the Live tab (no filter, no search, Packets
+  // view): the table holds what it showed then, stops following, and reads
+  // older and newer packets from the database. null while following.
   const [history, setHistory] = useState(null)
   const historyToken = useRef(0)
   // Bumped by "Jump to newest": the table starts again at the newest row.
   const [jump, setJump] = useState({ token: 0, rowId: null })
   // The Live table is at its last row (as PacketTable last reported).
   const isLiveAtBottom = useRef(true)
-  const isHistoryAllowed = isLive && !isSearchMode && !isFiltered && Boolean(liveSessionId)
+  const isHistoryAllowed =
+    isLive && viewMode === 'packets' && !isSearchMode && !isFiltered && Boolean(liveSessionId)
   // Leaving the Live tab, turning a filter or search on, a new session or
   // Clear: back to following, in this render already (no old rows shown).
   const activeHistory = isHistoryCurrent(history, { isHistoryAllowed, liveSessionId, packetCount })
@@ -202,13 +280,44 @@ export default function LiveTimelineView() {
   useEffect(() => () => setIsLiveScrolledUp(false), [setIsLiveScrolledUp])
   const newSinceHistory = activeHistory ? Math.max(0, packetCount - activeHistory.frozenAt) : 0
 
-  // Search results are sorted here, because the database stays the
-  // timestamp authority. (The search itself is reworked next, C-18.)
-  const searchRows = useMemo(() => {
-    if (!isSearchMode) return []
-    const filtered = searchResults.filter((packet) => !hiddenEventTypes.has(packet.event_type))
-    return [...filtered].sort((left, right) => getTimestampMs(left) - getTimestampMs(right))
-  }, [isSearchMode, searchResults, hiddenEventTypes])
+  // Search results: what the Backend found, plus the live packets that match
+  // and arrived since, without the types turned off. Sorted here, because the
+  // database stays the timestamp authority. (The search itself is reworked
+  // next, C-18.)
+  
+const searchRows = useMemo(() => {
+  if (!isSearchMode) return []
+
+  const matches = new Map(
+    searchResults.map((packet) => [String(packet.id), packet])
+  )
+
+  // Only merge newly arrived packets when viewing Live.
+  if (isLive) {
+    try {
+      const matchesQuery = compileSearch(searchTerm)
+      packets.filter((packet) => packet.session_id === searchSessionId && matchesQuery(packet))
+        .forEach((packet) => matches.set(String(packet.id), packet))
+    } catch { return [] }
+  }
+
+  const filtered = [...matches.values()].filter(
+    (packet) => !hiddenEventTypes.has(packet.event_type)
+  )
+
+  return filtered.sort(
+    (left, right) => getTimestampMs(left) - getTimestampMs(right)
+  )
+}, [
+  isSearchMode,
+  searchResults,
+  searchTerm,
+  searchSessionId,
+  packets,
+  hiddenEventTypes,
+  isLive,
+])
+
 
   // The live packets are already in time order (useCapture inserts late
   // packets at their place).
@@ -229,6 +338,9 @@ export default function LiveTimelineView() {
   const livePaging = activeHistory ? liveHistory : isLiveFiltered ? liveFromDatabase : null
 
   const tableRows = isSearchMode ? searchRows : liveRows
+  // The lanes show the newest rows only.
+  const laneSourceRows = isLive ? tableRows : (isSearchMode ? searchRows : stored.packets)
+  const laneRows = useMemo(() => laneSourceRows.slice(-MAX_LANE_ROWS), [laneSourceRows])
   const selectedPacket =
     tableRows.find((packet) => isSamePacketId(packet.id, selectedPacketId)) ||
     packets.find((packet) => isSamePacketId(packet.id, selectedPacketId)) ||
@@ -246,11 +358,20 @@ export default function LiveTimelineView() {
   const liveCountText = describeLiveCount({
     isFiltered, isAllHidden, isSearchMode, liveFromDatabase, liveRows, liveSessionId,
   })
+  const liveEmptyMessage = isAllHidden
+    ? ALL_HIDDEN_MESSAGE
+    : buildEmptyMessage(isSearchMode, isSearching, searchError, isLiveFiltered)
 
-  const storedSelectedPacket = isLive
-    ? null
-    : stored.packets.find((packet) => isSamePacketId(packet.id, stored.selectedPacketId)) || null
+ const storedSelectedPacket = isLive
+  ? null
+  : (isSearchMode ? searchRows : stored.packets).find(
+      (packet) => isSamePacketId(packet.id, stored.selectedPacketId)
+    ) || null
   const shownPacket = isLive ? selectedPacket : storedSelectedPacket
+
+  const handlePsfColumnsChange = (columns) => {
+    setPsfColumnsBySession((previous) => ({ ...previous, [columnSessionKey]: [...columns] }))
+  }
 
   return (
     <div className="view">
@@ -263,35 +384,44 @@ export default function LiveTimelineView() {
           hiddenEventTypes={hiddenEventTypes}
           onToggleEventType={toggleEventType}
           shouldAutoScroll={shouldAutoScroll}
-          onAutoScrollChange={setShouldAutoScroll}
+          onAutoScrollChange={(value) => updatePreference('shouldAutoScroll', value)}
           isSearchMode={isSearchMode}
           isSearching={isSearching}
           matchCount={isSearchMode ? searchRows.length : packetCount}
           countText={liveCountText}
           isConnected={isConnected}
+          viewMode={viewMode}
+          onViewModeChange={(value) => updatePreference('viewMode', value)}
+          searchTruncated={searchTruncated}
         />
       ) : (
         <StoredSessionBar
-          tab={sessionTabs.activeTab}
-          stored={stored}
-          isFiltered={isFiltered}
-          isAllHidden={isAllHidden}
-          chips={
-            <EventTypeChips
-              eventTypes={chipTypes}
-              counts={chips.counts}
-              hiddenEventTypes={hiddenEventTypes}
-              onToggle={toggleEventType}
-            />
-          }
+          searchTerm={searchTerm}
+          onSearchTermChange={setSearchTerm}
+          viewMode={viewMode}
+          onViewModeChange={(value) => updatePreference('viewMode', value)}
         />
       )}
 
       <div className="timeline-split" ref={splitRef}>
-        {isLive ? (
+        {viewMode === 'lanes' ? (
+          <div className="timeline-events-view">
+            <TimelineLanes
+              rows={laneRows}
+              selectedPacketId={isLive ? selectedPacketId : stored.selectedPacketId}
+              onSelectPacket={isLive ? selectPacket : stored.selectPacket}
+              shouldAutoScroll={isLive && shouldAutoScroll && !isSearchMode}
+              emptyMessage={isLive
+                ? liveEmptyMessage
+                : (isSearchMode
+                    ? (searchError ? `Search failed: ${searchError}` : isSearching ? 'Searching Elasticsearch…' : 'No packets match this search and the current filters.')
+                    : (isAllHidden ? ALL_HIDDEN_MESSAGE : buildStoredEmptyMessage(stored, isFiltered)))}
+            />
+          </div>
+        ) : isLive ? (
           // A new key per filter and per jump: each starts with its own scroll.
           <PacketTable
-            key={`live|${filterKey}|${jump.token}`}
+            key={`live|${columnSessionKey}|${filterKey}|${jump.token}`}
             rows={tableRows}
             selectedPacketId={selectedPacketId}
             onSelectPacket={selectPacket}
@@ -302,6 +432,9 @@ export default function LiveTimelineView() {
             onFollowChange={isSearchMode ? undefined : handleLiveFollowChange}
             onReachStart={livePaging?.hasBefore ? livePaging.loadBefore : undefined}
             onReachEnd={livePaging?.hasAfter ? livePaging.loadAfter : undefined}
+            sessionId={liveSessionId}
+            selectedPsfColumns={selectedPsfColumns}
+            onSelectedPsfColumnsChange={handlePsfColumnsChange}
             bottomNotice={
               activeHistory ? (
                 <button type="button" className="late-notice jump-notice" onClick={jumpToNewest}>
@@ -310,25 +443,24 @@ export default function LiveTimelineView() {
                 </button>
               ) : null
             }
-            emptyMessage={
-              isAllHidden
-                ? ALL_HIDDEN_MESSAGE
-                : buildEmptyMessage(isSearchMode, isSearching, searchError, isLiveFiltered)
-            }
+            emptyMessage={liveEmptyMessage}
           />
         ) : (
           // A new key per tab: each stored session starts with its own scroll.
           <PacketTable
             key={`${tabId}|${filterKey}`}
-            rows={stored.packets}
+            rows={isSearchMode ? searchRows : stored.packets}
             selectedPacketId={stored.selectedPacketId}
             onSelectPacket={stored.selectPacket}
             shouldAutoScroll={false}
             keepScrollAnchor
-            onReachStart={stored.hasBefore ? stored.loadBefore : undefined}
-            onReachEnd={stored.hasAfter ? stored.loadAfter : undefined}
-            initialRowId={stored.restoreRowId}
+            onReachStart={!isSearchMode && stored.hasBefore ? stored.loadBefore : undefined}
+            onReachEnd={!isSearchMode && stored.hasAfter ? stored.loadAfter : undefined}
+            initialRowId={isSearchMode ? null : stored.restoreRowId}
             onTopRowChange={stored.rememberTopRow}
+            sessionId={tabId}
+            selectedPsfColumns={selectedPsfColumns}
+            onSelectedPsfColumnsChange={handlePsfColumnsChange}
             emptyMessage={isAllHidden ? ALL_HIDDEN_MESSAGE : buildStoredEmptyMessage(stored, isFiltered)}
           />
         )}
@@ -350,7 +482,7 @@ export default function LiveTimelineView() {
           <div {...detailsWidth.handleProps} aria-label="Resize packet details width" />
           <section className="timeline-pane">
             <div className="pane-title">Payload</div>
-            <PayloadView packet={shownPacket} highlightTerm={isLive ? searchTerm : ''} />
+            <PayloadView packet={shownPacket} highlightTerm={payloadHighlightTerm(searchTerm)} />
           </section>
         </div>
       </div>
@@ -364,44 +496,55 @@ export default function LiveTimelineView() {
  * Above the table while a stored session is selected, in place of the filter
  * bar: which session it is and which of its packets are held.
  */
-function StoredSessionBar({ tab, stored, isFiltered, isAllHidden, chips }) {
-  const { packets, isLoading, loadingMore, error } = stored
-  const first = packets[0]?.rowNumber
-  const last = packets[packets.length - 1]?.rowNumber
-  const total = stored.total ?? (isFiltered ? null : tab?.eventCount)
-  const noun = isFiltered ? 'Matches' : 'Packets'
-  let range = null
-  if (packets.length > 0) {
-    range = `${noun} ${first.toLocaleString()}–${last.toLocaleString()}`
-    if (Number.isInteger(total)) range += ` of ${total.toLocaleString()}`
-  } else if (isAllHidden || (isFiltered && total === 0 && !isLoading)) {
-    range = '0 matches'
-  }
-  let status = null
-  if (isLoading) status = 'Loading…'
-  else if (loadingMore === 'before') status = 'Loading earlier packets…'
-  else if (loadingMore === 'after') status = 'Loading later packets…'
-
+function StoredSessionBar({
+  searchTerm,
+  onSearchTermChange,
+  viewMode,
+  onViewModeChange,
+}) {
   return (
     <div className="filterbar stored-bar">
-      <span className="stored-badge">Stored session · read-only</span>
-      <span className="stored-name">{tab?.name ?? ''}</span>
-      <span className="stored-id mono" title="Session ID">
-        {tab?.id ?? ''}
-      </span>
-      {chips}
-      <span className="stored-spacer" />
-      {error && packets.length > 0 && (
-        <span className="stored-error" role="alert">
-          Cannot load more: {error}
-        </span>
-      )}
-      {status && (
-        <span className="filterbar-count" role="status">
-          {status}
-        </span>
-      )}
-      {range && <span className="filterbar-count">{range}</span>}
+      <div className="search-box">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M21 21l-4.3-4.3" />
+        </svg>
+        <input
+          value={searchTerm}
+          onChange={(event) => onSearchTermChange(event.target.value)}
+          placeholder="Search payload or use field:value..."
+          aria-label="Search payload or event fields"
+        />
+        {searchTerm && (
+          <button
+            type="button"
+            className="btn-icon btn"
+            onClick={() => onSearchTermChange('')}
+            aria-label="Clear search"
+          >
+            ×
+          </button>
+        )}
+      </div>
+
+      <div className="timeline-view-switch" role="group" aria-label="Stored session view">
+        <button
+          type="button"
+          className={viewMode === 'lanes' ? 'is-selected' : ''}
+          aria-pressed={viewMode === 'lanes'}
+          onClick={() => onViewModeChange('lanes')}
+        >
+          Lanes
+        </button>
+        <button
+          type="button"
+          className={viewMode === 'packets' ? 'is-selected' : ''}
+          aria-pressed={viewMode === 'packets'}
+          onClick={() => onViewModeChange('packets')}
+        >
+          Packets
+        </button>
+      </div>
     </div>
   )
 }
@@ -433,5 +576,5 @@ function buildEmptyMessage(isSearchMode, isSearching, searchError, isFiltered) {
   }
   if (searchError) return `Search failed: ${searchError}`
   if (isSearching) return 'Searching Elasticsearch…'
-  return 'No packets match. Try another substring.'
-}
+  return 'No packets match this search and the current filters.'
+ }
