@@ -41,6 +41,9 @@ AGENT_DIR = os.path.join(NODE_ROOT, "agent")
 sys.path.insert(0, BACKEND)
 sys.path.insert(0, AGENT_DIR)
 
+# Core keeps its core_id here; /data is not writable outside a container.
+os.environ.setdefault("WIRESPLOIT_DATA_DIR", os.path.join(BACKEND, ".dev-data"))
+
 import agent_api  # noqa: E402
 from agent_state import NodeAgent, utc_now  # noqa: E402
 from capabilities import CapabilityWatcher, scan  # noqa: E402

@@ -23,6 +23,7 @@ CLAUDE.local.md
 node/node.conf
 node/.deploy.conf
 node/captures/
+core/backend/.dev-data/
 
 # Claude Code subagent worktrees
 .claude/worktrees/
