@@ -38,6 +38,7 @@ from app.node.directory import (
     EnvNodeDirectory,
     PairedNodeDirectory,
 )
+from app.node.pairing_router import router as pairing_router
 from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
 from app.node.status_router import router as node_status_router
@@ -97,6 +98,7 @@ async def lifespan(app: FastAPI):
         PairedNodeDirectory(app.state.pairing_store), app.state.announced_nodes, environment_nodes
     )
     node_client = NodeClient(timeout_s=settings.node_timeout_s, token=settings.node_token)
+    app.state.node_client = node_client
     node_service = NodeService(node_directory, node_client)
     app.state.node_configuration_service = NodeConfigurationService(
         node_configuration_repository, node_directory, node_client, node_service,
@@ -141,3 +143,4 @@ app.include_router(live_timeline_router)
 app.include_router(session_router)
 app.include_router(node_configuration_router)
 app.include_router(node_status_router)
+app.include_router(pairing_router)

@@ -101,16 +101,28 @@ class PairingStore:
                     found = node
             return found
 
-    def add(self, node_id: str, name: str, address: str) -> PairedNode:
-        """Pair a Node: make its token and LED colour, and save."""
+    def add(
+        self,
+        node_id: str,
+        name: str,
+        address: str,
+        token: str | None = None,
+        led_color: str | None = None,
+    ) -> PairedNode:
+        """Pair a Node and save.
+
+        The token and LED colour are made here unless the caller already sent
+        them to the Node and passes the same values.
+        """
         with self._lock:
             now = self._clock()
             node = PairedNode(
                 node_id=node_id,
                 name=name,
                 address=address,
-                token=secrets.token_urlsafe(32),
-                led_color=pick_color(
+                token=token or secrets.token_urlsafe(32),
+                led_color=led_color
+                or pick_color(
                     [n for n in self._nodes.values() if n.node_id != node_id]
                 ),
                 paired_at=now,
