@@ -6,11 +6,62 @@
  *          Pure functions, no React and no network.
  * Owner: Full Stack team
  *
- * A UI node is { id, status, role, pairing?, config }. Today no Node carries
- * `pairing`, so every Node counts as paired.
+ * A UI node is { id, status, role, pairing?, ledColor?, config }. A Node from
+ * the list of paired Nodes has pairing 'paired'; one that only announces itself
+ * has 'none'.
  */
 
-import { NODE_ROLES, NODE_STATUS } from './nodeConfig.js'
+import { NODE_COLORS, NODE_ROLES, NODE_STATUS, createDefaultConfig } from './nodeConfig.js'
+
+/** The Node LED palette: colour name (as Core sends it) to hex value. White is never assigned. */
+export const LED_HEX = {
+  red: '#FF2A2A',
+  green: '#22E05A',
+  blue: '#2F6BFF',
+  yellow: '#FFD21F',
+  cyan: '#1FE0E0',
+  magenta: '#FF2FD0',
+  orange: '#FF7A1A',
+  purple: '#9B4DFF',
+}
+
+/** The hex value for a palette colour name, or null for no or an unknown colour. */
+export function ledHex(name) {
+  return Object.hasOwn(LED_HEX, name ?? '') ? LED_HEX[name] : null
+}
+
+/**
+ * The name to show for a paired Node: the name saved by the analyst, else the
+ * name Core reports for it, else its node_id.
+ * @param {{node_id: string, name?: string | null, config?: {name?: string}}} entry A GET /nodes entry.
+ * @param {{node_name?: string}} [setup] The entry's saved setup.
+ */
+export function displayName(entry, setup = {}) {
+  return setup?.node_name || entry.config?.name || entry.name || entry.node_id
+}
+
+/**
+ * A UI node for one entry of GET /nodes/unpaired: { node_id, name, address }.
+ * It has no role, settings or capabilities until it is paired.
+ */
+export function unpairedNode(entry) {
+  const id = entry.node_id
+  const config = createDefaultConfig({ id, color: NODE_COLORS[0] })
+  config.name = entry.name || id
+  return {
+    id,
+    port: entry.address || '—',
+    address: entry.address,
+    link: '',
+    firmware: 'unknown',
+    role: NODE_ROLES.NONE,
+    status: NODE_STATUS.ONLINE,
+    pairing: 'none',
+    ledColor: null,
+    capabilities: null,
+    config,
+  }
+}
 
 /** True unless the Node is marked as not paired. */
 export function isPaired(node) {
@@ -30,6 +81,7 @@ export function groupNodes(nodes) {
 
 /** The state of a Node in words. */
 export function stateLabel(node) {
+  if (!isPaired(node)) return 'Not paired'
   if (node.status === NODE_STATUS.RUNNING) return 'Recording'
   if (node.status === NODE_STATUS.READY) return 'Ready for session'
   if (node.status === NODE_STATUS.UNREACHABLE) return 'Not heard from'

@@ -79,9 +79,13 @@ function Facts({ node, withPairing }) {
  * @param {() => void} props.onRescan
  * @param {(nodeId: string, draft: {role: string, config: object}) => Promise<object>} props.onSave
  *   useNodes().saveNode: resolves with the saved UI node, throws with Core's message.
+ * @param {(nodeId: string) => void} props.onIdentify Show the Node's colour on its LED.
+ * @param {(node: object) => void} props.onPair Open the pairing dialog for a not paired Node.
+ * @param {(nodeId: string) => Promise<object>} props.onForget useNodes().forgetNode.
+ * @param {{nodeId: string, text: string} | null} [props.identifyNote] Message about the last Identify; shown with its Node.
  * @param {() => void} props.onClose
  */
-export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSessionRunning = false, onRescan, onSave, onClose }) {
+export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSessionRunning = false, onRescan, onSave, onIdentify, onPair, onForget, identifyNote = null, onClose }) {
   const [selectedId, setSelectedId] = useState(() => pickSelected(nodes, initialId))
   const [drafts, setDrafts] = useState({})
   // What Save last stored per Node. A list poll started before the save can
@@ -91,6 +95,9 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
   const [pendingSwitch, setPendingSwitch] = useState(null)
   const [saveError, setSaveError] = useState(null)
   const [isSaving, setIsSaving] = useState(false)
+  // Forget: false, 'confirm' (asking) or 'working' (request sent).
+  const [forgetStep, setForgetStep] = useState(false)
+  const [forgetError, setForgetError] = useState(null)
 
   const pendingRef = useRef(null)
 
@@ -163,6 +170,8 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
   const go = (target) => {
     setPendingSwitch(null)
     setSaveError(null)
+    setForgetStep(false)
+    setForgetError(null)
     if (target === 'close') onClose()
     else setSelectedId(target)
   }
@@ -204,6 +213,29 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
     if (!(await save())) return
     if (target === 'close' && dirtyIds.some((id) => id !== activeId)) return
     go(target)
+  }
+  /** Forget the selected Node. Its draft goes too: it is a different Node once it pairs again. */
+  const forget = async () => {
+    const nodeId = node.id
+    setForgetStep('working')
+    setForgetError(null)
+    try {
+      await onForget(nodeId)
+      setDrafts((previous) => {
+        const next = { ...previous }
+        delete next[nodeId]
+        return next
+      })
+      setLastSaved((previous) => {
+        const next = { ...previous }
+        delete next[nodeId]
+        return next
+      })
+      setForgetStep(false)
+    } catch (error) {
+      setForgetError(error instanceof Error ? error.message : String(error))
+      setForgetStep('confirm')
+    }
   }
   const discardThenGo = () => {
     const target = pendingSwitch
@@ -304,6 +336,11 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
                     a capture setup or a session until it is paired.
                   </p>
                   <Facts node={node} withPairing={false} />
+                  <div className="node-actions">
+                    <button type="button" className="btn" onClick={() => onIdentify(node.id)}>Identify</button>
+                    <button type="button" className="btn btn-primary" onClick={() => onPair(node)}>Pair</button>
+                  </div>
+                  {identifyNote?.nodeId === node.id && <p className="hint" role="status">{identifyNote.text}</p>}
                 </>
               )}
 
@@ -363,6 +400,28 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
                   )}
 
                   {tabId === 'capabilities' && <CapabilitiesTab node={node} />}
+
+                  <div className="ns-forget">
+                    {forgetStep === false ? (
+                      <button type="button" className="btn btn-danger" disabled={isLocked} onClick={() => setForgetStep('confirm')}>
+                        Forget Node
+                      </button>
+                    ) : (
+                      <div className="ns-forget-confirm" role="alertdialog" aria-label={`Forget ${name}`}>
+                        <p>{`Forget ${name}? It goes back to Not paired and needs its sticker code to pair again.`}</p>
+                        <div className="node-actions">
+                          <button type="button" className="btn btn-danger" onClick={forget} disabled={forgetStep === 'working'}>
+                            {forgetStep === 'working' ? 'Forgetting…' : 'Forget Node'}
+                          </button>
+                          <button type="button" className="btn btn-ghost" onClick={() => { setForgetStep(false); setForgetError(null) }}
+                            disabled={forgetStep === 'working'}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {forgetError && <p className="pair-error" role="alert">{forgetError}</p>}
+                  </div>
                 </>
               )}
             </>
