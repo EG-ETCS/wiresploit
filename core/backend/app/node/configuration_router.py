@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Request
 
 from app.models.node_configuration import (
-    ApplyAllInput, ApplyAllResponse, NodeConfig, NodeConfigurationList,
+    NodeConfig, NodeConfigurationList,
     NodeConfigurationResponse, NodeRolesInput, NodeRolesResponse,
     SaveNodeConfigurationResponse,
 )
@@ -21,13 +21,6 @@ def get_service(request: Request) -> NodeConfigurationService:
 @router.get("", response_model=NodeConfigurationList)
 async def list_nodes(service: NodeConfigurationService = Depends(get_service)):
     return NodeConfigurationList(nodes=await service.list())
-
-
-@router.post("/config/apply-all", response_model=ApplyAllResponse)
-async def apply_all_nodes(
-    data: ApplyAllInput, service: NodeConfigurationService = Depends(get_service)
-):
-    return ApplyAllResponse(nodes=await service.apply_all(data.settings))
 
 
 @router.put("/roles", response_model=NodeRolesResponse)

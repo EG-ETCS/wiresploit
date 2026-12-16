@@ -109,7 +109,7 @@ units (`12 events`, `+4.1 ms`, `10 MSa/s`). No hype and no exclamation marks.
 | Component | Agent context | Decisions | Human docs |
 |---|---|---|---|
 | Node | `node/AGENTS.md` | `docs/03_Documentation/Node/decisions.md` | `docs/03_Documentation/Node/` |
-| Core (Backend, web application) | `core/AGENTS.md` | `docs/03_Documentation/Core/decisions.md` (C-NN) | `core/README.md`, `docs/03_Documentation/Core/` |
+| Core, web application | Not written yet. Copy `node/AGENTS.md` as a template | | |
 
 ## The update rule
 

@@ -176,6 +176,26 @@ These are load-bearing. Each links to the decision that explains it.
 19. **A Node's capture config cannot change while a session runs** (C-13):
     the Node records exactly what came with its Start.
 
+### Search and PSF columns
+
+20. **Search and PSF key discovery are scoped to one session.** Both take the
+    `session_id` of the session shown in the Live timeline and match it exactly.
+    Never mix events from different sessions.
+21. **Search is a case-insensitive substring match** against every event value,
+    nested `psf` values included. `GET /sessions/{id}/search` scans at most the
+    first 100,000 events in timestamp order and answers `truncated: true` when
+    it stops there; the UI reports it. Moving it into Elasticsearch is part of
+    the payload search (C-18).
+22. **PSF keys come from every stored event of the session**
+    (`GET /sessions/{id}/psf-keys`). Nested object keys are flattened into
+    dotted paths; an array is one field.
+23. **The selected event is one selection.** The details and payload panes show
+    the same event whether it was picked in the packet table or in the lane
+    view.
+24. **Columns and the Lanes/Packets choice live in this browser's local
+    storage** (`wiresploit.liveTimeline.preferences`), not in Elasticsearch,
+    and are not synced between browsers.
+
 ## Hardware safety
 
 Core never drives hardware, but what it accepts reaches the bench. The DUT
@@ -188,7 +208,7 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Area | Files | Role |
 |---|---|---|
 | Wiring | `backend/app/main.py`, `backend/app/config.py` | Services, routers, the sync task; every setting and the voltage range |
-| Session | `backend/app/session/` (`router`, `service`, `repository`) | `/duts`, `/sessions`, setup, Start, Stop, sync loop, event count; stored sessions: list, summary, events by page (event-type filter, newest page), event types, delete |
+| Session | `backend/app/session/` (`router`, `service`, `repository`) | `/duts`, `/sessions`, setup, Start, Stop, sync loop, event count; stored sessions: list, summary, events by page (event-type filter, newest page), event types, delete, search (`/search`), PSF keys (`/psf-keys`) |
 | Session models | `backend/app/models/session.py`, `dut.py` | Records, API bodies, strict mappings, voltage check |
 | Live timeline | `backend/app/live_timeline/` (`router`, `service`, `reorder_buffer`) | `/ingest`, `/stream` (SSE), `/live/stats`, session filter |
 | Event model | `backend/app/models/event.py` | Event fields, `iso_to_ns` |
@@ -198,7 +218,7 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Tests | `backend/tests/` | `test_session_dut.py`, `test_live_timeline.py`, `test_node_agent.py` |
 | Dev tools | `backend/tools/` | `dev_with_agents.py`, `watch_stream.py`, `late_demo.py`, `recording_session.py`; `check_event_counts.py` checks every stored event count (read only) |
 | UI: session | `frontend/src/features/session/`, `frontend/src/app/FileMenu.jsx` | Session dialog (the 5 newest DUTs, C-23), Node state list, session API calls; File menu, Open session dialog, session tabs (`lib/sessionTabs.js`) |
-| UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), event type labels and colours (`lib/eventTypes.js`), details |
+| UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), event type labels and colours (`lib/eventTypes.js`), details, Lanes and Packets views, PSF column picker |
 | UI: Nodes | `frontend/src/features/nodes/` | Nodes panel, Capture channels, settings |
 
 ## Documentation
@@ -221,7 +241,8 @@ sessions (list, summary, events by page, delete; C-15 to C-17) with the File
 menu, Open session dialog and session tabs in the web application, the
 event-type filter in Elasticsearch for live and stored tabs (C-18), the live
 timeline, the Node client against the real agent, Node announcements and
-status reports, and per-Node capture configs.
+status reports, and per-Node capture configs, the Lanes and Packets views, the all-values
+search (`/search`), and PSF column discovery (`/psf-keys`).
 
 Not yet:
 
@@ -230,8 +251,9 @@ Not yet:
   queries were checked against it on 2026-12-08 (read only).
 - The session tabs and Open session dialog in a browser against stored
   sessions (unit tests and `vite build` pass).
-- The payload search (text or hex) in Elasticsearch (C-18). The search box
-  still calls `/search`, which the Backend does not have.
+- The payload search (text or hex) in Elasticsearch (C-18). Today the search
+  box calls `/search`, which scans the session's first 100,000 events in the
+  Backend (constraint 21).
 - The event-type filter, the packet limits and "Jump to newest" (C-19) in a
   browser. Unit tests and `vite build` pass, and the hooks were run against
   a fake Backend; scrolling itself is not tested.
