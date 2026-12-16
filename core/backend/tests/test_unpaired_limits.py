@@ -1,9 +1,10 @@
 """Limits of the unpaired list and of what an announce may carry."""
 
+from test_announce_status import announce, env  # noqa: F401  (the env fixture)
+
 from app.models.node import NodeTarget
 from app.node.pairing_store import PairingStore
 from app.node.unpaired import UnpairedNodes
-from test_announce_status import announce, env  # noqa: F401  (the env fixture)
 
 
 def test_oldest_entry_is_dropped_at_the_limit():
