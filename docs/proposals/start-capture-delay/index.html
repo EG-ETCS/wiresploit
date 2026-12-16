@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Why Start capture is slow</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: a short lab-manual report, same frame as the Node proposals.
+ * 56 px top bar, one reading column of about 70 characters. Tokens come
+ * from brand/colors.css (design system §2), repeated here so the page
+ * renders without it.
+ */
+:root {
+  --ws-wire: #D3D6DA; --ws-signal: #D63A25;
+  --ws-lane-network: #2A78D6; --ws-lane-uart: #C98500; --ws-lane-snapshot: #8A9099;
+  --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 56px; --read-w: 46rem; --radius: 6px; --card-radius: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-wire: #474C52; --ws-signal: #F2614C;
+    --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-snapshot: #A9AFB6;
+    --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--ws-bg); color: var(--ws-text);
+  font: 400 16px/24px var(--ws-font-text); -webkit-font-smoothing: antialiased;
+}
+.topbar {
+  position: sticky; top: 0; z-index: 20; height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px; padding: 0 16px;
+  background: var(--ws-bg); border-bottom: 1px solid var(--ws-line);
+}
+.topbar img { height: 20px; width: auto; display: block; }
+.logo-dark { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-light { display: none !important; }
+  :root:not([data-theme="light"]) .logo-dark { display: block !important; }
+}
+.crumb {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line);
+}
+main { padding: 40px 16px 96px; }
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+h1, h2 { font-family: var(--ws-font-display); text-wrap: balance; }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 48px auto 12px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted);
+}
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code {
+  background: var(--ws-panel); border: 1px solid var(--ws-line);
+  border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere;
+}
+pre {
+  font-family: var(--ws-font-mono); font-size: 12px; line-height: 18px;
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 14px; overflow-x: auto; margin: 0 0 16px;
+}
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 32px; }
+.meta div { display: flex; flex-direction: column; }
+.meta .v { font-size: 14px; line-height: 20px; }
+.note {
+  background: var(--ws-panel); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.note p:last-child { margin-bottom: 0; }
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th {
+  text-align: left; font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted);
+  padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ws-line); vertical-align: bottom;
+}
+td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--ws-line); vertical-align: top; }
+td.n { font-family: var(--ws-font-mono); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.figure { overflow-x: auto; margin: 8px auto 8px; border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.figure svg { display: block; min-width: 640px; width: 100%; height: auto; }
+.cap { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-bottom: 16px; }
+svg .t { fill: var(--ws-text); font: 600 13px var(--ws-font-text); }
+svg .ts { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-mono); }
+svg .grid { stroke: var(--ws-line); stroke-width: 1; }
+svg .net { fill: var(--ws-lane-network); }
+svg .chk { fill: var(--ws-lane-snapshot); }
+svg .disk { fill: var(--ws-lane-uart); }
+.legend { list-style: none; padding: 0; margin: 0 auto 16px; display: flex; flex-wrap: wrap; gap: 6px 24px; font-size: 14px; }
+.legend li { display: flex; gap: 8px; align-items: center; margin: 0; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+footer {
+  margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--ws-line);
+  font-size: 13px; line-height: 20px; color: var(--ws-text-muted);
+}
+@media (max-width: 640px) { h1 { font-size: 32px; line-height: 36px; } }
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Core · Node · Report</span>
+</header>
+
+<main>
+  <div class="eyebrow">Investigation report · 16 Dec 2026</div>
+  <h1>Why Start capture is slow</h1>
+  <p class="lede">There is no single bug. Pressing Start capture costs three things that add up: a fixed 0.5 s wait on the Node, two forced disk writes on the Node, and network round trips that Tailscale is relaying through Frankfurt instead of sending direct.</p>
+
+  <div class="meta">
+    <div><span class="eyebrow">Area</span><span class="v">Core Backend, Node agent, network</span></div>
+    <div><span class="eyebrow">Branch</span><span class="v"><code>core/start-capture-timing</code> (timing logs)</span></div>
+    <div><span class="eyebrow">Status</span><span class="v">Cause found on the dev stack; Pi numbers still to measure</span></div>
+  </div>
+
+  <h2>What happens when you press the button</h2>
+  <ol>
+    <li>The web application asks Core to start the session (<code>POST /sessions/{id}/start</code>).</li>
+    <li>Core sends each Node one order, <code>POST /api/v1/sessions/{id}/capture/start</code>, to all Nodes at the same time. The session itself was already sent at setup, so it is not sent again.</li>
+    <li>The Node agent writes <code>capture_plan.json</code> and <code>capture.json</code>, each forced to disk with <code>fsync</code>.</li>
+    <li>The Node agent starts pi5la and waits 0.5 s to check that pi5la does not exit at once.</li>
+    <li>Only then does the Node answer, and Core marks the session as running.</li>
+  </ol>
+  <p>The button stays on “Starting…” until the slowest Node has answered.</p>
+
+  <h2>Where the time goes</h2>
+  <ul class="legend">
+    <li><i style="background:var(--ws-lane-network)"></i>Network (Core to Node and back)</li>
+    <li><i style="background:var(--ws-lane-snapshot)"></i>pi5la start check, 0.5 s</li>
+    <li><i style="background:var(--ws-lane-uart)"></i>Disk writes with fsync</li>
+  </ul>
+  <div class="figure">
+    <svg viewBox="0 0 680 150" role="img" aria-label="Start capture time: 0.7 s measured on the dev stack, about 1.4 s estimated for the test Pi over relayed Tailscale">
+      <line class="grid" x1="200" y1="10" x2="200" y2="118"/>
+      <line class="grid" x1="314" y1="10" x2="314" y2="118"/>
+      <line class="grid" x1="428" y1="10" x2="428" y2="118"/>
+      <line class="grid" x1="542" y1="10" x2="542" y2="118"/>
+      <line class="grid" x1="656" y1="10" x2="656" y2="118"/>
+      <text class="ts" x="200" y="136" text-anchor="middle">0 s</text>
+      <text class="ts" x="314" y="136" text-anchor="middle">0.5 s</text>
+      <text class="ts" x="428" y="136" text-anchor="middle">1.0 s</text>
+      <text class="ts" x="542" y="136" text-anchor="middle">1.5 s</text>
+      <text class="ts" x="656" y="136" text-anchor="middle">2.0 s</text>
+
+      <text class="t" x="0" y="40">Dev stack, measured</text>
+      <text class="ts" x="0" y="56">no Tailscale</text>
+      <rect class="net" x="200" y="28" width="2" height="26"/>
+      <rect class="disk" x="202" y="28" width="46" height="26"/>
+      <rect class="chk" x="248" y="28" width="114" height="26"/>
+      <text class="ts" x="370" y="46">0.7–0.9 s</text>
+
+      <text class="t" x="0" y="90">Test Pi, estimate</text>
+      <text class="ts" x="0" y="106">relayed Tailscale</text>
+      <rect class="net" x="200" y="78" width="150" height="26"/>
+      <rect class="disk" x="350" y="78" width="57" height="26"/>
+      <rect class="chk" x="407" y="78" width="114" height="26"/>
+      <text class="ts" x="529" y="96">about 1.4 s</text>
+    </svg>
+  </div>
+  <p class="cap">Dev stack: two Node agents on one laptop, measured with the timing logs. Test Pi: the network part assumes two round trips of about 330 ms (reconnect plus request). The Pi itself has not been timed yet.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Cause</th><th>Where in the code</th><th>Measured</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>Tailscale relays Core to Pi traffic through a DERP server in Frankfurt; <code>tailscale ping</code> says “direct connection not established”</td>
+          <td>Network</td>
+          <td class="n">150–520 ms<br>per round trip</td>
+        </tr>
+        <tr>
+          <td>Core's HTTP client drops a connection after 5 s idle, so after a pause Start has to reconnect first: one more round trip</td>
+          <td><code>core/backend/app/node/client.py</code></td>
+          <td class="n">+1 round trip</td>
+        </tr>
+        <tr>
+          <td>The Node waits for pi5la to stay up before it answers</td>
+          <td><code>node/agent/capture_runner.py</code>, <code>START_CHECK_S = 0.5</code></td>
+          <td class="n">502 ms, every time</td>
+        </tr>
+        <tr>
+          <td>The Node forces two files to disk before it starts pi5la</td>
+          <td><code>node/agent/agent_state.py</code>, <code>write_json</code></td>
+          <td class="n">120–370 ms (laptop SSD)<br>probably more on an SD card</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Evidence</h2>
+  <p>A Start on the dev stack, from the new timing logs:</p>
+<pre>capture_start session_id=S-0e53a0f941b3 ok in 837 ms: order_wait 0 ms, build_argv 0 ms,
+    write_plan 267 ms, write_run 69 ms, pi5la_spawn 0 ms, pi5la_start 502 ms
+node_request node_id=pi-a POST .../capture/start HTTP 200 in 843 ms
+session_start session_id=S-0e53a0f941b3 ok in 879 ms: lock_wait 0 ms, load 0 ms,
+    send_session 0 ms, start_nodes 879 ms, save 0 ms</pre>
+  <p>Nearly all of Core's 879 ms is spent waiting for the Node, and nearly all of the Node's time is the 0.5 s check plus the two disk writes. The network on one laptop costs under 10 ms. Over the relayed link to the test Pi, each round trip costs 150–520 ms instead.</p>
+
+  <div class="note">
+    <p><strong>If Start takes 5 s or more, look for a fourth cause.</strong> Core's background sync holds the same lock as Start while it sends a waiting session to Nodes (<code>SessionService.sync</code>). If a Node is slow or offline, the sync can hold the lock for up to the 5 s timeout, and Start waits behind it. This comes from reading the code and has not been measured. It would show up as a large <code>lock_wait</code> in the <code>session_start</code> line.</p>
+  </div>
+
+  <h2>What to do</h2>
+  <ol>
+    <li><strong>Get Tailscale to connect directly</strong>, or use the Pi's LAN address when Core and the Pi are on the same network. Run <code>tailscale netcheck</code> on both machines; a strict NAT or blocked UDP port 41641 usually causes the relay. Saves 0.3–1 s per Start, with no code change.</li>
+    <li><strong>Shorten the pi5la start check</strong>, for example to 0.2 s, or wait for pi5la to report that it is ready. Saves up to 0.5 s.</li>
+    <li><strong>Write the two files without fsync, or after pi5la has started.</strong> Saves 0.1–0.4 s, more on an SD card.</li>
+    <li><strong>Keep Core's connection to each Node open longer</strong> than 5 s, so Start does not reconnect first. Saves one round trip.</li>
+    <li>If <code>lock_wait</code> turns out to be large, send the session to Nodes outside the lock in <code>sync</code>, as Start orders already are.</li>
+  </ol>
+
+  <h2>Does this affect Actions too?</h2>
+  <p>Partly. Actions is not built yet, but it is planned the same way: Core sends an order to the Node agent over HTTP. So every action pays the same network round trips. The 0.5 s check and the disk writes belong to Capture only. The Actions design can avoid them: act first, write the record afterwards, and keep Actions on its own lock in the Node agent, so an action never waits behind a capture stop, which can take up to 10 s.</p>
+
+  <h2>How to measure it on the Pi</h2>
+  <p>Branch <code>core/start-capture-timing</code> adds one log line per Start in Core, one per order Core sends to a Node, and one per session open and capture start on the Node. Run Core and the Node agent from that branch and press Start once. Compare Core's <code>node_request</code> time with the Node's <code>capture_start</code> time: the difference is the network. <code>WIRESPLOIT_LOG_LEVEL</code> sets how much Core logs (default INFO).</p>
+
+  <footer>Wiresploit · Core and Node teams · investigation report. Dev stack numbers are measured; test Pi numbers are estimates until the timing branch runs there.</footer>
+</main>
+</html>

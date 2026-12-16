@@ -147,6 +147,14 @@ class TestSessions(AgentTestCase):
         self.assertEqual(self.agent.state, ONLINE)
         self.assertIsNone(self.agent.status()["session_id"])
 
+    def test_create_session_logs_its_steps(self):
+        with self.assertLogs("node_agent.timing", level="INFO") as logs:
+            self.open_session()
+        line = logs.output[-1]
+        self.assertIn("session_open session_id=S-42 HTTP 201 in", line)
+        self.assertIn("order_wait", line)
+        self.assertIn("write_session", line)
+
     def test_create_session_writes_session_json(self):
         status, body = self.open_session()
         self.assertEqual(status, 201)
@@ -223,6 +231,22 @@ class TestCapture(AgentTestCase):
         self.assertTrue(self.runner.is_running())
         runs = read_json(os.path.join(folder, "capture.json"))["runs"]
         self.assertEqual(runs[0]["config"], CAPTURE_CONFIG)
+
+    def test_start_logs_each_step(self):
+        self.open_session()
+        with self.assertLogs("node_agent.timing", level="INFO") as logs:
+            self.agent.capture_start("S-42", CAPTURE_CONFIG)
+        line = logs.output[-1]
+        self.assertIn("capture_start session_id=S-42 ok in", line)
+        for step in ("order_wait", "build_argv", "write_plan", "write_run",
+                     "pi5la_spawn", "pi5la_start"):
+            self.assertIn(step, line)
+
+    def test_failed_start_is_logged_as_failed(self):
+        with self.assertLogs("node_agent.timing", level="INFO") as logs:
+            with self.assertRaises(AgentError):
+                self.agent.capture_start("S-404", CAPTURE_CONFIG)
+        self.assertIn("capture_start session_id=S-404 failed", logs.output[-1])
 
     def test_start_writes_the_capture_plan(self):
         self.open_session()

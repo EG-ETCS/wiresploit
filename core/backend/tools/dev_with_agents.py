@@ -52,6 +52,7 @@ from app.live_timeline.reorder_buffer import ReorderBuffer  # noqa: E402
 from app.live_timeline.router import router as live_timeline_router  # noqa: E402
 from app.live_timeline.service import LiveTimelineService  # noqa: E402
 from app.node.client import NodeClient  # noqa: E402
+from app.timing import configure_app_logging  # noqa: E402
 from app.node.configuration_repository import InMemoryNodeConfigurationRepository  # noqa: E402
 from app.node.configuration_router import router as configuration_router  # noqa: E402
 from app.node.configuration_service import NodeConfigurationService  # noqa: E402
@@ -184,6 +185,7 @@ def start_agents(captures):
 
 
 def build_core():
+    configure_app_logging("app", "node_agent")
     # No list of Nodes: each agent announces itself with its status (D-37).
     directory = AnnouncedNodeDirectory()
     client = NodeClient(token=TOKEN)

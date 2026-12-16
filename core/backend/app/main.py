@@ -12,6 +12,9 @@ at the cost of that much extra delay. Ordering is correct either way.
 
 Sessions and DUTs: see app/config.py for their settings (ES_URL, ES_API_KEY,
 ES_USER, ES_PASS, WIRESPLOIT_NODES, NODE_TIMEOUT_S, SESSION_SYNC_S).
+
+WIRESPLOIT_LOG_LEVEL (default INFO): level of the app.* logs, which include one
+timing line per Start capture and per order sent to a Node (app/timing.py).
 """
 import asyncio
 import os
@@ -39,7 +42,9 @@ from app.session.repository import (
 )
 from app.session.router import router as session_router
 from app.session.service import DutService, SessionService
+from app.timing import configure_app_logging
 
+configure_app_logging()
 
 REORDER_DELAY_MS = int(os.environ.get("REORDER_DELAY_MS", "0"))
 
