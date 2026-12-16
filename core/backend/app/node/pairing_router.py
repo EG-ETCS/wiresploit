@@ -1,16 +1,24 @@
 """Pair, identify and forget a Node (spec: Node pairing).
 
-``POST /api/v1/nodes/{node_id}/pair`` with ``{"code"}``: Core makes the token
+These routes are for the web application, which reaches the Backend without
+``/api`` (the proxy strips it), so they sit at ``/nodes`` like the other
+web-application routes. Include this router before the configuration router:
+``GET /nodes/unpaired`` must win over ``GET /nodes/{node_id}``.
+
+``GET /nodes/unpaired``: the Nodes that announced in the last 30 s and are not
+paired.
+
+``POST /nodes/{node_id}/pair`` with ``{"code"}``: Core makes the token
 and LED colour, sends them to the unpaired Node with the sticker code, and
 saves the record only when the Node answers 200. 403 means the Node said the
 code is wrong, 409 that it is already paired, 404 that Core has no such
 unpaired Node, 502 that the Node did not answer or refused another way.
 
-``POST /api/v1/nodes/{node_id}/identify`` lights the Node's LED for 5 s: in
+``POST /nodes/{node_id}/identify`` lights the Node's LED for 5 s: in
 this Core's next free colour for an unpaired Node, in its own colour for a
 paired one.
 
-``DELETE /api/v1/nodes/{node_id}/pairing`` tells the Node to forget Core and
+``DELETE /nodes/{node_id}/pairing`` tells the Node to forget Core and
 removes the record even when the Node cannot be reached; the reply says
 whether it was.
 """
@@ -28,7 +36,7 @@ from app.models.node import NodeTarget
 from app.node.client import NodeCommandError, NodeCommandRefused
 from app.node.pairing_store import pick_color
 
-router = APIRouter(prefix="/api/v1/nodes", tags=["node"])
+router = APIRouter(prefix="/nodes", tags=["node"])
 NodeId = Annotated[str, Path(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
 IDENTIFY_SECONDS = 5
 log = logging.getLogger(__name__)
@@ -36,6 +44,12 @@ log = logging.getLogger(__name__)
 
 class PairRequest(BaseModel):
     code: str
+
+
+@router.get("/unpaired")
+async def list_unpaired(request: Request):
+    """The Nodes that announced in the last 30 s and are not paired."""
+    return {"nodes": request.app.state.unpaired_nodes.list()}
 
 
 @router.post("/{node_id}/pair")

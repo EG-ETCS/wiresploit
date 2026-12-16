@@ -141,6 +141,8 @@ app = FastAPI(title="Wiresploit Core", lifespan=lifespan)
 register_error_handlers(app)
 app.include_router(live_timeline_router)
 app.include_router(session_router)
+# The pairing router goes before the configuration router: GET /nodes/unpaired
+# must win over GET /nodes/{node_id}.
+app.include_router(pairing_router)
 app.include_router(node_configuration_router)
 app.include_router(node_status_router)
-app.include_router(pairing_router)

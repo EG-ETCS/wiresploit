@@ -72,12 +72,6 @@ async def announce_node(body: Announce, request: Request):
     return {"core_id": state.core_id, "paired": False}
 
 
-@router.get("/unpaired")
-async def list_unpaired(request: Request):
-    """The Nodes that announced in the last 30 s and are not paired."""
-    return {"nodes": request.app.state.unpaired_nodes.list()}
-
-
 @router.put("/{node_id}/status")
 async def node_status(
     node_id: NodeId,

@@ -232,8 +232,10 @@ def build_core():
 
     app = FastAPI(title="Wiresploit Core (dev, in memory)")
     register_error_handlers(app)
-    for router in (live_timeline_router, session_router, configuration_router,
-                   status_router, pairing_router):
+    # pairing_router before configuration_router: GET /nodes/unpaired must win
+    # over GET /nodes/{node_id}.
+    for router in (live_timeline_router, session_router, pairing_router,
+                   configuration_router, status_router):
         app.include_router(router)
     app.state.live_timeline = LiveTimelineService(ReorderBuffer(delay_ns=0))
     app.state.announced_nodes = announced
