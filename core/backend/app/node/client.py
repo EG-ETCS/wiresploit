@@ -88,17 +88,50 @@ class NodeClient:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _headers_for(self, node: NodeTarget) -> dict[str, str]:
-        """The Node's own token when it has one, otherwise the shared token."""
-        token = node.token or self._token
+    async def pair(
+        self, address: str, code: str, token: str, core_id: str, led_color: str
+    ) -> None:
+        """Give an unpaired Node its token and colour (``POST /api/v1/pair``).
+
+        Raises NodeCommandRefused with the Node's status when it refuses: 403
+        for a wrong code, 409 when it is already paired.
+        """
+        body = {"code": code, "token": token, "core_id": core_id, "led_color": led_color}
+        await self._send(NodeTarget("", address), "POST", f"{API}/pair", body, shared=False)
+
+    async def identify(self, address: str, color: str, seconds: int, token: str | None) -> None:
+        """Light the Node's LED in ``color`` for ``seconds`` (``POST /api/v1/identify``)."""
+        await self._send(
+            NodeTarget("", address, token),
+            "POST",
+            f"{API}/identify",
+            {"color": color, "seconds": seconds},
+            shared=False,
+        )
+
+    async def unpair(self, node: NodeTarget) -> None:
+        """Tell a paired Node to forget Core (``DELETE /api/v1/pairing``)."""
+        await self._send(node, "DELETE", f"{API}/pairing", None, shared=False)
+
+    def _headers_for(self, node: NodeTarget, shared: bool = True) -> dict[str, str]:
+        """The Node's own token when it has one, otherwise the shared token.
+
+        Pairing calls pass ``shared=False``: an unpaired Node gets no token.
+        """
+        token = node.token or (self._token if shared else None)
         return {"Authorization": f"Bearer {token}"} if token else {}
 
     async def _send(
-        self, node: NodeTarget, method: str, path: str, body: dict[str, Any] | None
+        self,
+        node: NodeTarget,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        shared: bool = True,
     ) -> httpx.Response:
         try:
             response = await self._client.request(
-                method, node.address + path, json=body, headers=self._headers_for(node)
+                method, node.address + path, json=body, headers=self._headers_for(node, shared)
             )
         except httpx.TimeoutException as exc:
             raise NodeCommandError("did not answer in time") from exc

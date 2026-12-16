@@ -122,3 +122,10 @@ def test_touch_throttles_saves_unless_address_changes(tmp_path):
 def test_touch_unknown_is_ignored(tmp_path):
     store = PairingStore(tmp_path / "paired_nodes.json")
     store.touch("missing")
+
+
+def test_add_keeps_given_token_and_color(tmp_path):
+    store = PairingStore(tmp_path / "paired_nodes.json")
+    node = store.add("pi-a", "Pi A", "http://pi-a:8701", token="t" * 43, led_color="blue")
+    assert (node.token, node.led_color) == ("t" * 43, "blue")
+    assert PairingStore(tmp_path / "paired_nodes.json").get("pi-a") == node
