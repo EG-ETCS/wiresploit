@@ -298,8 +298,11 @@ first appeared.
   announce appear under "Not paired" for 30 s. Pairing makes one token
   (`secrets.token_urlsafe(32)`) and one LED colour per Node and keeps them in
   `/data/paired_nodes.json` (mode 600), not in the shared Elasticsearch. The
-  Backend container runs with `network_mode: host`, so the multicast packets
-  leave the PC. Settings: `WIRESPLOIT_DATA_DIR` (default `/data`),
+  Backend container must run with host networking (`network_mode: host`) and
+  a persistent `/data` volume, so the multicast packets leave the PC and
+  `core_id` and the pairings survive a rebuild. `compose.yaml` sets neither
+  yet (see `core/AGENTS.md`, "Docker and mDNS"); until it does, Core runs
+  with `WIRESPLOIT_MDNS=off` and each Node gets `CORE_URL`. Settings: `WIRESPLOIT_DATA_DIR` (default `/data`),
   `WIRESPLOIT_MDNS` (`on` or `off`), `WIRESPLOIT_EVENTS_PORT` (9880),
   `WIRESPLOIT_API_PORT` (8000). Where multicast is blocked, set
   `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`.

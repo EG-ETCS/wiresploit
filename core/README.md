@@ -46,7 +46,9 @@ set up by hand with `NODE_TOKEN` still works (D-37).
 
 Core keeps its `core_id` and the paired Nodes in `WIRESPLOIT_DATA_DIR`
 (default `/data`, a volume in Docker). The Backend container needs
-`network_mode: host` for mDNS to leave the PC; see `core/AGENTS.md`, "Docker
+`network_mode: host` for mDNS to leave the PC (`compose.yaml` does not set it
+or the `/data` volume yet, so until then use `WIRESPLOIT_MDNS=off` and
+`CORE_URL` on each Node); see `core/AGENTS.md`, "Docker
 and mDNS"; `WIRESPLOIT_MDNS=off` turns advertising off.
 
 Settings in `backend/.env` (copy `backend/.env.example`):
