@@ -300,9 +300,16 @@ first appeared.
   `/data/paired_nodes.json` (mode 600), not in the shared Elasticsearch. The
   Backend container must run with host networking (`network_mode: host`) and
   a persistent `/data` volume, so the multicast packets leave the PC and
-  `core_id` and the pairings survive a rebuild. `compose.yaml` sets neither
-  yet (see `core/AGENTS.md`, "Docker and mDNS"); until it does, Core runs
-  with `WIRESPLOIT_MDNS=off` and each Node gets `CORE_URL`. Settings: `WIRESPLOIT_DATA_DIR` (default `/data`),
+  `core_id` and the pairings survive a rebuild. `compose.yaml` now mounts the
+  named volume `core-data` on `/data`; it does not set host networking yet
+  (see `core/AGENTS.md`, "Docker and mDNS"), so until it does Core runs
+  with `WIRESPLOIT_MDNS=off` and each Node gets `CORE_URL`. Core advertises
+  every IPv4 address except loopback and docker, br-, veth and virbr
+  interfaces (`WIRESPLOIT_MDNS_INTERFACES` limits it); the Node prefers an
+  address on one of its own subnets. The web application reaches the pairing
+  routes at `/nodes/unpaired`, `/nodes/{id}/pair`, `/identify` and `/pairing`
+  (the proxy strips `/api`); a Node announces and reports at `/api/v1/nodes`.
+  Settings: `WIRESPLOIT_DATA_DIR` (default `/data`),
   `WIRESPLOIT_MDNS` (`on` or `off`), `WIRESPLOIT_EVENTS_PORT` (9880),
   `WIRESPLOIT_API_PORT` (8000). Where multicast is blocked, set
   `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`.

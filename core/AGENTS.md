@@ -52,7 +52,8 @@ The Backend writes `wiresploit-dut` and `wiresploit-session`. It only reads
 ```bash
 # Backend (from core/backend/)
 pip install -r requirements.txt
-cp .env.example .env            # then fill it in; .env is gitignored
+cp .env.example .env            # then fill it in; .env is gitignored. It sets
+                                # WIRESPLOIT_DATA_DIR=.dev-data, so the run needs no /data
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --env-file .env --timeout-graceful-shutdown 3
 pytest
 
@@ -86,6 +87,7 @@ each one.
 |---|---|---|
 | `ES_URL`, `ES_API_KEY` | `http://localhost:9200`, none | Elasticsearch, for DUTs, sessions and the event count |
 | `WIRESPLOIT_NODE_TOKEN` | empty | Legacy: bearer token shared with a Node set up by hand (`NODE_TOKEN` in `node.conf`, D-37). Paired Nodes use their own token (C-24). Empty: a shared-token report is refused |
+| `WIRESPLOIT_MDNS_INTERFACES` | all but virtual | Comma separated interface names to advertise (`eth0,wlan0`); by default every interface except loopback and docker, br-, veth and virbr ones |
 | `WIRESPLOIT_DATA_DIR` | `/data` | Folder for Core's own files: `core_id` and `paired_nodes.json` (mode 600). Keep it on a volume: deleting it gives Core a new `core_id` and every paired Node refuses it until reset (C-24) |
 | `WIRESPLOIT_MDNS` | `on` | `on` advertises `_wiresploit-core._tcp` by mDNS; `off` does not, and each Node needs `CORE_URL` |
 | `WIRESPLOIT_API_PORT`, `WIRESPLOIT_EVENTS_PORT` | `8000`, `9880` | The API port and Fluent Bit's HTTP input port, both advertised to Nodes in the mDNS record |
@@ -99,17 +101,21 @@ token in `/data/paired_nodes.json`: only in `.env`, `/data` or the environment.
 
 **Docker and mDNS.** Multicast packets do not leave a container on Docker's
 default bridge network. The Backend container needs `network_mode: host`
-(Linux) and a volume on `/data`, so `core_id` and the pairings survive a
-rebuild. `compose.yaml` does not set either yet: with host networking the
-frontend's nginx and Fluent Bit can no longer reach the Backend by its service
-name, so that change needs those two reconfigured with it. Until then run
+(Linux). `compose.yaml` mounts the named volume `core-data` on `/data`, so
+`core_id` and the pairings survive a rebuild. It does not set host networking
+yet: with it the frontend's nginx and Fluent Bit can no longer reach the
+Backend by its service name, so that change needs those two reconfigured with
+it. Until then run
 with `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`, or put an avahi
 service file on the host with the same TXT values (`core_id`, `api=v1`,
 `events`). Docker Desktop on Windows or macOS: host networking only works in
 recent versions. WSL2: set `networkingMode=mirrored` in `.wslconfig`. A
 university or office Wi-Fi often blocks multicast: use the lab's own router or
 `CORE_URL`. No IP address or hostname in committed files: write
-`<core-host>`, `<pi-host>`, `<es-host>`.
+`<core-host>`, `<pi-host>`, `<es-host>`. Core advertises the IPv4 address of
+every interface except loopback and docker, br-, veth and virbr ones;
+`WIRESPLOIT_MDNS_INTERFACES=eth0,wlan0` limits it to the named ones. The Node
+takes the advertised address on one of its own subnets.
 
 ## Critical constraints
 

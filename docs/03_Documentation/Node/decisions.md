@@ -745,6 +745,11 @@ say something new: add a new one that replaces it, and mark the old one
       Online. It then looks for Core again and keeps its pairing. A 401 from
       its own Core means Core forgot it: the agent deletes `pairing.json` and
       announces again.
+    - Core's TXT record also carries `events` (Fluent Bit's port) and the agent
+      parses it, but nothing uses it yet: `FLUENT_BIT_URL` is still required
+      for forwarding events. Learning it from mDNS is a follow-up.
+    - A Node with `NODE_TOKEN` set never announces and cannot be paired from
+      the web application: clear `NODE_TOKEN` in `node.conf` to pair it.
     - `CORE_URL` stays as an override for networks that block multicast. When
       it is set the Node uses only that Core and does no `core_id` check for
       it, because a fixed URL carries no `core_id`. It announces there while
