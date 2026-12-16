@@ -31,6 +31,7 @@ Core's session ID on every event without any change.
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -49,6 +50,52 @@ SESSION_FILE_NAME = "session.json"
 CAPTURE_FILE_NAME = "capture.json"
 AGENT_KIND = "pi5la"
 AGENT_VERSION = "0.2.0"
+
+LOG = logging.getLogger("node_agent.timing")
+
+
+class StepTimer:
+    """Measure the steps of one order and log them on one line at INFO.
+
+    Core logs the same kind of line for its side of Start, so the two can
+    be put next to each other to see where the time goes.
+
+    Args:
+        operation: Short name of the order, such as ``capture_start``.
+        session_id: The session the order is for.
+    """
+
+    def __init__(self, operation, session_id):
+        self.operation = operation
+        self.session_id = session_id
+        self._started = self._last = time.perf_counter()
+        self._steps = []
+
+    def step(self, name, seconds=None):
+        """End the current step and name it.
+
+        Args:
+            name: The step's name.
+            seconds: The step's length when it was measured elsewhere. The
+                current step then keeps running.
+        """
+        if seconds is None:
+            now = time.perf_counter()
+            seconds, self._last = now - self._last, now
+        self._steps.append((name, seconds))
+
+    def log(self, outcome):
+        """Log the total time and each step."""
+        total_ms = (time.perf_counter() - self._started) * 1000
+        steps = ", ".join(f"{name} {sec * 1000:.0f} ms" for name, sec in self._steps)
+        LOG.info(
+            "%s session_id=%s %s in %.0f ms: %s",
+            self.operation,
+            self.session_id,
+            outcome,
+            total_ms,
+            steps or "-",
+        )
 
 
 def utc_now():
@@ -288,7 +335,18 @@ class NodeAgent:
             AgentError: 409 when another session is open, or this ID was
                 closed before.
         """
+        timer = StepTimer("session_open", session_id)
+        outcome = "failed"
+        try:
+            status, body = self._create_session(session_id, config, timer)
+            outcome = f"HTTP {status}"
+            return status, body
+        finally:
+            timer.log(outcome)
+
+    def _create_session(self, session_id, config, timer):
         with self._orders:
+            timer.step("order_wait")
             with self._lock:
                 if self.session is not None:
                     if self.session.session_id == session_id:
@@ -336,6 +394,7 @@ class NodeAgent:
                         "config": config,
                     },
                 )
+                timer.step("write_session")
                 self.session = session
                 self.last_error = None
             self._changed()
@@ -363,7 +422,18 @@ class NodeAgent:
                 config is running, 400 for a refused value, 500 when pi5la
                 exits during start.
         """
+        timer = StepTimer("capture_start", session_id)
+        outcome = "failed"
+        try:
+            body = self._capture_start(session_id, capture_config, timer)
+            outcome = "ok"
+            return body
+        finally:
+            timer.log(outcome)
+
+    def _capture_start(self, session_id, capture_config, timer):
         with self._orders:
+            timer.step("order_wait")
             with self._lock:
                 session = self._open_session(session_id)
                 if session.capture_state == "running":
@@ -385,8 +455,10 @@ class NodeAgent:
                 ) from exc
             except ValueError as exc:
                 raise AgentError(400, errs.INVALID_CONFIG, str(exc)) from exc
+            timer.step("build_argv")
             started = utc_now()
             write_json(os.path.join(session.folder, PLAN_FILE_NAME), plan)
+            timer.step("write_plan")
             self._record_run(
                 session.folder,
                 {
@@ -399,6 +471,7 @@ class NodeAgent:
                     "last_error": None,
                 },
             )
+            timer.step("write_run")
             try:
                 self.runner.start(argv, session.folder)
             except StartFailedError as exc:
@@ -408,6 +481,11 @@ class NodeAgent:
                 self._finish_run(session.folder, None, str(exc))
                 self._changed()
                 raise AgentError(500, errs.START_FAILED, str(exc)) from exc
+            # pi5la_start includes the check that pi5la stays up (0.5 s).
+            spawn_s = getattr(self.runner, "last_spawn_s", None)
+            if spawn_s is not None:
+                timer.step("pi5la_spawn", spawn_s)
+            timer.step("pi5la_start")
             with self._lock:
                 session.capture_state = "running"
                 session.capture_config = capture_config

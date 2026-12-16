@@ -142,6 +142,8 @@ class CaptureRunner:
         self._log_path = None
         self._stopping = False
         self._lock = threading.Lock()
+        # How long the last Popen took, for the agent's timing log.
+        self.last_spawn_s = None
 
     def build_argv(self, capture_config, dut_id, session_dir):
         """Check a capture config, plan it and build the pi5la argument list.
@@ -204,7 +206,9 @@ class CaptureRunner:
                     process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
                 else:
                     process_options["start_new_session"] = True
+                spawn_started = time.monotonic()
                 self._proc = subprocess.Popen(argv, **process_options)
+                self.last_spawn_s = time.monotonic() - spawn_started
             self._stopping = False
             proc = self._proc
         deadline = time.monotonic() + self.start_check_s

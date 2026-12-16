@@ -133,6 +133,7 @@ from app.session.repository import (
     EventRepository,
     SessionRepository,
 )
+from app.timing import StepTimer
 
 ID_ATTEMPTS = 5
 # Count a session's events this long after Stop: the live timeline's 10 s
@@ -290,7 +291,19 @@ class SessionService:
             )
 
     async def start(self, session_id: str) -> Session:
+        # Each step is logged on one line, to find what makes Start slow.
+        timer = StepTimer(log, "session_start", session_id=session_id)
+        outcome = "failed"
+        try:
+            session = await self._start(session_id, timer)
+            outcome = "ok"
+            return session
+        finally:
+            timer.log(outcome)
+
+    async def _start(self, session_id: str, timer: StepTimer) -> Session:
         async with self._lock:
+            timer.step("lock_wait")
             record = await self._record(session_id)
             if record.status is SessionStatus.RUNNING:
                 return await self._view(record)
@@ -316,10 +329,12 @@ class SessionService:
             ]
             if reasons:
                 raise Conflict("; ".join(reasons))
+            timer.step("load")
 
             # A node that fails here shows as error and is tried again by the
             # sync; it does not hold the others back (C-20).
             await self._send_pending(record, dut, targets)
+            timer.step("send_session")
             ready = [
                 t for t in targets if self._nodes.is_ready_for(t.node_id, session_id)
             ]
@@ -328,6 +343,7 @@ class SessionService:
             # start, so the first events are not turned away.
             self._recording.recording_started(session_id, record.dut_id)
             results = await self._nodes.start(ready, session_id) if ready else []
+            timer.step("start_nodes")
             if _failed(results) or len(ready) < len(targets):
                 log.warning(
                     "session %s started on %d of %d node(s); the sync tries the others again",
@@ -348,6 +364,7 @@ class SessionService:
                 )
                 self._recording.recording_stopped(session_id)
                 raise
+            timer.step("save")
             self._recording_nodes[session_id] = targets
             return await self._view(running, dut)
 

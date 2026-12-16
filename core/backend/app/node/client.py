@@ -18,6 +18,8 @@ Capture, so the session stays open on the Node.
 """
 from __future__ import annotations
 
+import logging
+import time
 from typing import Any
 
 import httpx
@@ -25,6 +27,8 @@ import httpx
 from app.models.node import NodeTarget
 
 API = "/api/v1"
+
+log = logging.getLogger(__name__)
 
 
 class NodeCommandError(Exception):
@@ -91,17 +95,21 @@ class NodeClient:
     async def _send(
         self, node: NodeTarget, method: str, path: str, body: dict[str, Any] | None
     ) -> httpx.Response:
+        started = time.perf_counter()
         try:
             response = await self._client.request(
                 method, node.address + path, json=body, headers=self._headers
             )
         except httpx.TimeoutException as exc:
+            _log_request(node, method, path, started, "timeout")
             raise NodeCommandError("did not answer in time") from exc
         except httpx.HTTPError as exc:
+            _log_request(node, method, path, started, type(exc).__name__)
             raise NodeCommandError(f"unreachable ({type(exc).__name__})") from exc
         except (httpx.InvalidURL, ValueError) as exc:
             # A bad address must fail this node only, never the whole request.
             raise NodeCommandError(f"bad node address {node.address!r}") from exc
+        _log_request(node, method, path, started, f"HTTP {response.status_code}")
         if not response.is_success:
             data = _json(response)
             raise NodeCommandRefused(
@@ -110,6 +118,21 @@ class NodeClient:
                 data,
             )
         return response
+
+
+def _log_request(node: NodeTarget, method: str, path: str, started: float, outcome: str) -> None:
+    """Log how long one request to a Node took: orders at INFO, reads at DEBUG.
+
+    The time includes opening a new connection when the old one was closed,
+    so a slow network shows up here and not in the Node's own timing.
+    """
+    level = logging.DEBUG if method == "GET" else logging.INFO
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    log.log(
+        level,
+        "node_request node_id=%s %s %s %s in %.0f ms",
+        node.node_id, method, path, outcome, elapsed_ms,
+    )
 
 
 def _json(response: httpx.Response) -> dict[str, Any]:
