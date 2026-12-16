@@ -6,6 +6,11 @@ services:
     depends_on:
       live-timeline-backend:
         condition: service_healthy
+    # The Backend runs on the host's network (see below), so nginx reaches it
+    # through the host: host.docker.internal is the host's address on the
+    # Docker bridge.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_WEB_PORT:-8080}:80"
     restart: unless-stopped
@@ -14,18 +19,27 @@ services:
     build:
       context: .
       target: backend
+    # Host networking, so Core's mDNS announcement (_wiresploit-core._tcp)
+    # reaches the lab network with the PC's real address (C-24). The Backend
+    # listens on the host's port 8000 directly; `ports:` does not apply.
+    # Linux only: Docker Desktop on Windows or macOS needs host networking
+    # turned on in its settings, or WIRESPLOIT_MDNS=off and CORE_URL on Nodes.
+    network_mode: host
     env_file:
       - path: ./core/backend/.env
         required: false
     environment:
       # Use the stack's private Elasticsearch even if .env names a shared one.
-      ES_URL: http://elasticsearch:9200
+      # On the host network it is reached through its loopback-only port.
+      ES_URL: http://127.0.0.1:${WIRESPLOIT_ES_PORT:-9200}
       ES_API_KEY: ""
       ES_API: ""
       ES_USER: ""
       ES_PASS: ""
       # backend/.env may name a local folder for the uvicorn run (.dev-data).
       WIRESPLOIT_DATA_DIR: /data
+      # Advertise Core by mDNS. Set WIRESPLOIT_MDNS=off in the shell to stop.
+      WIRESPLOIT_MDNS: ${WIRESPLOIT_MDNS:-on}
     volumes:
       - core-data:/data
     depends_on:
@@ -36,8 +50,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-    ports:
-      - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_CORE_PORT:-8000}:8000"
     restart: unless-stopped
 
   fluent-bit:
@@ -47,6 +59,9 @@ services:
     depends_on:
       live-timeline-backend:
         condition: service_healthy
+    # Fluent Bit sends each event to the Backend's /ingest through the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_INGEST_PORT:-9880}:9880"
     restart: unless-stopped
@@ -60,6 +75,9 @@ services:
       ES_JAVA_OPTS: -Xms512m -Xmx512m
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
+    # Loopback only: the Backend (host network) reaches it here, the LAN does not.
+    ports:
+      - "127.0.0.1:${WIRESPLOIT_ES_PORT:-9200}:9200"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=3s"]
       interval: 5s
