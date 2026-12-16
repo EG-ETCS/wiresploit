@@ -3,6 +3,7 @@
 Service type ``_wiresploit-core._tcp.local.``. The TXT record carries the
 ``core_id``, the API version and the port of Fluent Bit's HTTP input.
 """
+
 from __future__ import annotations
 
 import logging
@@ -37,9 +38,7 @@ def advertised_addresses(adapters, only: list[str] | None = None) -> list[str]:
         elif name.startswith(VIRTUAL_PREFIXES):
             continue
         addresses.extend(
-            ip.ip
-            for ip in adapter.ips
-            if ip.is_IPv4 and not ip.ip.startswith("127.")
+            ip.ip for ip in adapter.ips if ip.is_IPv4 and not ip.ip.startswith("127.")
         )
     return addresses
 
