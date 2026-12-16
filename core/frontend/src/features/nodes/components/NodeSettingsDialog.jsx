@@ -82,7 +82,7 @@ function Facts({ node, withPairing }) {
  * @param {(nodeId: string) => void} props.onIdentify Show the Node's colour on its LED.
  * @param {(node: object) => void} props.onPair Open the pairing dialog for a not paired Node.
  * @param {(nodeId: string) => Promise<object>} props.onForget useNodes().forgetNode.
- * @param {string | null} [props.identifyNote] Message about the last Identify.
+ * @param {{nodeId: string, text: string} | null} [props.identifyNote] Message about the last Identify; shown with its Node.
  * @param {() => void} props.onClose
  */
 export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSessionRunning = false, onRescan, onSave, onIdentify, onPair, onForget, identifyNote = null, onClose }) {
@@ -340,7 +340,7 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
                     <button type="button" className="btn" onClick={() => onIdentify(node.id)}>Identify</button>
                     <button type="button" className="btn btn-primary" onClick={() => onPair(node)}>Pair</button>
                   </div>
-                  {identifyNote && <p className="hint" role="status">{identifyNote}</p>}
+                  {identifyNote?.nodeId === node.id && <p className="hint" role="status">{identifyNote.text}</p>}
                 </>
               )}
 

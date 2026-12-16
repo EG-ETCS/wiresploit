@@ -31,6 +31,16 @@ export function ledHex(name) {
 }
 
 /**
+ * The name to show for a paired Node: the name saved by the analyst, else the
+ * name Core reports for it, else its node_id.
+ * @param {{node_id: string, name?: string | null, config?: {name?: string}}} entry A GET /nodes entry.
+ * @param {{node_name?: string}} [setup] The entry's saved setup.
+ */
+export function displayName(entry, setup = {}) {
+  return setup?.node_name || entry.config?.name || entry.name || entry.node_id
+}
+
+/**
  * A UI node for one entry of GET /nodes/unpaired: { node_id, name, address }.
  * It has no role, settings or capabilities until it is paired.
  */

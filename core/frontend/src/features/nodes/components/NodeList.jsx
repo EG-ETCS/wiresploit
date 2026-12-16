@@ -36,7 +36,7 @@ export function LedDot({ colorName }) {
  * @param {(nodeId: string) => void} props.onSelect
  * @param {(nodeId: string) => void} props.onIdentify
  * @param {(node: object) => void} props.onPair
- * @param {string | null} [props.identifyNote] Message about the last Identify, shown in the group.
+ * @param {{nodeId: string, text: string} | null} [props.identifyNote] Message about the last Identify, shown with its Node.
  */
 export default function NodeList({ nodes, selectedId, onSelect, onIdentify, onPair, identifyNote = null }) {
   const { paired, notPaired } = groupNodes(nodes)
@@ -74,9 +74,9 @@ export default function NodeList({ nodes, selectedId, onSelect, onIdentify, onPa
                 <button type="button" className="btn" onClick={() => onIdentify(node.id)}>Identify</button>
                 <button type="button" className="btn btn-primary" onClick={() => onPair(node)}>Pair</button>
               </span>
+              {identifyNote?.nodeId === node.id && <span className="node-line" role="status">{identifyNote.text}</span>}
             </div>
           ))}
-          {identifyNote && <p className="hint" role="status">{identifyNote}</p>}
         </section>
       )}
       <p className="hint">Click a node to configure it or see its details.</p>

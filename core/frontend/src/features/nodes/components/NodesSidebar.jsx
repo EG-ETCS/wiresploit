@@ -6,13 +6,14 @@
  *          dialog, which the gear and a click on a Node open.
  * Owner: Full Stack team
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import NodeList from './NodeList.jsx'
 import NodeSettingsDialog from './NodeSettingsDialog.jsx'
 import PairNodeDialog from './PairNodeDialog.jsx'
 import { useNodes } from '../hooks/useNodes.js'
 import { useResizable } from '../../../shared/hooks/useResizable.js'
 import { NODE_STATUS } from '../lib/nodeConfig.js'
+import { identifyErrorText } from '../lib/pairingCode.js'
 import '../nodes.css'
 
 const HIDDEN_KEY = 'wiresploit.nodes.hidden'
@@ -54,15 +55,24 @@ export default function NodesSidebar() {
     setSelectedId(nodeId)
     setDialogFor(nodeId)
   }
-  // Ask the Node to show its colour on its LED for 5 s.
+  // Ask the Node to show its colour on its LED for 5 s. The note belongs to
+  // that Node, goes away after 5 s and is replaced by the next Identify.
+  const identifyTimer = useRef(null)
+  useEffect(() => () => window.clearTimeout(identifyTimer.current), [])
   const identify = async (nodeId) => {
+    window.clearTimeout(identifyTimer.current)
     setIdentifyNote(null)
+    const node = nodes.find((entry) => entry.id === nodeId)
+    const name = node?.config.name || nodeId
+    let text
     try {
       const result = await identifyNode(nodeId)
-      setIdentifyNote(`The LED on ${nodeId} shows ${result?.color ?? 'its colour'} for ${result?.seconds ?? 5} s.`)
+      text = `The LED on ${name} shows ${result?.color ?? 'its colour'} for ${result?.seconds ?? 5} s.`
     } catch (cause) {
-      setIdentifyNote(cause instanceof Error ? cause.message : String(cause))
+      text = identifyErrorText(cause?.status)
     }
+    setIdentifyNote({ nodeId, text })
+    identifyTimer.current = window.setTimeout(() => setIdentifyNote(null), 5000)
   }
   const isSessionRunning = nodes.some((node) => node.status === NODE_STATUS.RUNNING)
 

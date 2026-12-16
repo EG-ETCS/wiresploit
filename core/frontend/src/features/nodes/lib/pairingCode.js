@@ -37,3 +37,9 @@ const PAIR_ERRORS = {
 export function pairErrorText(status) {
   return PAIR_ERRORS[status] ?? 'Pairing failed. Try again.'
 }
+
+/** What to tell the analyst when Core answers an identify request with this HTTP status. */
+export function identifyErrorText(status) {
+  if (status === 404 || status === 502) return pairErrorText(status)
+  return 'Could not identify this Node. Try again.'
+}

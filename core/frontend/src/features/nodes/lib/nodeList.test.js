@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, LED_HEX, ledHex, listSummary, pickSelected, stateLabel, stateTone, unpairedNode,
+  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, displayName, groupNodes, isDirty, isPaired, LED_HEX, ledHex, listSummary, pickSelected, stateLabel, stateTone, unpairedNode,
 } from './nodeList.js'
 
 const n = (id, status = 'online', role = 'capture', extra = {}) => ({ id, status, role, config: {}, ...extra })
@@ -149,4 +149,11 @@ test('LED colour names map to hex values', () => {
 
 test('stateLabel for a not paired Node', () => {
   assert.equal(stateLabel(n('a', 'online', 'none', { pairing: 'none' })), 'Not paired')
+})
+
+test('displayName prefers the saved name, then the reported name, then the node_id', () => {
+  assert.equal(displayName({ node_id: 'serial1', name: 'Bench Pi' }, {}), 'Bench Pi')
+  assert.equal(displayName({ node_id: 'serial1', name: null }, {}), 'serial1')
+  assert.equal(displayName({ node_id: 'serial1', name: 'Bench Pi' }, { node_name: 'Saved' }), 'Saved')
+  assert.equal(displayName({ node_id: 'serial1', name: 'Bench Pi', config: { name: 'Cfg' } }), 'Cfg')
 })

@@ -5,7 +5,7 @@ import {
   readNodes, readUnpairedNodes, rescanNodes, writeNodeConfig, writeNodeRoles,
 } from '../api.js'
 import { NODE_COLORS, NODE_ROLES, NODE_STATUS, createDefaultConfig } from '../lib/nodeConfig.js'
-import { unpairedNode } from '../lib/nodeList.js'
+import { displayName, unpairedNode } from '../lib/nodeList.js'
 import { fromApiCapture, toApiCapture } from '../lib/captureConfig.js'
 
 function toUiNode(node, index) {
@@ -34,7 +34,7 @@ function toUiNode(node, index) {
     statusNote: node.connection_note || node.state === 'error' ? (node.connection_note || 'Node reported an error') : undefined,
     config: {
       ...defaults,
-      name: setup.node_name ?? apiConfig.name ?? defaults.name,
+      name: displayName(node, setup),
       description: apiConfig.description ?? defaults.description,
       color,
       maxCaptureMb: setup.max_capture_size_bytes != null
