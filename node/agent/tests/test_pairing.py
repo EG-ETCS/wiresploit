@@ -67,8 +67,11 @@ class PairingFileTest(unittest.TestCase):
 
     def test_pairing_file_roundtrip_and_mode(self):
         record = pairing.Pairing(
-            core_id="core-1", token="tok", led_color="green",
-            paired_at="2026-12-16T10:00:00Z")
+            core_id="core-1",
+            token="tok",
+            led_color="green",
+            paired_at="2026-12-16T10:00:00Z",
+        )
         store = pairing.PairingFile(self.path)
         store.save(record)
         self.assertEqual(store.load(), record)

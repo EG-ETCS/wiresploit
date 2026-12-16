@@ -52,7 +52,9 @@ def local_networks() -> list:
             if ip.is_IPv4:
                 try:
                     networks.append(
-                        ipaddress.ip_network(f"{ip.ip}/{ip.network_prefix}", strict=False)
+                        ipaddress.ip_network(
+                            f"{ip.ip}/{ip.network_prefix}", strict=False
+                        )
                     )
                 except ValueError:
                     continue

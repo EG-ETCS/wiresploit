@@ -558,14 +558,14 @@ class NodeAgent:
         try:
             self.close_session(session.session_id)
             return True
-        except Exception:  # noqa: BLE001 - recording must end
+        except Exception:  # recording must end
             LOG.exception("could not close session %s", session.session_id)
         try:
             with self._orders:
                 if session.capture_state == "running":
                     self._stop_capture(session)
                     self._changed()
-        except Exception:  # noqa: BLE001 - retried next tick
+        except Exception:  # retried next tick
             LOG.exception("could not stop Capture of %s", session.session_id)
         return False
 

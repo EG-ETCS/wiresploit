@@ -162,9 +162,7 @@ def create_app(agent, token, pairing_file=None, pairing_code="", identify=None):
             if current is not None:
                 # The same Core again: a retry with the same token is fine;
                 # a different token would take the pairing over.
-                if not hmac.compare_digest(
-                    current.token.encode(), body.token.encode()
-                ):
+                if not hmac.compare_digest(current.token.encode(), body.token.encode()):
                     raise AgentError(
                         409,
                         "already paired with this Core",
