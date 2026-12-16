@@ -31,6 +31,7 @@ Core's session ID on every event without any change.
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -39,6 +40,8 @@ import agent_errors as errs
 from agent_errors import AgentError
 from capture_plan import PLAN_FILE_NAME, PlanError
 from capture_runner import StartFailedError, count_bursts
+
+LOG = logging.getLogger("node_agent.state")
 
 ONLINE = "Online"
 READY = "Ready"
@@ -532,6 +535,36 @@ class NodeAgent:
                 "state": self.state,
                 "bursts": count_bursts(session.folder),
             }
+
+    def on_core_lost(self):
+        """Core is lost: stop Capture and close the open session.
+
+        The session folder stays on disk, closed; the Node goes back to
+        Online. If closing fails, Capture is stopped directly so recording
+        ends anyway.
+
+        Returns:
+            True when no session is open any more; False when the close
+            failed (the caller may try again).
+        """
+        with self._lock:
+            session = self.session
+        if session is None:
+            return True
+        LOG.error("Core lost: closing session %s", session.session_id)
+        try:
+            self.close_session(session.session_id)
+            return True
+        except Exception as error:  # fall back: recording must end
+            LOG.error("could not close session %s: %s", session.session_id, error)
+        try:
+            with self._orders:
+                if session.capture_state == "running":
+                    self._stop_capture(session)
+                    self._changed()
+        except Exception as error:
+            LOG.error("could not stop Capture of %s: %s", session.session_id, error)
+        return False
 
     def shutdown(self):
         """Stop Capture when the agent itself is stopped. The session stays open

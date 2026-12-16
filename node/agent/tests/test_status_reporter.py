@@ -1,8 +1,9 @@
 """Tests for the status reporter against the fake Core.
 
 Module: test_status_reporter
-Purpose: Check the status PUT: its URL, token, body and reasons, the
-    heartbeat, the retry after Core comes back, and stopping on 401.
+Purpose: Check the status PUT (URL, token, body, reasons, heartbeat, retry,
+    legacy NODE_TOKEN mode against the fake Core) and, with a fake finder and
+    fake senders, the announce, the pairing rules and Core lost.
 Owner: node
 
 Plain unittest, so it runs with ``python3 <file>`` as well as pytest. Uses
@@ -18,8 +19,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_DIR = os.path.dirname(HERE)
 sys.path.insert(0, AGENT_DIR)
 
+from core_finder import CoreRecord, fixed_core
 from fake_core import FakeCore
-from status_reporter import StatusReporter, local_address, status_url
+from pairing import Pairing
+from status_reporter import (
+    FixedFinder,
+    StatusReporter,
+    local_address,
+    status_url,
+)
 
 TOKEN = "test-token"
 
@@ -67,17 +75,17 @@ class TestReporter(unittest.TestCase):
             self.reporter.stop()
         self.core.stop()
 
-    def make(self, token=TOKEN, heartbeat_s=0.3, get_status=fake_status):
+    def make(self, token=TOKEN, heartbeat_s=0.3, get_status=fake_status, pairing=None):
         self.reporter = StatusReporter(
             get_status,
-            status_url(self.core.url, "pi5la-02"),
-            token,
-            "http://192.0.2.10:8701",
+            FixedFinder(fixed_core(self.core.url)),
+            lambda: pairing,
+            lambda core: "http://192.0.2.10:8701",
             lambda: "2026-12-05T08:00:00.000000000Z",
             heartbeat_s=heartbeat_s,
-            backoff_first_s=0.1,
-            backoff_max_s=0.4,
             get_capabilities=lambda: CAPS,
+            legacy_token=token if pairing is None else "",
+            legacy_core=fixed_core(self.core.url),
         )
         return self.reporter
 
@@ -116,7 +124,7 @@ class TestReporter(unittest.TestCase):
 
     def test_retries_until_core_answers_then_says_start(self):
         self.core.answer = 503
-        self.make(heartbeat_s=10).start()
+        self.make(heartbeat_s=0.1).start()
         time.sleep(0.5)
         self.assertEqual(self.core.statuses, [])
         self.core.answer = 204
@@ -159,9 +167,7 @@ class TestReporter(unittest.TestCase):
         count = len(self.core.statuses)
         self.assertTrue(
             self.wait_until(
-                lambda: any(
-                    "capabilities" in s for s in self.core.statuses[count:]
-                )
+                lambda: any("capabilities" in s for s in self.core.statuses[count:])
             )
         )
 
@@ -185,22 +191,293 @@ class TestReporter(unittest.TestCase):
     def test_failed_send_keeps_acked_rev(self):
         self.make()
         reporter = self.reporter
-        reporter.send = lambda url, body, token: (200, {"capabilities_rev": "rev1"})
-        self.assertTrue(reporter.send_once("start"))
+        reporter.send_put = lambda url, body, token: (200, {"capabilities_rev": "rev1"})
+        reporter.tick()
         self.assertEqual(reporter.acked_rev, "rev1")
-        reporter.send = lambda url, body, token: (503, {})
-        self.assertFalse(reporter.send_once("heartbeat"))
+        reporter.send_put = lambda url, body, token: (503, {})
+        reporter.tick()
         self.assertEqual(reporter.acked_rev, "rev1")
 
     def test_core_down_is_not_an_exception(self):
         reporter = StatusReporter(
             fake_status,
-            "http://127.0.0.1:9/api/v1/nodes/x/status",
-            TOKEN,
-            "http://x:8701",
+            FixedFinder(fixed_core("http://127.0.0.1:9")),
+            lambda: None,
+            lambda core: "http://x:8701",
             lambda: "t",
+            legacy_token=TOKEN,
+            legacy_core=fixed_core("http://127.0.0.1:9"),
         )
-        self.assertFalse(reporter.send_once("start"))
+        reporter.tick()
+        self.assertEqual(reporter._failures, 1)
+
+    def test_paired_status_uses_the_pairing_token(self):
+        self.make(pairing=PAIRING_X)
+        self.core.token = "p" * 43
+        self.reporter.start()
+        self.assertEqual(self.core.wait_for(1)[0]["reason"], "start")
+
+
+PAIRING_X = Pairing("core-a", "p" * 43, "green", "2026-12-05T08:00:00Z")
+CORE_A = CoreRecord("core-a", "http://core-a:8000")
+CORE_B = CoreRecord("core-b", "http://core-b:8000")
+
+
+class FakeFinder:
+    def __init__(self, *cores):
+        self.records = list(cores)
+
+    def cores(self):
+        return list(self.records)
+
+    def find(self, core_id):
+        return next((c for c in self.records if c.core_id == core_id), None)
+
+
+class TestTick(unittest.TestCase):
+    """tick() with a fake finder and fake senders: no threads, no sockets."""
+
+    def setUp(self):
+        self.puts = []
+        self.posts = []
+        self.put_code = 200
+        self.put_reply = {"led_color": "green"}
+        self.pairing = None
+        self.finder = FakeFinder()
+        self.lost = 0
+        self.revoked = 0
+        self.colors = []
+
+    def put(self, url, body, token):
+        self.puts.append((url, body, token))
+        if self.put_code == "down":
+            raise OSError("no route")
+        return self.put_code, self.put_reply
+
+    def post(self, url, body):
+        self.posts.append((url, body))
+        return 200, {"core_id": "core-a", "paired": False}
+
+    def on_revoked(self):
+        self.revoked += 1
+        self.pairing = None
+
+    def make(self, **kwargs):
+        options = {
+            "lost_after": 3,
+            "on_core_lost": lambda: setattr(self, "lost", self.lost + 1),
+            "on_led_color": self.colors.append,
+            "on_revoked": self.on_revoked,
+            "send_put": self.put,
+            "send_post": self.post,
+        }
+        options.update(kwargs)
+        return StatusReporter(
+            lambda: dict(fake_status(), name="Bench Node"),
+            self.finder,
+            lambda: self.pairing,
+            lambda core: "http://192.0.2.10:8701",
+            lambda: "t",
+            **options,
+        )
+
+    def test_unpaired_announces_to_every_core(self):
+        self.finder = FakeFinder(CORE_A, CORE_B)
+        reporter = self.make()
+        reporter.tick()
+        self.assertEqual(
+            sorted(url for url, _ in self.posts),
+            [
+                "http://core-a:8000/api/v1/nodes/announce",
+                "http://core-b:8000/api/v1/nodes/announce",
+            ],
+        )
+        for _, body in self.posts:
+            self.assertEqual(
+                body,
+                {
+                    "node_id": "pi5la-02",
+                    "name": "Bench Node",
+                    "address": "http://192.0.2.10:8701",
+                },
+            )
+        self.assertEqual(reporter.mode, "unpaired")
+        self.assertEqual(self.puts, [])
+
+    def test_unpaired_no_core_mode_looking(self):
+        reporter = self.make()
+        reporter.tick()
+        self.assertEqual(reporter.mode, "looking")
+        self.assertEqual(self.posts, [])
+
+    def test_paired_reporter_never_sends_to_other_core(self):
+        self.finder = FakeFinder(CORE_A, CORE_B)
+        self.pairing = PAIRING_X
+        reporter = self.make()
+        reporter.tick()
+        reporter.tick()
+        self.assertEqual(self.posts, [])
+        self.assertEqual(
+            {url for url, _, _ in self.puts},
+            {"http://core-a:8000/api/v1/nodes/pi5la-02/status"},
+        )
+        self.assertEqual({token for _, _, token in self.puts}, {"p" * 43})
+        self.assertEqual(reporter.mode, "paired")
+
+    def test_core_moves_keeps_pairing(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        reporter = self.make()
+        reporter.tick()
+        self.finder.records = [CoreRecord("core-a", "http://core-a-new:8000")]
+        reporter.tick()
+        self.assertEqual(
+            self.puts[-1][0], "http://core-a-new:8000/api/v1/nodes/pi5la-02/status"
+        )
+
+    def test_led_color_from_reply_passed_on(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_reply = {"led_color": "orange"}
+        self.make().tick()
+        self.assertEqual(self.colors, ["orange"])
+
+    def test_401_unpairs_and_announces_next_tick(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_code = 401
+        reporter = self.make()
+        reporter.tick()
+        self.assertEqual(self.revoked, 1)
+        self.assertEqual(self.posts, [])
+        reporter.tick()
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(reporter.mode, "unpaired")
+        self.assertEqual(self.lost, 0)
+
+    def test_core_lost_stops_capture_once(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_code = "down"
+        reporter = self.make()
+        for _ in range(5):
+            reporter.tick()
+        self.assertEqual(self.lost, 1)
+        self.assertEqual(reporter.mode, "lost")
+
+    def test_core_not_found_counts_as_failed(self):
+        self.pairing = PAIRING_X
+        reporter = self.make()
+        for _ in range(3):
+            reporter.tick()
+        self.assertEqual(self.lost, 1)
+        self.assertEqual(self.puts, [])
+
+    def test_two_failures_are_not_lost(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_code = "down"
+        reporter = self.make()
+        reporter.tick()
+        reporter.tick()
+        self.assertEqual(self.lost, 0)
+
+    def test_core_back_after_lost_mode_paired(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_code = "down"
+        reporter = self.make()
+        for _ in range(4):
+            reporter.tick()
+        self.put_code = 200
+        reporter.tick()
+        self.assertEqual(reporter.mode, "paired")
+        self.assertEqual(self.puts[-1][1]["reason"], "start")
+        self.put_code = "down"
+        for _ in range(3):
+            reporter.tick()
+        self.assertEqual(self.lost, 2)  # a new loss fires again
+
+    def test_legacy_token_without_pairing_sends_status_not_announce(self):
+        reporter = self.make(
+            legacy_token="n" * 43, legacy_core=CoreRecord("", "http://legacy:8000")
+        )
+        reporter.tick()
+        self.assertEqual(self.posts, [])
+        self.assertEqual(
+            self.puts[0][0], "http://legacy:8000/api/v1/nodes/pi5la-02/status"
+        )
+        self.assertEqual(self.puts[0][2], "n" * 43)
+
+    def test_pairing_takes_precedence_over_legacy_token(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        reporter = self.make(
+            legacy_token="n" * 43, legacy_core=CoreRecord("", "http://legacy:8000")
+        )
+        reporter.tick()
+        self.assertEqual(
+            self.puts[0][0], "http://core-a:8000/api/v1/nodes/pi5la-02/status"
+        )
+        self.assertEqual(self.puts[0][2], "p" * 43)
+
+    def test_legacy_401_stops_without_unpairing(self):
+        self.put_code = 401
+        reporter = self.make(
+            legacy_token="n" * 43, legacy_core=CoreRecord("", "http://legacy:8000")
+        )
+        reporter.tick()
+        self.assertTrue(reporter.revoked)
+        self.assertEqual(self.revoked, 0)
+
+    def test_legacy_401_then_pairing_resumes_status(self):
+        self.finder = FakeFinder(CORE_A)
+        self.put_code = 401
+        reporter = self.make(
+            legacy_token="n" * 43, legacy_core=CoreRecord("", "http://legacy:8000")
+        )
+        reporter.tick()
+        reporter.tick()
+        self.assertEqual(len(self.puts), 1)  # no further legacy sends
+        self.assertEqual(len(self.posts), 1)  # announces so it can be paired
+        self.put_code = 200
+        self.pairing = PAIRING_X
+        reporter.tick()
+        self.assertEqual(self.puts[-1][2], "p" * 43)
+        self.assertEqual(reporter.mode, "paired")
+
+    def test_core_lost_retries_until_closed(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_code = "down"
+        results = [False, False, True]
+        calls = []
+
+        def lost():
+            calls.append(1)
+            return results[len(calls) - 1] if len(calls) <= 3 else True
+
+        reporter = self.make(on_core_lost=lost)
+        for _ in range(8):
+            reporter.tick()
+        self.assertEqual(len(calls), 3)
+
+    def test_legacy_core_lost_fires(self):
+        self.put_code = "down"
+        reporter = self.make(
+            legacy_token="n" * 43, legacy_core=CoreRecord("", "http://legacy:8000")
+        )
+        for _ in range(3):
+            reporter.tick()
+        self.assertEqual(self.lost, 1)
+
+    def test_fixed_url_accepts_any_core_id_once_paired(self):
+        self.finder = FixedFinder(fixed_core("http://fixed:8000"))
+        self.pairing = PAIRING_X
+        self.make().tick()
+        self.assertEqual(
+            self.puts[0][0], "http://fixed:8000/api/v1/nodes/pi5la-02/status"
+        )
 
 
 if __name__ == "__main__":
