@@ -30,6 +30,7 @@ from app.node.directory import address_problem
 
 router = APIRouter(prefix="/api/v1/nodes", tags=["node"])
 NodeId = Annotated[str, Path(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+MAX_NAME_LENGTH = 64
 log = logging.getLogger(__name__)
 
 
@@ -66,6 +67,8 @@ async def announce_node(body: Announce, request: Request):
         raise HTTPException(400, f"address {body.address!r}: {problem}")
     if not body.name.strip():
         raise HTTPException(400, "name must not be empty")
+    if len(body.name) > MAX_NAME_LENGTH:
+        raise HTTPException(400, f"name must have at most {MAX_NAME_LENGTH} characters")
     # A paired Node that announces was reset: it no longer holds its token.
     state.pairing_store.remove(body.node_id)
     state.unpaired_nodes.announce(body.node_id, body.name, body.address.rstrip("/"))

@@ -2,7 +2,8 @@
 
 A Node sends ``POST /api/v1/nodes/announce`` every 5 s while it has no
 pairing. An entry expires 30 s after its last announce, so a Node that was
-unplugged leaves the "Not paired" list by itself. The list is in memory only.
+unplugged leaves the "Not paired" list by itself. The list is in memory only
+and holds at most 256 Nodes (the one heard longest ago is dropped).
 """
 
 from __future__ import annotations
@@ -12,20 +13,30 @@ from collections.abc import Callable
 from typing import Any
 
 TTL_S = 30.0
+MAX_ENTRIES = 256
 
 
 class UnpairedNodes:
     """The unpaired Nodes seen in the last ``ttl_s`` seconds."""
 
     def __init__(
-        self, ttl_s: float = TTL_S, clock: Callable[[], float] = time.monotonic
+        self,
+        ttl_s: float = TTL_S,
+        clock: Callable[[], float] = time.monotonic,
+        max_entries: int = MAX_ENTRIES,
     ):
         self._ttl_s = ttl_s
         self._clock = clock
         self._seen: dict[str, dict[str, Any]] = {}
+        self._max_entries = max_entries
 
     def announce(self, node_id: str, name: str, address: str) -> None:
-        """Add a Node or refresh its entry."""
+        """Add a Node or refresh its entry. At the size limit the entry heard
+        longest ago is dropped."""
+        self._expire()
+        self._seen.pop(node_id, None)  # a refresh moves it to the newest place
+        while len(self._seen) >= self._max_entries:
+            del self._seen[next(iter(self._seen))]
         self._seen[node_id] = {
             "node_id": node_id,
             "name": name,
