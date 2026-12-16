@@ -1,7 +1,9 @@
 """Tests for the mDNS advertiser, with a fake zeroconf so no packet is sent."""
 import asyncio
 
-from app.node.advertiser import CoreAdvertiser
+from types import SimpleNamespace
+
+from app.node.advertiser import CoreAdvertiser, advertised_addresses
 
 CORE_ID = "0b9c1c1e-5f0a-4f55-9d57-0a1b2c3d4e5f"
 
@@ -78,3 +80,39 @@ def test_failed_registration_closes_and_can_retry():
 
     asyncio.run(run())
     assert len(attempts) == 2
+
+
+def adapter(name, *addresses):
+    ips = [SimpleNamespace(ip=a, is_IPv4=True) for a in addresses]
+    return SimpleNamespace(name=name, ips=ips)
+
+
+ADAPTERS = [
+    adapter("lo", "127.0.0.1"),
+    adapter("eth0", "192.0.2.10"),
+    adapter("docker0", "172.17.0.1"),
+    adapter("br-1a2b3c", "172.18.0.1"),
+    adapter("veth9f", "172.19.0.1"),
+    adapter("virbr0", "192.168.122.1"),
+    adapter("wlan0", "198.51.100.7"),
+]
+
+
+def test_virtual_interfaces_are_left_out():
+    assert advertised_addresses(ADAPTERS) == ["192.0.2.10", "198.51.100.7"]
+
+
+def test_interface_list_restricts_the_addresses():
+    assert advertised_addresses(ADAPTERS, ["wlan0"]) == ["198.51.100.7"]
+    assert advertised_addresses(ADAPTERS, ["docker0"]) == ["172.17.0.1"]
+
+
+def test_start_uses_the_chosen_addresses():
+    fake = FakeZeroconf()
+    advertiser = CoreAdvertiser(
+        CORE_ID, 8000, 9880, zeroconf_factory=lambda: fake,
+        interfaces=["eth0"], adapters=lambda: ADAPTERS,
+    )
+    asyncio.run(advertiser.start())
+    info = fake.calls[0][1]
+    assert info.parsed_addresses() == ["192.0.2.10"]

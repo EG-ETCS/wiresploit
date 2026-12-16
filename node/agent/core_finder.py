@@ -10,12 +10,14 @@ port of Fluent Bit's HTTP input). Records are kept by service name behind a
 lock; zeroconf calls the listener methods from its own thread.
 """
 
+import ipaddress
 import logging
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import ifaddr
 from zeroconf import ServiceBrowser, Zeroconf
 
 LOG = logging.getLogger("node_agent.core_finder")
@@ -42,15 +44,48 @@ def _txt(info, key):
     return value.decode("utf-8", "replace") if value is not None else None
 
 
-def record_from_info(info) -> CoreRecord | None:
-    """Make a CoreRecord from a resolved ServiceInfo, or None if unusable."""
+def local_networks() -> list:
+    """The IPv4 networks this Node's interfaces are on."""
+    networks = []
+    for adapter in ifaddr.get_adapters():
+        for ip in adapter.ips:
+            if ip.is_IPv4:
+                try:
+                    networks.append(
+                        ipaddress.ip_network(f"{ip.ip}/{ip.network_prefix}", strict=False)
+                    )
+                except ValueError:
+                    continue
+    return networks
+
+
+def choose_host(addresses, networks) -> str | None:
+    """Pick the address to reach Core on.
+
+    Core advertises every IPv4 address it has. One on the same subnet as an
+    interface of this Node is reachable, so it wins; otherwise the first IPv4
+    address, otherwise the first address of any kind.
+    """
+    ipv4 = [a for a in addresses if ":" not in a]
+    for address in ipv4:
+        ip = ipaddress.ip_address(address)
+        if any(ip in network for network in networks):
+            return address
+    return (ipv4 or list(addresses) or [None])[0]
+
+
+def record_from_info(info, networks=None) -> CoreRecord | None:
+    """Make a CoreRecord from a resolved ServiceInfo, or None if unusable.
+
+    ``networks`` are this Node's own IPv4 networks (default: read them from
+    the interfaces).
+    """
     core_id = _txt(info, "core_id")
     if not core_id or _txt(info, "api") != API_VERSION:
         return None
-    addresses = info.parsed_addresses()
-    # Prefer IPv4: it is what the other Node services use.
-    ipv4 = [a for a in addresses if ":" not in a]
-    host = (ipv4 or addresses or [None])[0]
+    if networks is None:
+        networks = local_networks()
+    host = choose_host(info.parsed_addresses(), networks)
     if host is None or not info.port:
         return None
     if ":" in host:

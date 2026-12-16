@@ -14,6 +14,9 @@ WIRESPLOIT_NODE_TOKEN  Bearer token shared with every Node agent (D-33): sent
 NODE_TIMEOUT_S    How long the Core waits for one node to answer (default 5)
 WIRESPLOIT_DATA_DIR  Folder for Core's own files, such as core_id (default /data)
 WIRESPLOIT_MDNS   "on" (default) advertises Core by mDNS; "off" does not
+WIRESPLOIT_MDNS_INTERFACES  Optional, comma separated interface names (eth0,wlan0):
+                  advertise only their addresses. Default: every interface
+                  except loopback and docker, br-, veth and virbr ones
 WIRESPLOIT_EVENTS_PORT  Fluent Bit HTTP input port Nodes send events to
                   (default 9880)
 WIRESPLOIT_API_PORT  Port Core's API listens on, advertised by mDNS (default 8000)
@@ -47,6 +50,7 @@ class Settings:
     mdns: bool
     events_port: int
     api_port: int
+    mdns_interfaces: tuple[str, ...] = ()
 
 
 def _mdns_setting(value: str) -> bool:
@@ -70,4 +74,9 @@ def load_settings() -> Settings:
         mdns=_mdns_setting(os.environ.get("WIRESPLOIT_MDNS", "on")),
         events_port=int(os.environ.get("WIRESPLOIT_EVENTS_PORT", "9880")),
         api_port=int(os.environ.get("WIRESPLOIT_API_PORT", "8000")),
+        mdns_interfaces=tuple(
+            name.strip()
+            for name in os.environ.get("WIRESPLOIT_MDNS_INTERFACES", "").split(",")
+            if name.strip()
+        ),
     )

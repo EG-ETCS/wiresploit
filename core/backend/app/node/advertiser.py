@@ -14,7 +14,34 @@ from zeroconf.asyncio import AsyncZeroconf
 SERVICE_TYPE = "_wiresploit-core._tcp.local."
 API_VERSION = "v1"
 
+# Interfaces that only a container host or a VM bridge has: a Node on the LAN
+# cannot reach an address on them.
+VIRTUAL_PREFIXES = ("docker", "br-", "veth", "virbr")
+
 log = logging.getLogger(__name__)
+
+
+def advertised_addresses(adapters, only: list[str] | None = None) -> list[str]:
+    """The IPv4 addresses to put in the service record.
+
+    Loopback and the addresses of virtual interfaces (docker, br-, veth,
+    virbr) are left out. ``only`` (WIRESPLOIT_MDNS_INTERFACES) names the
+    interfaces to use instead; an empty or missing list means every real one.
+    """
+    addresses = []
+    for adapter in adapters:
+        name = adapter.name
+        if only:
+            if name not in only:
+                continue
+        elif name.startswith(VIRTUAL_PREFIXES):
+            continue
+        addresses.extend(
+            ip.ip
+            for ip in adapter.ips
+            if ip.is_IPv4 and not ip.ip.startswith("127.")
+        )
+    return addresses
 
 
 class CoreAdvertiser:
@@ -26,7 +53,11 @@ class CoreAdvertiser:
         api_port: int,
         events_port: int,
         zeroconf_factory=AsyncZeroconf,
+        interfaces: list[str] | None = None,
+        adapters=ifaddr.get_adapters,
     ) -> None:
+        self._interfaces = interfaces
+        self._adapters = adapters
         self._core_id = core_id
         self._api_port = api_port
         self._events_port = events_port
@@ -55,12 +86,7 @@ class CoreAdvertiser:
         if self._zeroconf is not None:
             return
         # zeroconf picks the interfaces; the local addresses go in the record.
-        addresses = [
-            ip.ip
-            for adapter in ifaddr.get_adapters()
-            for ip in adapter.ips
-            if ip.is_IPv4 and not ip.ip.startswith("127.")
-        ]
+        addresses = advertised_addresses(self._adapters(), self._interfaces)
         self._info = self.service_info(addresses)
         zeroconf = self._zeroconf_factory()
         try:

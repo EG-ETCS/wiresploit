@@ -65,7 +65,12 @@ async def lifespan(app: FastAPI):
     app.state.core_id = load_core_id(settings.data_dir)
     advertiser = None
     if settings.mdns:
-        advertiser = CoreAdvertiser(app.state.core_id, settings.api_port, settings.events_port)
+        advertiser = CoreAdvertiser(
+            app.state.core_id,
+            settings.api_port,
+            settings.events_port,
+            interfaces=list(settings.mdns_interfaces),
+        )
         try:
             await advertiser.start()
         except Exception as error:  # no multicast interface, socket errors
