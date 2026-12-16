@@ -147,11 +147,25 @@ machine-specific path in code, scripts or docs.
   (`DUT_ID_RE`) and `setup_pi.sh` (`is_dut_id`) apply the same rule. Change
   them together.
 - Relative paths in `node.conf` resolve against the Node root.
-- The Node agent reads `CORE_URL` (Core's base URL, for example
-  `http://<core-host>:8000`; empty sends no status), `NODE_TOKEN` (the bearer
-  token shared with Core; empty refuses every order), `AGENT_HOST` and
-  `AGENT_PORT` (default `0.0.0.0:8701`). `NODE_TOKEN` is a credential: only in
-  `node.conf` or the environment, never in the repo or a log.
+- The Node agent reads these (D-39):
+    - `CORE_URL`: Core's base URL, for example `http://<core-host>:8000`.
+      Empty (normal): the Node finds Core by mDNS. Set: the Node uses only
+      that Core, with no `core_id` check; for networks that block multicast.
+    - `PAIRING_CODE`: the sticker code, `XXXXX-XXXXX`, made by `setup_pi.sh`.
+      Empty: the Node cannot be paired. Keep it secret.
+    - `PAIRING_FILE` (default `pairing.json`): the Core this Node is paired
+      with, mode 600. `scripts/unpair.sh` deletes it.
+    - `LED_PINS`: GPIO pins of the identify LED, `13,19,26` (red, green,
+      blue). Empty: no LED. See "The identify LED" below.
+    - `NODE_TOKEN`: legacy bearer token shared with Core. Orders need the
+      pairing token or `NODE_TOKEN`. With `NODE_TOKEN` and no pairing, status
+      goes to `CORE_URL` (or `FLUENT_BIT_URL`'s host on `CORE_PORT`) as before.
+    - `AGENT_HOST` and `AGENT_PORT` (default `0.0.0.0:8701`).
+
+  `NODE_TOKEN`, `PAIRING_CODE` and `pairing.json` are credentials: only in
+  `node.conf`, `pairing.json` or the environment, never in the repo or a log.
+  When Core is lost (3 failed 5 s heartbeats) the agent stops Capture and
+  closes the session; see D-39.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given
   with `--sr2es PATH`; `sr2es.py` next to its own binary (the build folder);
   `sr2es` next to its own binary (an install folder); then `sr2es` on `PATH`.
@@ -432,8 +446,35 @@ start takes channels and buses and writes a capture plan (D-34), and sr2es
 decodes every bus in it (D-35), checked against the real sigrok-cli 0.7.2 with
 generated bursts, not yet on a Pi. Core's Node client speaks this API and
 takes the status push (D-36); `core/backend/tests/test_node_agent.py` runs
-Core against the real agent. Not yet:
-running it on the Pi as a systemd service, pairing and mDNS, Actions.
+Core against the real agent. Pairing is built (D-39): the Node finds Core by
+mDNS, announces itself, is paired with its sticker code and shows its colour on
+the LED; it is tested on a laptop with fakes, not yet on the lab network, a Pi
+or a real LED. Not yet: running the agent on the Pi as a systemd service,
+Actions.
+
+## The identify LED
+
+The LED shows which Node is which: the colour is the Node's own, the pattern
+says what it is doing (white breathing: looking for Core or Core lost; white
+slow blink: not paired; steady: Ready; pulsing: Running; fast blink for 5 s:
+identify). Wiring, with `LED_PINS=13,19,26` in `node.conf`:
+
+| LED leg | Pi pin | Through |
+|---|---|---|
+| Red | GPIO 13, header pin 33 | 330 Ω resistor |
+| Green | GPIO 19, header pin 35 | 330 Ω resistor |
+| Blue | GPIO 26, header pin 37 | 330 Ω resistor |
+| Common cathode | GND, header pin 39 | direct |
+
+GPIO 19 is also SPI1 MISO, so the LED and the `spi1` overlay cannot be used
+together. Until the RGB LED arrives, three single-colour LEDs on these pins
+show every pattern and its timing, but not mixed colours such as yellow or
+cyan.
+
+**Hardware safety.** Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant. Overvoltage destroys the RP1 chip, which is soldered to the board, so the Pi is lost. Connect the LEDs only between GPIO 13, 19
+and 26 and GND, each through a 330 Ω resistor. Never connect them to pin 2
+or 4 (5 V). An addressable LED such as a WS2812 runs on 5 V: do not drive it
+straight from the Pi.
 
 ## Using this file as a template
 

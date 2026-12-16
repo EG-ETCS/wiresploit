@@ -64,8 +64,13 @@ npm test
 
 - **Without Elasticsearch or a Pi:** `python tools/dev_with_agents.py` (from
   `core/backend/`) runs Core in memory on 127.0.0.1:8000 with two real Node
-  agents (`pi-a` on 8701, `pi-b` on 8702) using the fake pi5la. Then open the
-  Nodes panel, configure a Node, Configure session, Start and Stop.
+  agents (`pi-a` on 8701, `pi-b` on 8702) using the fake pi5la. The agents
+  start unpaired, reach Core with a fixed `CORE_URL` (no mDNS) and print their
+  pairing codes at start. Open the Nodes panel, pair a Node under "Not paired"
+  with its code, configure it, Configure session, Start and Stop. Paired Nodes
+  are kept in `core/backend/.dev-data/` (gitignored). `--only core` and
+  `--only agents` run one half alone, with `--captures <folder>` for the
+  agents, to stop and start Core while a capture runs.
 - `tests/test_node_agent.py` runs Core against the real Node agent, so a change
   to the agent's API breaks it. Run it after any change on either side.
 - `--timeout-graceful-shutdown 3` is needed: an open `/stream` connection
@@ -80,14 +85,30 @@ each one.
 | Setting | Default | Meaning |
 |---|---|---|
 | `ES_URL`, `ES_API_KEY` | `http://localhost:9200`, none | Elasticsearch, for DUTs, sessions and the event count |
-| `WIRESPLOIT_NODE_TOKEN` | empty | Bearer token shared with every Node (`NODE_TOKEN` in `node.conf`). Empty: every order and every status report is refused |
+| `WIRESPLOIT_NODE_TOKEN` | empty | Legacy: bearer token shared with a Node set up by hand (`NODE_TOKEN` in `node.conf`, D-37). Paired Nodes use their own token (C-24). Empty: a shared-token report is refused |
+| `WIRESPLOIT_DATA_DIR` | `/data` | Folder for Core's own files: `core_id` and `paired_nodes.json` (mode 600). Keep it on a volume: deleting it gives Core a new `core_id` and every paired Node refuses it until reset (C-24) |
+| `WIRESPLOIT_MDNS` | `on` | `on` advertises `_wiresploit-core._tcp` by mDNS; `off` does not, and each Node needs `CORE_URL` |
+| `WIRESPLOIT_API_PORT`, `WIRESPLOIT_EVENTS_PORT` | `8000`, `9880` | The API port and Fluent Bit's HTTP input port, both advertised to Nodes in the mDNS record |
 | `WIRESPLOIT_NODES` | empty | Optional `id=http://<pi-host>:8701,...`, only for a Node that cannot reach Core (D-37) |
 | `NODE_TIMEOUT_S` | `5` | How long Core waits for one Node to answer |
 | `SESSION_SYNC_S` | `5` | How often Core resends the session (and Start, while recording) to Nodes that lack it, stops Nodes still recording an ended session, and counts stopped sessions |
 | `REORDER_DELAY_MS` | `0` | Hold before releasing live events; 0 is "show now, fix later" (C-08) |
 
-`WIRESPLOIT_NODE_TOKEN` and `ES_API_KEY` are credentials: only in `.env` or the
-environment. No IP address or hostname in committed files: write
+`WIRESPLOIT_NODE_TOKEN` and `ES_API_KEY` are credentials, and so is every
+token in `/data/paired_nodes.json`: only in `.env`, `/data` or the environment.
+
+**Docker and mDNS.** Multicast packets do not leave a container on Docker's
+default bridge network. The Backend container needs `network_mode: host`
+(Linux) and a volume on `/data`, so `core_id` and the pairings survive a
+rebuild. `compose.yaml` does not set either yet: with host networking the
+frontend's nginx and Fluent Bit can no longer reach the Backend by its service
+name, so that change needs those two reconfigured with it. Until then run
+with `WIRESPLOIT_MDNS=off` and give each Node `CORE_URL`, or put an avahi
+service file on the host with the same TXT values (`core_id`, `api=v1`,
+`events`). Docker Desktop on Windows or macOS: host networking only works in
+recent versions. WSL2: set `networkingMode=mirrored` in `.wslconfig`. A
+university or office Wi-Fi often blocks multicast: use the lab's own router or
+`CORE_URL`. No IP address or hostname in committed files: write
 `<core-host>`, `<pi-host>`, `<es-host>`.
 
 ## Critical constraints
