@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
+  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, LED_HEX, ledHex, listSummary, pickSelected, stateLabel, stateTone, unpairedNode,
 } from './nodeList.js'
 
 const n = (id, status = 'online', role = 'capture', extra = {}) => ({ id, status, role, config: {}, ...extra })
@@ -126,4 +126,27 @@ test('dirtyNodeIds ignores a gone draft with no baseline and not paired Nodes', 
   const unpaired = n('u', 'online', 'none', { pairing: 'none', config: { name: 'u' } })
   const drafts = { u: { role: 'none', config: { name: 'changed' } }, gone: { role: 'none', config: {} } }
   assert.deepEqual(dirtyNodeIds([unpaired], drafts, {}), [])
+})
+
+test('an unpaired entry becomes a not paired Node', () => {
+  const node = unpairedNode({ node_id: 'pi-x', name: 'Bench Pi', address: '192.0.2.7', seen_s_ago: 2 })
+  assert.equal(node.pairing, 'none')
+  assert.equal(node.id, 'pi-x')
+  assert.equal(node.config.name, 'Bench Pi')
+  assert.equal(node.address, '192.0.2.7')
+  assert.equal(isPaired(node), false)
+  assert.deepEqual(groupNodes([node]).notPaired.map((x) => x.id), ['pi-x'])
+  assert.equal(unpairedNode({ node_id: 'pi-y', name: null, address: '' }).config.name, 'pi-y')
+})
+
+test('LED colour names map to hex values', () => {
+  assert.equal(LED_HEX.cyan, '#1FE0E0')
+  assert.equal(ledHex('cyan'), '#1FE0E0')
+  assert.equal(Object.keys(LED_HEX).length, 8)
+  assert.equal(ledHex(null), null)
+  assert.equal(ledHex('white'), null)
+})
+
+test('stateLabel for a not paired Node', () => {
+  assert.equal(stateLabel(n('a', 'online', 'none', { pairing: 'none' })), 'Not paired')
 })

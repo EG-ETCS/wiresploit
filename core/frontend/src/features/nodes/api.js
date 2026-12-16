@@ -18,7 +18,7 @@ async function request(path, options) {
         return field && field !== 'body' ? `${field}: ${message}` : message
       }).join('; ')
         : `Request failed (HTTP ${response.status})`
-    throw new Error(detail)
+    throw Object.assign(new Error(detail), { status: response.status })
   }
   return body
 }
@@ -47,4 +47,28 @@ export function writeNodeRoles(updates) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nodes: updates }),
   })
+}
+
+export async function readUnpairedNodes() {
+  const result = await request('/nodes/unpaired')
+  return result.nodes ?? []
+}
+
+/** Pair a Node with the code from its sticker. Throws an Error with `status` on failure. */
+export function pairNode(nodeId, code) {
+  return request(`/nodes/${encodeURIComponent(nodeId)}/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  })
+}
+
+/** Make the Node's LED show its colour for 5 s. */
+export function identifyNode(nodeId) {
+  return request(`/nodes/${encodeURIComponent(nodeId)}/identify`, { method: 'POST' })
+}
+
+/** Forget a paired Node. Resolves with { node_reached }. */
+export function forgetNode(nodeId) {
+  return request(`/nodes/${encodeURIComponent(nodeId)}/pairing`, { method: 'DELETE' })
 }
