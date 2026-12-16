@@ -109,7 +109,8 @@ class NodeAgent:
     """The Node's state and the orders Core can give it.
 
     Args:
-        node_id: This Node's name (``NODE_NAME``).
+        node_id: This Node's ID: the Pi serial number (``NODE_NAME`` on a
+            machine with no serial).
         captures_dir: Where session folders are created.
         runner: A ``CaptureRunner``. Its ``on_exit`` is set to this agent.
         capabilities: The capability records (``capabilities.scan``); the
@@ -117,12 +118,28 @@ class NodeAgent:
             ``GET /node``. ``set_capabilities`` replaces them.
         on_change: Called with no arguments after every state change; the
             status reporter uses it to send a status at once.
+        name: The label Core shows (``NODE_NAME``). Defaults to ``node_id``.
+        pairing: The saved ``Pairing``, or None while the Node is not paired.
+
+    Attributes:
+        on_pairing_change: Called with no arguments after pairing and after
+            unpairing; the agent uses it to stop or start announcing.
     """
 
     def __init__(
-        self, node_id, captures_dir, runner, capabilities=None, on_change=None
+        self,
+        node_id,
+        captures_dir,
+        runner,
+        capabilities=None,
+        on_change=None,
+        name=None,
+        pairing=None,
     ):
         self.node_id = node_id
+        self.name = name or node_id
+        self.pairing = pairing
+        self.on_pairing_change = None
         self.captures_dir = captures_dir
         self.runner = runner
         self.runner.on_exit = self._capture_exited
@@ -176,6 +193,8 @@ class NodeAgent:
             onboard = self._onboard()
             info = {
                 "node_id": self.node_id,
+                "name": self.name,
+                "paired": self.pairing is not None,
                 "kind": AGENT_KIND,
                 "functions": ["capture"] if onboard else [],
                 "state": self.state,
@@ -263,6 +282,7 @@ class NodeAgent:
                 }
             return {
                 "node_id": self.node_id,
+                "name": self.name,
                 "state": self.state,
                 "session_id": session.session_id if session else None,
                 "capture": capture,

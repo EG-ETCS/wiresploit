@@ -15,8 +15,9 @@ Settings come from node.conf, then the environment, then these flags
 - ``CORE_URL``: Core's base URL, for example ``http://<core-host>:8000``.
   Empty: the host of ``FLUENT_BIT_URL`` on ``CORE_PORT`` (8000), because
   Fluent Bit runs on the Core PC. Both empty: no status is sent.
-- ``NODE_TOKEN``: the bearer token Core and the Node share. Empty: every
-  order is refused with 401.
+- ``NODE_TOKEN``: an override bearer token. A paired Node accepts the token
+  Core gave it at pairing; ``NODE_TOKEN`` is accepted too when set.
+- ``PAIRING_CODE``, ``PAIRING_FILE``: the sticker code and the pairing record.
 - ``AGENT_HOST``, ``AGENT_PORT``: where the API listens (0.0.0.0:8701).
 - ``NODE_NAME``, ``CAPTURES_DIR``, ``PI5LA_BIN``: as for the rest of the Node.
 
@@ -91,13 +92,22 @@ def build(config, port):
     from agent_state import NodeAgent, utc_now
     from capabilities import CapabilityWatcher, interface_for_ip, scan
     from capture_runner import CaptureRunner, load_args_module
+    from pairing import PairingFile, read_node_id
     from status_reporter import StatusReporter, core_url_from, local_address, status_url
 
     args_module = load_args_module(config.root)
     runner = CaptureRunner(config.get_pi5la_bin(), args_module.capture_command)
     captures_dir = config.get_path("CAPTURES_DIR")
     os.makedirs(captures_dir, exist_ok=True)
-    agent = NodeAgent(config.get("NODE_NAME"), captures_dir, runner)
+    node_name = config.get("NODE_NAME")
+    pairing_file = PairingFile(config.get_path("PAIRING_FILE"))
+    agent = NodeAgent(
+        read_node_id(fallback=node_name),
+        captures_dir,
+        runner,
+        name=node_name,
+        pairing=pairing_file.load(),
+    )
 
     token = config.get("NODE_TOKEN")
     core_url = core_url_from(
@@ -144,7 +154,8 @@ def build(config, port):
             reporter.notify()
 
     watcher = CapabilityWatcher(scan_fn, on_capabilities)
-    return agent_api.create_app(agent, token), agent, reporter, watcher
+    app = agent_api.create_app(agent, token, pairing_file, config.get("PAIRING_CODE"))
+    return app, agent, reporter, watcher
 
 
 def main(argv=None):
