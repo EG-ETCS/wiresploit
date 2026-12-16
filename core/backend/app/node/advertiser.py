@@ -62,8 +62,14 @@ class CoreAdvertiser:
             if ip.is_IPv4 and not ip.ip.startswith("127.")
         ]
         self._info = self.service_info(addresses)
-        self._zeroconf = self._zeroconf_factory()
-        await self._zeroconf.async_register_service(self._info)
+        zeroconf = self._zeroconf_factory()
+        try:
+            await zeroconf.async_register_service(self._info)
+        except BaseException:
+            self._info = None
+            await zeroconf.async_close()
+            raise
+        self._zeroconf = zeroconf
         log.info("mDNS advertising %s on port %d", SERVICE_TYPE, self._api_port)
 
     async def stop(self) -> None:

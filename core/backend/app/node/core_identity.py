@@ -18,6 +18,17 @@ def load_core_id(data_dir: Path) -> str:
     The file is created with mode 600. An existing file is read as it is.
     """
     data_dir = Path(data_dir)
+    try:
+        return _load_or_create(data_dir)
+    except OSError as error:
+        raise RuntimeError(
+            f"Cannot read or create the core_id in WIRESPLOIT_DATA_DIR "
+            f"({data_dir / CORE_ID_FILE}): {error.strerror or error}. "
+            f"Set WIRESPLOIT_DATA_DIR to a folder Core can write."
+        ) from error
+
+
+def _load_or_create(data_dir: Path) -> str:
     path = data_dir / CORE_ID_FILE
     try:
         existing = path.read_text(encoding="utf-8").strip()

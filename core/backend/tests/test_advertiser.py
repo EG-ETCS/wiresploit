@@ -52,3 +52,29 @@ def test_stop_without_start_does_nothing():
     advertiser, fake = make()
     asyncio.run(advertiser.stop())
     assert fake.calls == []
+
+
+def test_failed_registration_closes_and_can_retry():
+    fake = FakeZeroconf()
+    attempts = []
+
+    async def failing_register(info, *args, **kwargs):
+        attempts.append(info)
+        if len(attempts) == 1:
+            raise OSError("no multicast interface")
+
+    fake.async_register_service = failing_register
+    advertiser = CoreAdvertiser(CORE_ID, 8000, 9880, zeroconf_factory=lambda: fake)
+
+    async def run():
+        try:
+            await advertiser.start()
+        except OSError:
+            pass
+        else:
+            raise AssertionError("start() should raise")
+        assert fake.calls == [("close", None)]
+        await advertiser.start()
+
+    asyncio.run(run())
+    assert len(attempts) == 2

@@ -26,3 +26,15 @@ def test_core_id_creates_missing_folder(tmp_path):
     folder = tmp_path / "data"
     assert load_core_id(folder)
     assert (folder / "core_id").is_file()
+
+
+def test_core_id_error_names_setting_and_path(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    try:
+        load_core_id(blocker / "data")
+    except RuntimeError as error:
+        assert "WIRESPLOIT_DATA_DIR" in str(error)
+        assert str(blocker / "data") in str(error)
+    else:
+        raise AssertionError("expected RuntimeError")

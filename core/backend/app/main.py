@@ -58,7 +58,15 @@ async def lifespan(app: FastAPI):
     advertiser = None
     if settings.mdns:
         advertiser = CoreAdvertiser(app.state.core_id, settings.api_port, settings.events_port)
-        await advertiser.start()
+        try:
+            await advertiser.start()
+        except Exception as error:  # no multicast interface, socket errors
+            log.warning(
+                "mDNS advertising failed: %s; Nodes need CORE_URL "
+                "(set WIRESPLOIT_MDNS=off to silence)",
+                error,
+            )
+            advertiser = None
     else:
         log.info("mDNS advertising is off (WIRESPLOIT_MDNS=off)")
 
