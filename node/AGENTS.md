@@ -68,6 +68,7 @@ asking.
 | `build_pi.sh` | container | Cross-compiles for the Pi into `node/capture/build-arm64/` and checks the result is "ARM aarch64" |
 | `deploy_to_pi.sh` | container or host | Copies the install folder to the Pi with `rsync` over ssh. Asks for `<pi-host>`, the ssh user and `<install_dir>` on first run and saves them in the gitignored `node/.deploy.conf`. `--dry-run` prints the rsync command |
 | `setup_pi.sh` | the Pi | Installs the Pi's packages after asking, checks `/dev/pio0` and the `gpio` group, asks for each setting and writes `node.conf`, optionally enables UART on GPIO 14. `--check` only reports; `--config <file>` skips the dialogs |
+| `unpair.sh [--yes]` | the Pi | Deletes `pairing.json` after asking, then offers to restart the agent's systemd unit. `setup_pi.sh` makes `PAIRING_CODE` (sticker code) when `node.conf` has none |
 | `docs.sh [build\|serve]` | container or host | Builds or serves the MkDocs site |
 | `setup_host.sh [--check]` | host | Prepares a laptop that has no Docker |
 

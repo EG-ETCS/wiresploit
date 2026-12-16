@@ -41,7 +41,7 @@ UART_CONFIG_TEXT="
 $UART_CONFIG_LINE"
 # Settings asked for on screen; everything else in node.conf is left alone.
 DIALOG_KEYS=(NODE_NAME DUT_ID WEB_UI_HOST WEB_UI_PORT FLUENT_BIT_URL)
-SECRET_KEYS=()
+SECRET_KEYS=(PAIRING_CODE NODE_TOKEN)
 
 show_usage() {
     cat <<'EOF'
@@ -56,7 +56,9 @@ Runs on the Pi, from the Node install folder:
      (shows the command and asks before running sudo apt-get)
   2. checks /dev/pio0 and that you are in the gpio group (offers to add you)
   3. asks for each setting in a dialog, pre-filled with the current value or
-     the default, shows a summary, then writes node.conf (mode 600)
+     the default, shows a summary, then writes node.conf (mode 600). It makes
+     a pairing code when node.conf has none and prints it, to write on the
+     Node's sticker
   4. optionally enables UART0 on GPIO14/15 in config.txt, for the loopback test
   5. prints the hardware-safety rules
 
@@ -459,6 +461,16 @@ for key in "${!extra_settings[@]}"; do
     write_conf_value "$CONF_FILE" "$key" "${extra_settings[$key]}"
 done
 log_info "Wrote $CONF_FILE (mode $(stat -c %a "$CONF_FILE"))."
+
+# The pairing code is made once and kept: running setup again must not change
+# the code that is already on the sticker.
+pairing_code="$(read_conf_value "$CONF_FILE" PAIRING_CODE)"
+if [[ -z "$pairing_code" ]]; then
+    pairing_code="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import pairing; print(pairing.new_pairing_code())' "$NODE_ROOT/agent")" ||
+        die "can't make a pairing code: is $NODE_ROOT/agent/pairing.py there?"
+    write_conf_value "$CONF_FILE" PAIRING_CODE "$pairing_code"
+fi
+log_info "Pairing code (write it on the sticker): $pairing_code"
 
 captures_dir="$(read_conf_value "$CONF_FILE" CAPTURES_DIR captures)"
 [[ "$captures_dir" == /* ]] || captures_dir="$NODE_ROOT/$captures_dir"
