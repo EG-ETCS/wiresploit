@@ -27,7 +27,7 @@
  * Search: a session-scoped substring match over event values. Live also merges
  * matching packets that arrived after the backend search began.
  */
-import { compileSearch, payloadHighlightTerm } from './lib/eventSearch.js'
+import { compileSearch, payloadHighlightTerm } from './lib/eventsearch.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppContext } from '../../app/AppContext.jsx'
 import { readMatchingPackets } from './api.js'
