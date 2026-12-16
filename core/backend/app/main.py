@@ -14,6 +14,7 @@ Sessions and DUTs: see app/config.py for their settings (ES_URL, ES_API_KEY,
 ES_USER, ES_PASS, WIRESPLOIT_NODES, NODE_TIMEOUT_S, SESSION_SYNC_S).
 """
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -25,10 +26,12 @@ from app.errors import register_error_handlers
 from app.live_timeline.reorder_buffer import ReorderBuffer
 from app.live_timeline.router import router as live_timeline_router
 from app.live_timeline.service import STOP_GRACE_S, LiveTimelineService
+from app.node.advertiser import CoreAdvertiser
 from app.node.client import NodeClient
 from app.node.configuration_repository import ElasticsearchNodeConfigurationRepository
 from app.node.configuration_router import router as node_configuration_router
 from app.node.configuration_service import NodeConfigurationService
+from app.node.core_identity import load_core_id
 from app.node.directory import AnnouncedNodeDirectory, CompositeNodeDirectory, EnvNodeDirectory
 from app.node.service import NodeService
 from app.node.status_router import router as node_status_router
@@ -41,6 +44,8 @@ from app.session.router import router as session_router
 from app.session.service import DutService, SessionService
 
 
+log = logging.getLogger(__name__)
+
 REORDER_DELAY_MS = int(os.environ.get("REORDER_DELAY_MS", "0"))
 
 
@@ -49,6 +54,13 @@ async def lifespan(app: FastAPI):
     # Parsed first: a typo in WIRESPLOIT_NODES stops startup with a clear error.
     settings = load_settings()
     environment_nodes = EnvNodeDirectory.from_string(settings.nodes)
+    app.state.core_id = load_core_id(settings.data_dir)
+    advertiser = None
+    if settings.mdns:
+        advertiser = CoreAdvertiser(app.state.core_id, settings.api_port, settings.events_port)
+        await advertiser.start()
+    else:
+        log.info("mDNS advertising is off (WIRESPLOIT_MDNS=off)")
 
     buffer = ReorderBuffer(delay_ns=REORDER_DELAY_MS * 1_000_000)
     app.state.live_timeline = LiveTimelineService(buffer)
@@ -93,6 +105,8 @@ async def lifespan(app: FastAPI):
     sync_task = asyncio.create_task(app.state.session_service.run_sync(settings.session_sync_s))
     yield
     sync_task.cancel()
+    if advertiser is not None:
+        await advertiser.stop()
     app.state.session_service.cancel_scheduled_recount()
     await node_client.close()
     await store.close()
