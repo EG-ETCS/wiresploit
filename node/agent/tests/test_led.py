@@ -9,7 +9,11 @@ Owner: node
 
 import os
 import sys
+import threading
+import time
+import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -149,9 +153,128 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(self.driver.closed)
 
 
+class FakeLines:
+    def __init__(self, fail_after=None):
+        self.writes = []
+        self.released = 0
+        self.fail_after = fail_after
+        self.lock = threading.Lock()
+
+    def set_values(self, values):
+        with self.lock:
+            if self.fail_after is not None and len(self.writes) >= self.fail_after:
+                self.fail_after = None
+                raise OSError("gpio failed")
+            self.writes.append(dict(values))
+
+    def release(self):
+        self.released += 1
+
+
+def fake_gpiod(lines):
+    """Build fake gpiod and gpiod.line modules; record request_lines calls."""
+    mod = types.ModuleType("gpiod")
+    line = types.ModuleType("gpiod.line")
+    line.Direction = types.SimpleNamespace(OUTPUT="out")
+    line.Value = types.SimpleNamespace(ACTIVE="1", INACTIVE="0")
+    mod.line = line
+    mod.requests = []
+    mod.LineSettings = lambda **kw: kw
+
+    def request_lines(chip, consumer, config):
+        mod.requests.append((chip, config))
+        return lines
+
+    mod.request_lines = request_lines
+    return {"gpiod": mod, "gpiod.line": line}
+
+
+def wait_for(cond, timeout=2.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+class FakeGpiodTests(unittest.TestCase):
+    def make(self, lines=None, pins=(13, 19, 26)):
+        self.lines = lines or FakeLines()
+        patcher = mock.patch.dict(sys.modules, fake_gpiod(self.lines))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.mod = sys.modules["gpiod"]
+        drv = led.GpiodPwmDriver(pins)
+        self.addCleanup(drv.close)
+        return drv
+
+    def test_request_has_only_given_pins(self):
+        self.make()
+        self.assertEqual(len(self.mod.requests), 1)
+        self.assertEqual(set(self.mod.requests[0][1]), {13, 19, 26})
+
+    def test_reserved_pins_never_reach_request_lines(self):
+        lines = FakeLines()
+        with mock.patch.dict(sys.modules, fake_gpiod(lines)):
+            for pin in sorted(led.RESERVED_PINS):
+                with self.assertRaises(ValueError):
+                    led.GpiodPwmDriver((pin, 19, 26))
+            self.assertEqual(sys.modules["gpiod"].requests, [])
+
+    def test_off_and_full_writes(self):
+        drv = self.make()
+        drv.set((0, 0, 0))
+        self.assertTrue(wait_for(lambda: len(self.lines.writes) >= 3))
+        self.assertTrue(all(v == "0" for v in self.lines.writes[-1].values()))
+        drv.set((1, 1, 1))
+        self.assertTrue(
+            wait_for(
+                lambda: any(
+                    w == {13: "1", 19: "1", 26: "1"} for w in self.lines.writes[-3:]
+                )
+            )
+        )
+
+    def test_close_stops_thread_drives_low_releases_once(self):
+        drv = self.make()
+        drv.set((1, 1, 1))
+        self.assertTrue(wait_for(lambda: len(self.lines.writes) >= 2))
+        drv.close()
+        drv.close()
+        self.assertFalse(drv._thread.is_alive())
+        self.assertEqual(self.lines.released, 1)
+        n = len(self.lines.writes)
+        self.assertTrue(all(v == "0" for v in self.lines.writes[-1].values()))
+        time.sleep(0.05)
+        self.assertEqual(len(self.lines.writes), n)
+
+    def test_oserror_stops_loop_and_drives_low(self):
+        drv = self.make(FakeLines(fail_after=2))
+        drv.set((1, 1, 1))
+        drv._thread.join(timeout=2.0)
+        self.assertFalse(drv._thread.is_alive())
+        self.assertTrue(all(v == "0" for v in self.lines.writes[-1].values()))
+        drv.close()
+        self.assertEqual(self.lines.released, 1)
+
+    def test_close_with_stuck_thread_writes_nothing(self):
+        drv = self.make()
+        real = drv._thread
+        drv._thread = mock.Mock()
+        drv._thread.is_alive.return_value = True
+        n = len(self.lines.writes)
+        drv.close()
+        self.assertEqual(self.lines.released, 0)
+        self.assertEqual(len(self.lines.writes), n)
+        drv._thread = real
+
+
 class DriverTests(unittest.TestCase):
     def test_driver_refuses_capture_pins(self):
-        with self.assertRaises(ValueError) as ctx:
+        with mock.patch.dict(
+            sys.modules, {"gpiod": None, "gpiod.line": None}
+        ), self.assertRaises(ValueError) as ctx:
             led.GpiodPwmDriver((2, 19, 26))
         self.assertIn("GPIO 2", str(ctx.exception))
 
@@ -159,10 +282,12 @@ class DriverTests(unittest.TestCase):
         self.assertIsInstance(led.make_driver(""), led.NullDriver)
 
     def test_make_driver_without_gpiod_is_null(self):
-        self.assertIsInstance(led.make_driver("13,19,26"), led.NullDriver)
+        with mock.patch.dict(sys.modules, {"gpiod": None, "gpiod.line": None}):
+            self.assertIsInstance(led.make_driver("13,19,26"), led.NullDriver)
 
     def test_make_driver_bad_pins_is_null(self):
-        self.assertIsInstance(led.make_driver("13,19,2"), led.NullDriver)
+        with mock.patch.dict(sys.modules, {"gpiod": None, "gpiod.line": None}):
+            self.assertIsInstance(led.make_driver("13,19,2"), led.NullDriver)
 
 
 if __name__ == "__main__":

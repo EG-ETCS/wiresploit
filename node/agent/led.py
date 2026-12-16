@@ -118,6 +118,7 @@ class GpiodPwmDriver:
         self._duty = (0.0, 0.0, 0.0)
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._closed = False
         self._lines = gpiod.request_lines(
             chip,
             consumer="wiresploit-led",
@@ -138,33 +139,56 @@ class GpiodPwmDriver:
             self._duty = duty
 
     def _run(self):
-        while not self._stop.is_set():
-            with self._lock:
-                duty = self._duty
-            start = time.monotonic()
-            on = {p: d > 0 for p, d in zip(self._pins, duty)}
-            self._lines.set_values({p: self._val(v) for p, v in on.items()})
-            for d, p in sorted(zip(duty, self._pins)):
-                if 0 < d < 1:
-                    wait = start + d * self._period - time.monotonic()
-                    if wait > 0:
-                        time.sleep(wait)
-                    self._lines.set_values({p: self._inactive})
-            rest = start + self._period - time.monotonic()
-            if rest > 0:
-                time.sleep(rest)
+        try:
+            while not self._stop.is_set():
+                self._cycle()
+        except Exception:
+            LOG.exception("LED PWM stopped after a GPIO error")
+        finally:
+            self._all_low()
+
+    def _cycle(self):
+        with self._lock:
+            duty = self._duty
+        start = time.monotonic()
+        on = {p: d > 0 for p, d in zip(self._pins, duty)}
+        self._lines.set_values({p: self._val(v) for p, v in on.items()})
+        for d, p in sorted(zip(duty, self._pins)):
+            if 0 < d < 1:
+                wait = start + d * self._period - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                self._lines.set_values({p: self._inactive})
+        rest = start + self._period - time.monotonic()
+        if rest > 0:
+            self._stop.wait(rest)
+
+    def _all_low(self):
+        """Drive every pin inactive, best effort."""
+        try:
+            self._lines.set_values({p: self._inactive for p in self._pins})
+        except Exception:
+            LOG.exception("LED pins could not be driven low")
 
     def _val(self, on):
         return self._active if on else self._inactive
 
     def close(self):
-        """Stop the thread, switch the LED off and release the lines."""
+        """Stop the thread, switch the LED off and release the lines, once.
+
+        If the thread does not stop in time, nothing is written or released,
+        so no PWM write can follow the final all-low write.
+        """
+        if self._closed:
+            return
         self._stop.set()
         self._thread.join(timeout=1.0)
-        try:
-            self._lines.set_values({p: self._inactive for p in self._pins})
-        finally:
-            self._lines.release()
+        if self._thread.is_alive():
+            LOG.error("LED PWM thread did not stop: lines left as they are")
+            return
+        self._closed = True
+        self._all_low()
+        self._lines.release()
 
 
 class LedController:
