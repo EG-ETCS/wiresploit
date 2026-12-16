@@ -32,9 +32,16 @@ from app.node.configuration_repository import ElasticsearchNodeConfigurationRepo
 from app.node.configuration_router import router as node_configuration_router
 from app.node.configuration_service import NodeConfigurationService
 from app.node.core_identity import load_core_id
-from app.node.directory import AnnouncedNodeDirectory, CompositeNodeDirectory, EnvNodeDirectory
+from app.node.directory import (
+    AnnouncedNodeDirectory,
+    CompositeNodeDirectory,
+    EnvNodeDirectory,
+    PairedNodeDirectory,
+)
+from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
 from app.node.status_router import router as node_status_router
+from app.node.unpaired import UnpairedNodes
 from app.session.repository import (
     ElasticsearchDutRepository,
     ElasticsearchEventRepository,
@@ -78,15 +85,22 @@ async def lifespan(app: FastAPI):
         settings.es_url, settings.es_user, settings.es_pass, api_key=settings.es_api_key
     )
     node_configuration_repository = ElasticsearchNodeConfigurationRepository(store)
-    # Nodes announce themselves with their status (D-37); WIRESPLOIT_NODES is
-    # optional. Saved node records (roles) do not list Nodes: Elasticsearch
-    # may be shared by several Cores.
+    # Paired Nodes (their tokens and LED colours) live in the data folder; an
+    # unpaired Node announces itself and is listed for 30 s. A Node with the
+    # shared token still announces itself with its status (D-37);
+    # WIRESPLOIT_NODES is optional. Saved node records (roles) do not list
+    # Nodes: Elasticsearch may be shared by several Cores.
     app.state.announced_nodes = AnnouncedNodeDirectory()
-    node_directory = CompositeNodeDirectory(app.state.announced_nodes, environment_nodes)
+    app.state.pairing_store = PairingStore(settings.data_dir / "paired_nodes.json")
+    app.state.unpaired_nodes = UnpairedNodes()
+    node_directory = CompositeNodeDirectory(
+        PairedNodeDirectory(app.state.pairing_store), app.state.announced_nodes, environment_nodes
+    )
     node_client = NodeClient(timeout_s=settings.node_timeout_s, token=settings.node_token)
     node_service = NodeService(node_directory, node_client)
     app.state.node_configuration_service = NodeConfigurationService(
-        node_configuration_repository, node_directory, node_client, node_service
+        node_configuration_repository, node_directory, node_client, node_service,
+        pairing_store=app.state.pairing_store,
     )
     # Start sends each Node the capture config saved for it (D-34).
     node_service.capture_configs = app.state.node_configuration_service.capture_body

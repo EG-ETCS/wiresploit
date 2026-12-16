@@ -14,6 +14,7 @@ class NodeTarget:
 
     node_id: str
     address: str  # base URL, e.g. http://10.0.0.11:9000
+    token: str | None = None  # the Node's own token; None means the shared one
 
 
 @dataclass(frozen=True, slots=True)

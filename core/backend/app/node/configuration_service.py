@@ -19,6 +19,7 @@ from app.models.node_configuration import (
 from app.node.client import NodeClient, NodeCommandError
 from app.node.configuration_repository import NodeConfigurationRepository
 from app.node.directory import NodeDirectory
+from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
 from app.models.capture import default_capture
 
@@ -30,7 +31,9 @@ class NodeConfigurationService:
         directory: NodeDirectory,
         client: NodeClient,
         sessions: NodeService,
+        pairing_store: PairingStore | None = None,
     ):
+        self._pairing_store = pairing_store
         self._repository = repository
         self._directory = directory
         self._client = client
@@ -173,8 +176,11 @@ class NodeConfigurationService:
                 except NodeCommandError as exc:
                     connection, note = "unreachable", str(exc)
             state = statuses.get(target.node_id, NodeState.ONLINE).value
+            paired = self._pairing_store.get(target.node_id) if self._pairing_store else None
             return NodeConfigurationResponse(
-                node_id=target.node_id, address=target.address, connection=connection,
+                node_id=target.node_id,
+                name=paired.name if paired else None,
+                led_color=paired.led_color if paired else None, address=target.address, connection=connection,
                 connection_note=note, state=state,
                 port=str(info.get("port") or record.port),
                 link=str(info.get("link") or record.link),

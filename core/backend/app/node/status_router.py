@@ -1,23 +1,42 @@
-"""Where Node agents report their status (D-33).
+"""Where Node agents announce themselves and report their status (D-33).
 
-``PUT /api/v1/nodes/{node_id}/status`` with ``Authorization: Bearer
-<WIRESPLOIT_NODE_TOKEN>``. The agent sends it at start, on every change and
-every 5 s, with its whole status (state, session_id, capture, last_error,
-address, sent_at, reason). A wrong or missing token gets 401, which makes the
-agent stop sending.
+``POST /api/v1/nodes/announce`` (no token): an unpaired Node says it is there,
+every 5 s. Core lists it as "Not paired" for 30 s. An announce from a paired
+Node means the Node was reset, so Core drops its pairing.
 
-The first report from a Node adds it to this Core under its node_id (its
+``PUT /api/v1/nodes/{node_id}/status`` with ``Authorization: Bearer <token>``.
+The agent sends it at start, on every change and every 5 s, with its whole
+status (state, session_id, capture, last_error, address, sent_at, reason).
+The token is the Node's own, made when it was paired; the reply carries its
+``led_color``. The shared WIRESPLOIT_NODE_TOKEN is still accepted from any
+node_id, for a Node not paired (D-37); its reply has ``led_color`` null. A
+wrong or missing token gets 401, which makes the agent stop sending.
+
+A shared-token report adds the Node to this Core under its node_id (its
 NODE_NAME), reached at the ``address`` in the body; a later report with a new
-address moves it (D-37). A Node listed in WIRESPLOIT_NODES may leave the
-address out. A body for another node_id, or a missing or bad address, gets 400.
+address moves it. A Node listed in WIRESPLOIT_NODES may leave the address out.
+A paired Node's new address moves it in the pairing store. A body for another
+node_id, or a missing or bad address, gets 400.
 """
 import hmac
+import logging
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Path, Request
+from pydantic import BaseModel
+
+from app.node.directory import address_problem
 
 router = APIRouter(prefix="/api/v1/nodes", tags=["node"])
 NodeId = Annotated[str, Path(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+log = logging.getLogger(__name__)
+
+
+class Announce(BaseModel):
+    node_id: str
+    name: str
+    address: str
 
 
 def token_matches(authorization: str, token: str | None) -> bool:
@@ -31,6 +50,34 @@ def token_matches(authorization: str, token: str | None) -> bool:
     )
 
 
+def _bearer(authorization: str) -> str:
+    scheme, _, value = authorization.partition(" ")
+    return value.strip() if scheme.lower() == "bearer" else ""
+
+
+@router.post("/announce")
+async def announce_node(body: Announce, request: Request):
+    """An unpaired Node says it is there. No token: it has none yet."""
+    state = request.app.state
+    if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", body.node_id):
+        raise HTTPException(400, f"node_id {body.node_id!r} may use only letters, digits, . _ and -")
+    problem = address_problem(body.address)
+    if problem:
+        raise HTTPException(400, f"address {body.address!r}: {problem}")
+    if not body.name.strip():
+        raise HTTPException(400, "name must not be empty")
+    # A paired Node that announces was reset: it no longer holds its token.
+    state.pairing_store.remove(body.node_id)
+    state.unpaired_nodes.announce(body.node_id, body.name, body.address.rstrip("/"))
+    return {"core_id": state.core_id, "paired": False}
+
+
+@router.get("/unpaired")
+async def list_unpaired(request: Request):
+    """The Nodes that announced in the last 30 s and are not paired."""
+    return {"nodes": request.app.state.unpaired_nodes.list()}
+
+
 @router.put("/{node_id}/status")
 async def node_status(
     node_id: NodeId,
@@ -38,25 +85,44 @@ async def node_status(
     request: Request,
     authorization: str = Header(default=""),
 ):
-    if not token_matches(authorization, request.app.state.node_token):
+    state = request.app.state
+    store = state.pairing_store
+    token = _bearer(authorization)
+    owner = store.by_token(token) if token else None
+    if owner is not None and owner.node_id != node_id:
         raise HTTPException(401, "missing or wrong Node token")
-    nodes = request.app.state.node_service
+    if owner is None and not token_matches(authorization, state.node_token):
+        raise HTTPException(401, "missing or wrong Node token")
+    nodes = state.node_service
     if status.get("node_id") not in (None, node_id):
         raise HTTPException(400, f"body is for {status.get('node_id')}, not {node_id}")
-    announced = request.app.state.announced_nodes
     address = status.get("address")
-    if address:
+    if owner is not None:
+        if address:
+            problem = address_problem(str(address))
+            if problem:
+                raise HTTPException(400, f"address {address!r}: {problem}")
         try:
-            announced.announce(node_id, str(address))
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from None
-    elif not announced.known(node_id) and node_id not in {
-        node.node_id for node in await nodes.configured_nodes()
-    }:
-        raise HTTPException(400, "the first status from a Node must carry its address")
+            store.touch(node_id, str(address).rstrip("/") if address else None)
+        except OSError as error:
+            log.warning("could not save the pairing file after a status from %s: %s", node_id, error)
+        led_color: str | None = owner.led_color
+    else:
+        announced = state.announced_nodes
+        if address:
+            try:
+                announced.announce(node_id, str(address))
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+        elif not announced.known(node_id) and node_id not in {
+            node.node_id for node in await nodes.configured_nodes()
+        }:
+            raise HTTPException(400, "the first status from a Node must carry its address")
+        led_color = None
     recorded = nodes.record_status(node_id, status)
     return {
         "node_id": node_id,
         "state": recorded.state.value,
         "capabilities_rev": recorded.capabilities_rev,
+        "led_color": led_color,
     }

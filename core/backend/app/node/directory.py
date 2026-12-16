@@ -16,6 +16,7 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from app.models.node import NodeTarget
+from app.node.pairing_store import PairingStore
 
 _NODE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -42,7 +43,7 @@ class AnnouncedNodeDirectory:
         what is wrong with the node_id or address."""
         if not _NODE_ID.match(node_id):
             raise ValueError(f"node_id {node_id!r} may use only letters, digits, . _ and -")
-        problem = _address_problem(address)
+        problem = address_problem(address)
         if problem:
             raise ValueError(f"address {address!r}: {problem}")
         target = NodeTarget(node_id, address.rstrip("/"))
@@ -54,6 +55,16 @@ class AnnouncedNodeDirectory:
 
     async def configured_nodes(self) -> list[NodeTarget]:
         return list(self._nodes.values())
+
+
+class PairedNodeDirectory:
+    """The paired Nodes, from the pairing store, each with its own token."""
+
+    def __init__(self, store: PairingStore):
+        self._store = store
+
+    async def configured_nodes(self) -> list[NodeTarget]:
+        return [NodeTarget(n.node_id, n.address, n.token) for n in self._store.all()]
 
 
 class CompositeNodeDirectory:
@@ -84,7 +95,7 @@ class EnvNodeDirectory:
             node_id, separator, address = (piece.strip() for piece in entry.partition("="))
             if not separator or not _NODE_ID.match(node_id):
                 raise ValueError(f"WIRESPLOIT_NODES: bad entry {entry!r}, expected id=http://host:port")
-            problem = _address_problem(address)
+            problem = address_problem(address)
             if problem:
                 raise ValueError(f"WIRESPLOIT_NODES: bad address in {entry!r}: {problem}")
             if any(node.node_id == node_id for node in nodes):
@@ -96,7 +107,7 @@ class EnvNodeDirectory:
         return list(self._nodes)
 
 
-def _address_problem(address: str) -> str | None:
+def address_problem(address: str) -> str | None:
     """Why a node address is not usable, or None if it is fine."""
     parsed = urlparse(address)
     if parsed.scheme not in ("http", "https"):
