@@ -45,6 +45,12 @@ DEFAULTS = {
     "NODE_TOKEN": "",
     "AGENT_HOST": "0.0.0.0",
     "AGENT_PORT": "8701",
+    # Pairing (agent/pairing.py). PAIRING_CODE is the code on the sticker;
+    # setup_pi.sh makes it. LED_PINS is the GPIO pins of the identify LED.
+    # PAIRING_FILE holds the Core this Node is paired with.
+    "PAIRING_CODE": "",
+    "LED_PINS": "",
+    "PAIRING_FILE": "pairing.json",  # relative: <install_dir>/pairing.json
     # Test overrides for the capability scan. Empty: /sys and /dev.
     "SYS_ROOT": "",
     "DEV_ROOT": "",

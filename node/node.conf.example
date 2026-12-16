@@ -56,6 +56,16 @@ NODE_TOKEN=
 AGENT_HOST=0.0.0.0
 AGENT_PORT=8701
 
+# Pairing. PAIRING_CODE is the code on this Node's sticker, in the form
+# XXXXX-XXXXX. setup_pi.sh makes one when it is empty; keep it secret. Empty:
+# the Node cannot be paired.
+PAIRING_CODE=
+# GPIO pins of the identify LED, as a comma-separated list. Empty: no LED.
+LED_PINS=
+# Where the Node keeps the Core it is paired with. Relative to this folder.
+# Delete it (scripts/unpair.sh) to pair again.
+PAIRING_FILE=pairing.json
+
 # Folders the capability scan reads. For development and tests only: point
 # them at a fake tree. Empty means /sys and /dev.
 SYS_ROOT=
