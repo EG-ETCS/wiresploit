@@ -4,48 +4,8 @@ import {
   forgetNode as requestForget, identifyNode as requestIdentify, pairNode as requestPair,
   readNodes, readUnpairedNodes, rescanNodes, writeNodeConfig, writeNodeRoles,
 } from '../api.js'
-import { NODE_COLORS, NODE_ROLES, NODE_STATUS, createDefaultConfig } from '../lib/nodeConfig.js'
-import { displayName, unpairedNode } from '../lib/nodeList.js'
-import { fromApiCapture, toApiCapture } from '../lib/captureConfig.js'
-
-function toUiNode(node, index) {
-  const id = node.node_id
-  const color = node.config?.color || NODE_COLORS[index % NODE_COLORS.length]
-  const defaults = createDefaultConfig({ id, color })
-  const apiConfig = node.config ?? {}
-  const setup = apiConfig.setup ?? {}
-  const state = node.connection !== 'online' || node.state === 'error'
-    ? NODE_STATUS.UNREACHABLE
-    : node.state === 'recording' ? NODE_STATUS.RUNNING
-      : node.state === 'ready' ? NODE_STATUS.READY : NODE_STATUS.ONLINE
-
-  return {
-    id,
-    port: node.port || node.address || '—',
-    address: node.address,
-    link: node.link || '',
-    firmware: node.firmware || 'unknown',
-    task: node.task || undefined,
-    role: node.role || NODE_ROLES.NONE,
-    status: state,
-    pairing: 'paired',
-    ledColor: node.led_color ?? null,
-    capabilities: node.capabilities ?? null,
-    statusNote: node.connection_note || node.state === 'error' ? (node.connection_note || 'Node reported an error') : undefined,
-    config: {
-      ...defaults,
-      name: displayName(node, setup),
-      description: apiConfig.description ?? defaults.description,
-      color,
-      maxCaptureMb: setup.max_capture_size_bytes != null
-        ? setup.max_capture_size_bytes / (1024 * 1024) : defaults.maxCaptureMb,
-      dmaBufferKb: setup.dma_buffer_size_bytes != null
-        ? setup.dma_buffer_size_bytes / 1024 : defaults.dmaBufferKb,
-      dmaPeriods: setup.dma_periods ?? defaults.dmaPeriods,
-      capture: fromApiCapture(apiConfig.capture),
-    },
-  }
-}
+import { toUiNode, unpairedNode } from '../lib/nodeList.js'
+import { toApiCapture } from '../lib/captureConfig.js'
 
 function toUiNodes(apiNodes) {
   return apiNodes.map(toUiNode)

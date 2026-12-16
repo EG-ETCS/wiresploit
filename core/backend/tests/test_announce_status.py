@@ -19,6 +19,7 @@ from app.node.directory import (
     EnvNodeDirectory,
     PairedNodeDirectory,
 )
+from app.node.pairing_router import router as pairing_router
 from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
 from app.node.status_router import router as status_router
@@ -59,7 +60,7 @@ def env(tmp_path):
     )
     app = FastAPI()
     register_error_handlers(app)
-    for router in (status_router, configuration_router):
+    for router in (pairing_router, status_router, configuration_router):
         app.include_router(router)
     app.state.core_id = CORE_ID
     app.state.pairing_store = store
@@ -91,7 +92,7 @@ def test_announce_lists_node_as_unpaired(env):
     reply = announce(client)
     assert reply.status_code == 200
     assert reply.json() == {"core_id": CORE_ID, "paired": False}
-    listed = client.get("/api/v1/nodes/unpaired").json()["nodes"]
+    listed = client.get("/nodes/unpaired").json()["nodes"]
     assert [(n["node_id"], n["name"], n["address"]) for n in listed] == [
         ("pi-a", "Bench Pi", "http://pi-a:8701")
     ]
@@ -101,7 +102,7 @@ def test_unpaired_entry_expires_after_30_s(env):
     client, _, clock = env
     announce(client)
     clock.now += 31
-    assert client.get("/api/v1/nodes/unpaired").json()["nodes"] == []
+    assert client.get("/nodes/unpaired").json()["nodes"] == []
 
 
 def test_announce_bad_address_400(env):
@@ -116,7 +117,7 @@ def test_announce_from_paired_node_drops_pairing(env):
     store.add("pi-a", "Bench Pi", "http://pi-a:8701")
     assert announce(client).status_code == 200
     assert store.get("pi-a") is None
-    listed = client.get("/api/v1/nodes/unpaired").json()["nodes"]
+    listed = client.get("/nodes/unpaired").json()["nodes"]
     assert [n["node_id"] for n in listed] == ["pi-a"]
 
 
@@ -225,3 +226,12 @@ def test_shared_token_refused_for_paired_node(env):
     reply = status(client, "pi-a", SHARED, state="Online")
     assert reply.status_code == 401
     assert client.app.state.node_service.record_status("pi-a", {}).state == before
+
+
+def test_paired_node_default_name_is_its_announced_name(env):
+    client, store, _ = env
+    store.add("serial1", "Bench Pi", "http://pi-a:8701")
+    body = client.get("/nodes/serial1").json()
+    assert body["name"] == "Bench Pi"
+    assert body["config"]["name"] == "Bench Pi"
+    assert body["config"]["setup"]["node_name"] == "Bench Pi"

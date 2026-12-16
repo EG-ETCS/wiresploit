@@ -53,9 +53,11 @@ def read_node_id(path=SERIAL_NUMBER_PATH, fallback=""):
 
 def new_pairing_code():
     """Return a new random pairing code in the form ``XXXXX-XXXXX``."""
+
     def group():
         return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_GROUP_LENGTH))
-    return "%s-%s" % (group(), group())
+
+    return f"{group()}-{group()}"
 
 
 def _normalise_code(code):
@@ -72,8 +74,9 @@ def code_matches(expected, given):
     wanted = _normalise_code(expected)
     if not wanted:
         return False
-    return hmac.compare_digest(wanted.encode("utf-8"),
-                               _normalise_code(given).encode("utf-8"))
+    return hmac.compare_digest(
+        wanted.encode("utf-8"), _normalise_code(given).encode("utf-8")
+    )
 
 
 @dataclass
@@ -108,8 +111,12 @@ class PairingFile:
             LOG.warning("pairing file %s is unreadable: %s", self.path, error)
             return None
         try:
-            return Pairing(core_id=data["core_id"], token=data["token"],
-                           led_color=data["led_color"], paired_at=data["paired_at"])
+            return Pairing(
+                core_id=data["core_id"],
+                token=data["token"],
+                led_color=data["led_color"],
+                paired_at=data["paired_at"],
+            )
         except (KeyError, TypeError) as error:
             LOG.warning("pairing file %s is corrupt: %r", self.path, error)
             return None

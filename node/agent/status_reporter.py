@@ -332,6 +332,10 @@ class StatusReporter:
         self.mode = "unpaired" if cores else "looking"
         status = self.get_status()
         for core in cores:
+            if self.get_pairing() is not None:
+                # Paired while this round ran (a slow Core earlier in the
+                # list): another announce would make Core drop the pairing.
+                return
             body = {
                 "node_id": status["node_id"],
                 "name": status.get("name") or status["node_id"],
@@ -355,7 +359,7 @@ class StatusReporter:
                 LOG.error("Core refused the pairing token (401): unpaired")
                 self.mode = "looking"
                 if self.on_revoked is not None:
-                    self.on_revoked()
+                    self.on_revoked(token)
             else:
                 LOG.error("Core refused NODE_TOKEN (401): legacy status stopped")
                 self.revoked = True
@@ -406,9 +410,9 @@ class StatusReporter:
             return "failed"
         self._need_start = False
         self.acked_rev = reply.get("capabilities_rev")
-        color = reply.get("led_color")
-        if color and self.on_led_color is not None:
-            self.on_led_color(color)
+        if self.on_led_color is not None:
+            # None (Core has no colour for this Node) resets the LED to white.
+            self.on_led_color(reply.get("led_color"))
         return "ok"
 
     def _run(self):

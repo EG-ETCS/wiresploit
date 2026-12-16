@@ -22,7 +22,8 @@ its token, its `core_id` and an LED colour, and the agent saves them in
 `pairing.json` (`PAIRING_FILE`, mode 600) and sends its status every 5 s to
 that Core only (D-39). `scripts/unpair.sh` deletes the pairing. Needs `fastapi`,
 `uvicorn` and `pydantic` (`requirements.txt`; on Debian Trixie,
-`python3-fastapi python3-uvicorn python3-pydantic`).
+`python3-fastapi python3-uvicorn python3-pydantic`), `zeroconf` (`python3-zeroconf`)
+and, for the LED, `gpiod` (`python3-libgpiod`). `setup_pi.sh` does not install them.
 
 Settings (see `node.conf.example`):
 
@@ -31,7 +32,7 @@ Settings (see `node.conf.example`):
 | `PAIRING_CODE` | The sticker code, `XXXXX-XXXXX`. Empty: the Node cannot be paired |
 | `PAIRING_FILE` | Where the pairing is kept (default `pairing.json`) |
 | `CORE_URL` | Optional. Use only this Core, no mDNS and no `core_id` check; for networks that block multicast |
-| `NODE_TOKEN` | Legacy bearer token shared with Core. Orders need the pairing token or this one. With it and no pairing, status goes to `CORE_URL` as before (D-37) |
+| `NODE_TOKEN` | Legacy bearer token shared with Core. Orders need the pairing token or this one. With it and no pairing, status goes to `CORE_URL` as before (D-37). Such a Node never announces and cannot be paired from the web application: clear `NODE_TOKEN` to pair it |
 | `LED_PINS` | `13,19,26` (red, green, blue). Empty: no LED |
 
 When Core is lost (3 failed 5 s heartbeats in a row) the agent stops Capture

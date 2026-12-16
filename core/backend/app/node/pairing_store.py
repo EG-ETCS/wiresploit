@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -44,7 +44,7 @@ class PairedNode:
     node_id: str
     name: str
     address: str
-    token: str
+    token: str = field(repr=False)
     led_color: str
     paired_at: str
     last_seen: str

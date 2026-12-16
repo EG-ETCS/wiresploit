@@ -129,10 +129,16 @@ class NodeConfigurationService:
         )
 
     def _config_for(self, record: NodeConfigurationRecord) -> NodeConfig:
-        return self._configs.get(record.node_id) or NodeConfig(
-            name=record.node_id,
+        saved = self._configs.get(record.node_id)
+        if saved:
+            return saved
+        # A paired Node shows the NODE_NAME it announced, not its Pi serial.
+        paired = self._pairing_store.get(record.node_id) if self._pairing_store else None
+        name = paired.name if paired and paired.name else record.node_id
+        return NodeConfig(
+            name=name,
             setup=NodeSetup(
-                node_name=record.node_id,
+                node_name=name,
                 max_capture_size_bytes=268_435_456,
                 dma_buffer_size_bytes=524_288,
                 dma_periods=4,

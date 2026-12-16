@@ -24,6 +24,10 @@ services:
       ES_API: ""
       ES_USER: ""
       ES_PASS: ""
+      # backend/.env may name a local folder for the uvicorn run (.dev-data).
+      WIRESPLOIT_DATA_DIR: /data
+    volumes:
+      - core-data:/data
     depends_on:
       elasticsearch:
         condition: service_healthy
@@ -64,4 +68,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  core-data:
   elasticsearch-data:

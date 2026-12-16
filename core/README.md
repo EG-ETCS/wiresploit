@@ -46,9 +46,9 @@ set up by hand with `NODE_TOKEN` still works (D-37).
 
 Core keeps its `core_id` and the paired Nodes in `WIRESPLOIT_DATA_DIR`
 (default `/data`, a volume in Docker). The Backend container needs
-`network_mode: host` for mDNS to leave the PC (`compose.yaml` does not set it
-or the `/data` volume yet, so until then use `WIRESPLOIT_MDNS=off` and
-`CORE_URL` on each Node); see `core/AGENTS.md`, "Docker
+`network_mode: host` for mDNS to leave the PC (`compose.yaml` mounts the
+`/data` volume but does not set host networking yet, so until then use
+`WIRESPLOIT_MDNS=off` and `CORE_URL` on each Node); see `core/AGENTS.md`, "Docker
 and mDNS"; `WIRESPLOIT_MDNS=off` turns advertising off.
 
 Settings in `backend/.env` (copy `backend/.env.example`):
@@ -57,7 +57,8 @@ Settings in `backend/.env` (copy `backend/.env.example`):
 |---|---|
 | `WIRESPLOIT_NODES` | Optional. Nodes appear by themselves when they announce (D-39). List here, as `id=http://<pi-host>:8701,...`, only a Node that cannot reach Core |
 | `WIRESPLOIT_NODE_TOKEN` | Legacy: the token of a Node set up by hand, as `NODE_TOKEN` in its `node.conf`. Paired Nodes do not need it |
-| `WIRESPLOIT_DATA_DIR` | Where `core_id` and `paired_nodes.json` are kept (default `/data`) |
+| `WIRESPLOIT_DATA_DIR` | Where `core_id` and `paired_nodes.json` are kept (default `/data`; `.env.example` sets `.dev-data` for a run outside Docker) |
+| `WIRESPLOIT_MDNS_INTERFACES` | Optional, comma separated interface names to advertise; default every interface except loopback and docker, br-, veth and virbr ones |
 | `WIRESPLOIT_MDNS` | `on` (default) or `off`: advertise Core by mDNS |
 | `ES_URL`, `ES_API_KEY` | Elasticsearch for DUTs, sessions and node metadata |
 

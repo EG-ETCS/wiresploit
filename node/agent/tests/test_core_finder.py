@@ -9,6 +9,7 @@ Owner: node
 Plain unittest, so it runs with ``python3 <file>`` as well as pytest.
 """
 
+import ipaddress
 import os
 import sys
 import unittest
@@ -80,6 +81,20 @@ class RecordTest(unittest.TestCase):
         info = make_info("A", addrs=("2001:db8::1", "192.0.2.10"))
         self.assertEqual(
             core_finder.record_from_info(info).url, "http://192.0.2.10:8000"
+        )
+
+    def test_record_prefers_an_address_on_a_subnet_of_the_node(self):
+        info = make_info("A", addrs=("172.17.0.1", "192.0.2.10", "198.51.100.7"))
+        networks = [ipaddress.ip_network("198.51.100.0/24")]
+        record = core_finder.record_from_info(info, networks)
+        self.assertEqual(record.url, "http://198.51.100.7:8000")
+        self.assertEqual(record.events_url, "http://198.51.100.7:9880")
+
+    def test_record_with_no_shared_subnet_takes_the_first_ipv4(self):
+        info = make_info("A", addrs=("172.17.0.1", "192.0.2.10"))
+        networks = [ipaddress.ip_network("203.0.113.0/24")]
+        self.assertEqual(
+            core_finder.record_from_info(info, networks).url, "http://172.17.0.1:8000"
         )
 
     def test_record_without_core_id_ignored(self):

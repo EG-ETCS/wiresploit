@@ -61,6 +61,9 @@ AGENT_PORT=8701
 # the Node cannot be paired.
 PAIRING_CODE=
 # GPIO pins of the identify LED, as a comma-separated list. Empty: no LED.
+# Use 13,19,26 for red, green, blue (header pins 33, 35, 37; GND on pin 39),
+# each through a 330 ohm resistor. Pi GPIO is 3.3 V and not 5 V tolerant: see
+# "Hardware safety" in node/AGENTS.md before you connect anything.
 LED_PINS=
 # Where the Node keeps the Core it is paired with. Relative to this folder.
 # Delete it (scripts/unpair.sh) to pair again.

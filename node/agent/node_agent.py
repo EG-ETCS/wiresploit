@@ -133,10 +133,18 @@ def build(config, port):
     def address_for(core):
         return local_address(core.url, port)
 
-    def revoked():
-        pairing_file.clear()
-        agent.pairing = None
+    def revoked(refused_token):
+        """Core answered 401 to ``refused_token``: forget that pairing, unless
+        a newer one replaced it while the status was on its way."""
+        with agent.pairing_lock:
+            current = agent.pairing
+            if current is None or current.token != refused_token:
+                LOG.info("ignoring a 401 for a pairing that is already replaced")
+                return
+            pairing_file.clear()
+            agent.pairing = None
         LOG.error("Core revoked the pairing: pairing record removed")
+        agent.on_core_lost()  # no Core to record for: close the session
 
     led = LedController(
         make_driver(config.get("LED_PINS")),

@@ -65,7 +65,12 @@ async def lifespan(app: FastAPI):
     app.state.core_id = load_core_id(settings.data_dir)
     advertiser = None
     if settings.mdns:
-        advertiser = CoreAdvertiser(app.state.core_id, settings.api_port, settings.events_port)
+        advertiser = CoreAdvertiser(
+            app.state.core_id,
+            settings.api_port,
+            settings.events_port,
+            interfaces=list(settings.mdns_interfaces),
+        )
         try:
             await advertiser.start()
         except Exception as error:  # no multicast interface, socket errors
@@ -141,6 +146,8 @@ app = FastAPI(title="Wiresploit Core", lifespan=lifespan)
 register_error_handlers(app)
 app.include_router(live_timeline_router)
 app.include_router(session_router)
+# The pairing router goes before the configuration router: GET /nodes/unpaired
+# must win over GET /nodes/{node_id}.
+app.include_router(pairing_router)
 app.include_router(node_configuration_router)
 app.include_router(node_status_router)
-app.include_router(pairing_router)

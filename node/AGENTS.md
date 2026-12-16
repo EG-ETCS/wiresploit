@@ -160,6 +160,14 @@ machine-specific path in code, scripts or docs.
     - `NODE_TOKEN`: legacy bearer token shared with Core. Orders need the
       pairing token or `NODE_TOKEN`. With `NODE_TOKEN` and no pairing, status
       goes to `CORE_URL` (or `FLUENT_BIT_URL`'s host on `CORE_PORT`) as before.
+      Such a Node never announces and cannot be paired from the web
+      application: clear `NODE_TOKEN` in `node.conf` to pair it.
+    - `FLUENT_BIT_URL` is still required to forward events. Core's mDNS record
+      carries an `events` port and the agent parses it, but nothing uses it
+      yet; learning the URL from mDNS is a follow-up (D-39).
+    - The agent needs `zeroconf` and, for the LED, `gpiod`. On the Pi install
+      `python3-zeroconf` and `python3-libgpiod` (or the pip packages);
+      `setup_pi.sh` installs neither. The dev container has `zeroconf`.
     - `AGENT_HOST` and `AGENT_PORT` (default `0.0.0.0:8701`).
 
   `NODE_TOKEN`, `PAIRING_CODE` and `pairing.json` are credentials: only in

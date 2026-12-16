@@ -111,11 +111,17 @@ class TestPairingRoutes(unittest.TestCase):
         self.assertFalse(self.client.get("/api/v1/node").json()["paired"])
         self.assertEqual(self.changes, 0)
 
-    def test_pair_again_same_core_200(self):
+    def test_pair_again_same_core_same_token_200(self):
+        self.pair()
+        response = self.pair()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.agent.pairing.token, CORE_TOKEN)
+
+    def test_pair_again_same_core_other_token_409(self):
         self.pair()
         response = self.pair(token="d" * 43)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.agent.pairing.token, "d" * 43)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.agent.pairing.token, CORE_TOKEN)
 
     def test_pair_other_core_409(self):
         self.pair()
@@ -183,6 +189,20 @@ class TestPairingRoutes(unittest.TestCase):
             "/api/v1/identify", json={"color": "green", "seconds": 5}, headers=BEARER
         )
         self.assertEqual(ok.status_code, 200)
+
+    def test_identify_paired_malformed_body_without_token_401(self):
+        self.pair()
+        response = self.client.post("/api/v1/identify", json={"color": 5})
+        self.assertEqual(response.status_code, 401)
+        bad = self.client.post("/api/v1/identify", json={"color": 5}, headers=BEARER)
+        self.assertEqual(bad.status_code, 400)
+
+    def test_unpair_closes_the_open_session(self):
+        self.pair()
+        lost = []
+        self.agent.on_core_lost = lambda: lost.append(1)
+        self.client.delete("/api/v1/pairing", headers=BEARER)
+        self.assertEqual(lost, [1])
 
     def test_identify_seconds_out_of_range_422(self):
         for seconds in (0, 31):
