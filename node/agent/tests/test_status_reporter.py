@@ -246,6 +246,7 @@ class TestTick(unittest.TestCase):
         self.finder = FakeFinder()
         self.lost = 0
         self.revoked = 0
+        self.revoked_tokens = []
         self.colors = []
 
     def put(self, url, body, token):
@@ -258,8 +259,9 @@ class TestTick(unittest.TestCase):
         self.posts.append((url, body))
         return 200, {"core_id": "core-a", "paired": False}
 
-    def on_revoked(self):
+    def on_revoked(self, token):
         self.revoked += 1
+        self.revoked_tokens.append(token)
         self.pairing = None
 
     def make(self, **kwargs):
@@ -342,6 +344,24 @@ class TestTick(unittest.TestCase):
         self.make().tick()
         self.assertEqual(self.colors, ["orange"])
 
+    def test_null_led_color_resets_the_colour(self):
+        self.finder = FakeFinder(CORE_A)
+        self.pairing = PAIRING_X
+        self.put_reply = {"led_color": None}
+        self.make().tick()
+        self.assertEqual(self.colors, [None])
+
+    def test_announce_stops_once_paired_mid_round(self):
+        self.finder = FakeFinder(CORE_A, CORE_B)
+
+        def post(url, body):
+            self.posts.append((url, body))
+            self.pairing = PAIRING_X  # Core A paired the Node during this POST
+            return 200, {"core_id": "core-a", "paired": False}
+
+        self.make(send_post=post).tick()
+        self.assertEqual(len(self.posts), 1)
+
     def test_401_unpairs_and_announces_next_tick(self):
         self.finder = FakeFinder(CORE_A)
         self.pairing = PAIRING_X
@@ -349,6 +369,7 @@ class TestTick(unittest.TestCase):
         reporter = self.make()
         reporter.tick()
         self.assertEqual(self.revoked, 1)
+        self.assertEqual(self.revoked_tokens, [PAIRING_X.token])
         self.assertEqual(self.posts, [])
         reporter.tick()
         self.assertEqual(len(self.posts), 1)

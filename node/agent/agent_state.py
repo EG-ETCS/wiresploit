@@ -142,6 +142,9 @@ class NodeAgent:
         self.node_id = node_id
         self.name = name or node_id
         self.pairing = pairing
+        # Held by everything that changes ``pairing``: the pair and unpair
+        # routes and the revoked-token handler.
+        self.pairing_lock = threading.Lock()
         self.on_pairing_change = None
         self.captures_dir = captures_dir
         self.runner = runner

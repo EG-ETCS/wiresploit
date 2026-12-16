@@ -76,9 +76,22 @@ class TestBuild(unittest.TestCase):
         with open(self.environ["PAIRING_FILE"], "w", encoding="utf-8") as handle:
             handle.write("{}")
         agent.pairing = pairing
-        reporter.on_revoked()
+        with mock.patch.object(agent, "on_core_lost") as lost:
+            reporter.on_revoked(pairing.token)
         self.assertIsNone(agent.pairing)
         self.assertFalse(os.path.exists(self.environ["PAIRING_FILE"]))
+        lost.assert_called_once_with()
+
+    def test_revoked_ignores_a_token_that_was_replaced(self):
+        from pairing import Pairing
+
+        _app, agent, reporter, _watcher, _led = self.build()
+        newer = Pairing("core-1", "n" * 43, "blue", "2026-01-01T00:00:00Z")
+        agent.pairing = newer
+        with mock.patch.object(agent, "on_core_lost") as lost:
+            reporter.on_revoked("o" * 43)
+        self.assertIs(agent.pairing, newer)
+        lost.assert_not_called()
 
 
 if __name__ == "__main__":

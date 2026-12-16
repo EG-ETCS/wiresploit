@@ -33,7 +33,6 @@ pool: a stop that waits 10 s for pi5la never blocks other requests.
 """
 
 import hmac
-import threading
 from datetime import UTC, datetime
 
 import agent_errors as errs
@@ -91,7 +90,7 @@ def create_app(agent, token, pairing_file=None, pairing_code="", identify=None):
         description="Orders from Core to one Node. See docs/proposals/core-node-control/.",
     )
 
-    pairing_lock = threading.Lock()
+    pairing_lock = agent.pairing_lock
 
     def authorized(authorization):
         """Whether the header carries the paired token or ``NODE_TOKEN``."""
@@ -160,6 +159,18 @@ def create_app(agent, token, pairing_file=None, pairing_code="", identify=None):
                     "already paired with another Core",
                     "already paired with another Core",
                 )
+            if current is not None:
+                # The same Core again: a retry with the same token is fine;
+                # a different token would take the pairing over.
+                if not hmac.compare_digest(
+                    current.token.encode(), body.token.encode()
+                ):
+                    raise AgentError(
+                        409,
+                        "already paired with this Core",
+                        "already paired with this Core",
+                    )
+                return {"paired": True}
             record = Pairing(
                 core_id=body.core_id,
                 token=body.token,
@@ -179,13 +190,19 @@ def create_app(agent, token, pairing_file=None, pairing_code="", identify=None):
                 pairing_file.clear()
             agent.pairing = None
         pairing_changed()
+        agent.on_core_lost()  # Core is gone: end Capture and close the session
         return {"paired": False}
 
-    @app.post(API_PREFIX + "/identify")
-    def identify_node(body: IdentifyBody, authorization: str = Header(default="")):
-        """Show a colour on the Node's LED for a few seconds."""
+    def require_token_when_paired(authorization: str = Header(default="")):
+        # A dependency, so a wrong token gets 401 before the body is checked.
         if agent.pairing is not None and not authorized(authorization):
             raise AgentError(401, errs.UNAUTHORIZED, "missing or wrong token")
+
+    @app.post(
+        API_PREFIX + "/identify", dependencies=[Depends(require_token_when_paired)]
+    )
+    def identify_node(body: IdentifyBody):
+        """Show a colour on the Node's LED for a few seconds."""
         check_color(body.color, "color")
         if not 1 <= body.seconds <= 30:
             raise AgentError(
