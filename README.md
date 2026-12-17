@@ -5,13 +5,9 @@
 Save this as `core/backend/.env`.
 
 ```dotenv
-WIRESPLOIT_NODES="repi=http://repi:8701,mopi=http://mopi:8701"
-ES_URL=http://100.95.111.97:9200
-WIRESPLOIT_NODE_TOKEN=wvjGFsMsVZnFwlVGsdaetn148gpHNAWCM0x2JgwDZvo
-ES_API_KEY=<your-elasticsearch-api-key>
+WIRESPLOIT_MDNS=on
 ```
 
-Keep this README within the team. Compose uses its bundled Elasticsearch. `ES_URL` and `ES_API_KEY` apply when running Core outside Compose.
 
 ## 2. Open Docker Desktop
 
@@ -29,20 +25,13 @@ Open `http://localhost:8080` on the Core computer or `http://<core-ip>:8080` fro
 
 ## 4. Connect a Pi
 
-On the Pi, run from `~/wiresploit-node`. Replace `<core-ip>` with the IP of the teammate running Core.
-
 ```bash
-CORE_HOST='<core-ip>'
-CORE_URL="http://${CORE_HOST}:8000" \
-FLUENT_BIT_URL="http://${CORE_HOST}:9880/packets" \
-python3 agent/node_agent.py
+python3 ~/wiresploit-node/agent/node_agent.py
 ```
 
-### Example using Bishoy’s Core Mac
+## 5. Pi IDs
 
 ```bash
-CORE_HOST=100.113.211.125
-CORE_URL="http://${CORE_HOST}:8000" \
-FLUENT_BIT_URL="http://${CORE_HOST}:9880/packets" \
-python3 agent/node_agent.py
+mopi : SFIFH-HV2GL
+repi : DUDER-6OJZQ
 ```
