@@ -500,6 +500,50 @@ class TestTick(unittest.TestCase):
             self.puts[0][0], "http://fixed:8000/api/v1/nodes/pi5la-02/status"
         )
 
+    def test_events_url_is_the_paired_cores_from_mdns(self):
+        self.finder = FakeFinder(
+            CoreRecord("core-a", "http://core-a:8000", "http://core-a:9880"),
+            CoreRecord("core-b", "http://core-b:8000", "http://core-b:9880"),
+        )
+        self.pairing = PAIRING_X
+        self.assertEqual(self.make().events_url(), "http://core-a:9880/")
+
+    def test_events_url_follows_the_core_to_a_new_address(self):
+        self.finder = FakeFinder(
+            CoreRecord("core-a", "http://core-a:8000", "http://core-a:9880")
+        )
+        self.pairing = PAIRING_X
+        reporter = self.make()
+        self.finder.records = [
+            CoreRecord("core-a", "http://moved:8000", "http://moved:9880")
+        ]
+        self.assertEqual(reporter.events_url(), "http://moved:9880/")
+
+    def test_events_url_none_when_not_paired(self):
+        self.finder = FakeFinder(CORE_A)
+        self.assertIsNone(self.make().events_url())
+
+    def test_events_url_none_when_paired_core_not_found(self):
+        self.finder = FakeFinder(CORE_B)
+        self.pairing = PAIRING_X
+        self.assertIsNone(self.make().events_url())
+
+    def test_events_url_none_when_record_has_no_events_port(self):
+        self.finder = FakeFinder(CORE_A)  # no events port in its TXT record
+        self.pairing = PAIRING_X
+        self.assertIsNone(self.make().events_url())
+
+    def test_events_url_for_core_url_is_its_host_on_9880(self):
+        self.finder = FixedFinder(fixed_core("http://fixed:8000"))
+        self.pairing = PAIRING_X
+        self.assertEqual(self.make().events_url(), "http://fixed:9880/")
+
+    def test_events_url_in_legacy_mode_is_the_legacy_cores(self):
+        reporter = self.make(
+            legacy_token="L" * 43, legacy_core=fixed_core("http://legacy:8000")
+        )
+        self.assertEqual(reporter.events_url(), "http://legacy:9880/")
+
 
 if __name__ == "__main__":
     unittest.main()

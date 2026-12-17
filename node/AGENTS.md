@@ -162,9 +162,11 @@ machine-specific path in code, scripts or docs.
       goes to `CORE_URL` (or `FLUENT_BIT_URL`'s host on `CORE_PORT`) as before.
       Such a Node never announces and cannot be paired from the web
       application: clear `NODE_TOKEN` in `node.conf` to pair it.
-    - `FLUENT_BIT_URL` is still required to forward events. Core's mDNS record
-      carries an `events` port and the agent parses it, but nothing uses it
-      yet; learning the URL from mDNS is a follow-up (D-39).
+    - Events go to the Fluent Bit of the Core the Node is paired with: with
+      `FLUENT_BIT_URL` empty, the agent starts pi5la with `FLUENT_BIT_URL`
+      set to `http://<core-host>:<events>/` from Core's mDNS record (or
+      `CORE_URL`'s host on 9880), and sr2es inherits it; `pi5la.log` says
+      which. A `FLUENT_BIT_URL` in `node.conf` or the environment wins (D-39).
     - The agent needs `zeroconf` and, for the LED, `gpiod`. On the Pi install
       `python3-zeroconf` and `python3-libgpiod` (or the pip packages);
       `setup_pi.sh` installs neither. The dev container has `zeroconf`.

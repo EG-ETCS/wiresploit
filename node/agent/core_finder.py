@@ -14,6 +14,7 @@ import ipaddress
 import logging
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -101,9 +102,23 @@ def record_from_info(info, networks=None) -> CoreRecord | None:
     )
 
 
-def fixed_core(core_url: str) -> CoreRecord:
-    """The Core named by the CORE_URL setting. Its core_id is not known yet."""
-    return CoreRecord(core_id="", url=core_url.rstrip("/"), events_url=None)
+DEFAULT_EVENTS_PORT = 9880
+
+
+def fixed_core(core_url: str, events_port: int = DEFAULT_EVENTS_PORT) -> CoreRecord:
+    """The Core named by the CORE_URL setting. Its core_id is not known yet.
+
+    Fluent Bit runs on the Core PC, so its events address is CORE_URL's host
+    on ``events_port`` (9880, the stack's Fluent Bit HTTP input).
+    """
+    url = core_url.rstrip("/")
+    host = urllib.parse.urlsplit(url).hostname
+    events_url = None
+    if host:
+        if ":" in host:  # an IPv6 literal goes back in brackets
+            host = f"[{host}]"
+        events_url = f"http://{host}:{events_port}"
+    return CoreRecord(core_id="", url=url, events_url=events_url)
 
 
 class CoreFinder:

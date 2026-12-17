@@ -310,6 +310,25 @@ class StatusReporter:
             body["capabilities"] = self.get_capabilities()
         return body
 
+    def events_url(self):
+        """Return the Fluent Bit URL of the Core this Node reports to, or None.
+
+        Paired: the paired Core's ``events`` port from its mDNS record (or
+        CORE_URL's host on port 9880). NODE_TOKEN mode: the legacy Core's. Not
+        paired: None, because an unpaired Node has no Core to send events to.
+        The URL ends in ``/``, the same form a hand-set FLUENT_BIT_URL takes.
+        """
+        pairing = self.get_pairing()
+        if pairing is not None:
+            core = self.finder.find(pairing.core_id)
+        elif self.legacy_token and not self.revoked:
+            core = self.legacy_core
+        else:
+            core = None
+        if core is None or not core.events_url:
+            return None
+        return core.events_url.rstrip("/") + "/"
+
     def tick(self):
         """Run one round: announce, or send the status, and update ``mode``."""
         pairing = self.get_pairing()

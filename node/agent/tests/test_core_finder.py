@@ -111,7 +111,13 @@ class RecordTest(unittest.TestCase):
         record = core_finder.fixed_core("http://core.example:8000")
         self.assertEqual(record.core_id, "")
         self.assertEqual(record.url, "http://core.example:8000")
-        self.assertIsNone(record.events_url)
+        # Fluent Bit runs on the Core PC: same host, port 9880.
+        self.assertEqual(record.events_url, "http://core.example:9880")
+
+    def test_fixed_core_ipv6_events_url_keeps_brackets(self):
+        record = core_finder.fixed_core("http://[2001:db8::1]:8000/")
+        self.assertEqual(record.url, "http://[2001:db8::1]:8000")
+        self.assertEqual(record.events_url, "http://[2001:db8::1]:9880")
 
 
 class FinderTest(unittest.TestCase):

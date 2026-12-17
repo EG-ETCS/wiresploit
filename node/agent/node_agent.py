@@ -167,6 +167,13 @@ def build(config, port):
     )
     agent.on_change = reporter.notify
     agent.on_pairing_change = reporter.notify
+    # Events go to the Fluent Bit of the Core this Node reports to, unless
+    # FLUENT_BIT_URL is set by hand (environment or node.conf), which wins.
+    if config.get("FLUENT_BIT_URL"):
+        LOG.info("events go to FLUENT_BIT_URL from node.conf or the environment")
+    else:
+        runner.events_url = reporter.events_url
+        LOG.info("events go to the Fluent Bit of the Core this Node is paired with")
     if configured_url:
         LOG.info("Core is fixed by CORE_URL: %s", configured_url)
     elif legacy_core is not None:

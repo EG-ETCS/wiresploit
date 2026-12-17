@@ -13,6 +13,11 @@ process group, so pi5la closes its last burst, then SIGKILL after
 
 pi5la's output goes to ``pi5la.log`` in the session folder. sr2es ignores
 it: its queue is keyed off the burst sidecars.
+
+Where events go: when ``events_url`` is set and returns a URL, pi5la starts
+with ``FLUENT_BIT_URL`` set to it in its environment, and the sr2es it spawns
+inherits it. The agent sets ``events_url`` only when node.conf has no
+``FLUENT_BIT_URL``, so a hand-set URL always wins (D-39).
 """
 
 import glob
@@ -23,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 
 from capture_plan import build_plan
 
@@ -144,6 +150,23 @@ class CaptureRunner:
         self._lock = threading.Lock()
         # How long the last Popen took, for the agent's timing log.
         self.last_spawn_s = None
+        # Returns the Fluent Bit URL for this capture, or None to leave
+        # pi5la's own setting (environment, node.conf) alone.
+        self.events_url: Callable[[], str | None] | None = None
+
+    def process_env(self):
+        """Return the environment for pi5la, or None to inherit this one.
+
+        Returns:
+            A copy of ``os.environ`` with ``FLUENT_BIT_URL`` set, when
+            ``events_url`` gives a URL; None otherwise.
+        """
+        url = self.events_url() if self.events_url is not None else None
+        if not url:
+            return None
+        env = dict(os.environ)
+        env["FLUENT_BIT_URL"] = url
+        return env
 
     def build_argv(self, capture_config, dut_id, session_dir):
         """Check a capture config, plan it and build the pi5la argument list.
@@ -202,8 +225,17 @@ class CaptureRunner:
                     "stdout": log_file,
                     "stderr": subprocess.STDOUT,
                 }
+                env = self.process_env()
+                if env is not None:
+                    process_options["env"] = env
+                    log_file.write(
+                        f"events go to {env['FLUENT_BIT_URL']} (from the Core this Node reports to)\n".encode()
+                    )
+                    log_file.flush()
                 if os.name == "nt":
-                    process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+                    process_options["creationflags"] = (
+                        subprocess.CREATE_NEW_PROCESS_GROUP
+                    )
                 else:
                     process_options["start_new_session"] = True
                 spawn_started = time.monotonic()
