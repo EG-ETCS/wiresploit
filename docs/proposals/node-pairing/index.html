@@ -246,7 +246,7 @@ footer {
 </header>
 
 <main>
-  <div class="eyebrow">Proposal · version 1</div>
+  <div class="eyebrow">Proposal · version 2, as built</div>
   <h1>Node pairing without IP addresses</h1>
   <p class="lede">A Node finds Core on the network by itself, the analyst pairs it with the code on its sticker, and an RGB LED shows which Node is which. Nobody types an IP address into <code>node.conf</code> or into Core.</p>
 
@@ -255,7 +255,7 @@ footer {
     <div><span class="eyebrow">Requirements</span><span class="v mono">BR-SEC-04 (authenticated, not encrypted) · BR-ENV-02</span></div>
     <div><span class="eyebrow">Replaces</span><span class="v mono">D-37 (registration part)</span></div>
     <div><span class="eyebrow">New decisions</span><span class="v mono">D-39 · C-24</span></div>
-    <div><span class="eyebrow">Date</span><span class="v mono">2026-12-16</span></div>
+    <div><span class="eyebrow">Date</span><span class="v mono">2026-12-16 · updated 2026-12-17</span></div>
   </div>
 
   <nav class="contents" aria-label="Contents">
@@ -317,9 +317,9 @@ footer {
           <marker id="o1s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-strong" d="M0 0L10 5L0 10z"/></marker>
         </defs>
         <rect class="box-strong" x="20" y="30" width="300" height="270" rx="10"/>
-        <text class="ey" x="40" y="58">CORE PC · DOCKER, HOST NETWORK</text>
+        <text class="ey" x="40" y="58">CORE PC · DOCKER + AVAHI</text>
         <rect class="box-new" x="40" y="74" width="260" height="62" rx="8"/>
-        <text class="t" x="56" y="100">mDNS advertiser</text>
+        <text class="t" x="56" y="100">avahi on the PC</text>
         <text class="ts" x="56" y="120">_wiresploit-core._tcp :8000</text>
         <rect class="box" x="40" y="150" width="260" height="62" rx="8"/>
         <text class="t" x="56" y="176">Backend</text>
@@ -445,7 +445,8 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
         <tr><td class="k">Refuse other Cores</td><td>A paired Node only talks to the Core whose <code>core_id</code> is in its <code>pairing.json</code>. It ignores every other Core, and never falls back to one.</td></tr>
         <tr><td class="k">Core moves</td><td>The Node re-resolves its Core by mDNS and keeps the same pairing</td></tr>
         <tr><td class="k">Core lost</td><td>After 3 failed heartbeats in a row (15 s), the Node stops the capture, closes the session folder, and goes back to looking for its Core</td></tr>
-        <tr><td class="k">Override</td><td><code>CORE_URL</code> in <code>node.conf</code> still works, for networks that block multicast. Pairing and the <code>core_id</code> check apply the same way.</td></tr>
+        <tr><td class="k">Events</td><td>With <code>FLUENT_BIT_URL</code> empty, Capture sends events to the Fluent Bit of the paired Core, at its address from mDNS and the <code>events</code> port. A hand-set <code>FLUENT_BIT_URL</code> still wins. <code>pi5la.log</code> says where events go.</td></tr>
+        <tr><td class="k">Override</td><td><code>CORE_URL</code> in <code>node.conf</code> still works, for networks that block multicast. Pairing works the same way, with no <code>core_id</code> check, and events go to the same host on port 9880.</td></tr>
       </tbody>
     </table></div>
     <div class="note"><strong>Why stop the capture?</strong> Captured events go to Fluent Bit on the Core PC. If Core is gone, the analyst cannot see them, stop the capture or confirm anything, so the Node ends the session cleanly instead of recording unattended.</div>
@@ -532,13 +533,13 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
   <section class="chapter" id="network">
     <div class="eyebrow">09</div>
     <h2>Docker and networks</h2>
-    <p>mDNS sends multicast packets to everyone on the local network. A Docker container on the default bridge network sits on a private network inside the PC, so its announcements never leave it.</p>
+    <p>mDNS sends multicast packets to everyone on the local network. A Docker container on the default bridge network sits on a private network inside the PC, so its announcements never leave it. Core's Backend therefore stays on the Compose network with its own mDNS off (<code>WIRESPLOIT_MDNS=off</code>), and the PC announces Core instead, with the API port 8000 and Fluent Bit's 9880 published on the host.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>Case</th><th>What to do</th></tr></thead>
       <tbody>
-        <tr><td class="pick">Core Backend in Docker on Linux</td><td><code>network_mode: host</code> on the Backend service. This is the chosen setup.</td></tr>
-        <tr><td class="pick">Host networking not possible</td><td>Leave advertising off in the container (<code>WIRESPLOIT_MDNS=off</code>) and put an avahi service file on the host, <code>/etc/avahi/services/wiresploit-core.service</code>, with the same TXT values.</td></tr>
-        <tr><td class="pick">Docker Desktop on Windows or macOS</td><td>Host networking only works in recent versions; otherwise use <code>CORE_URL</code> on the Nodes.</td></tr>
+        <tr><td class="pick">Core in Docker on Linux (chosen)</td><td>Run <code>core/backend/tools/advertise_core.sh</code> once on the PC. It reads <code>core_id</code> from the running Backend and writes <code>/etc/avahi/services/wiresploit-core.service</code>; the PC's avahi then announces Core with its own address. It survives restarts, rebuilds and reboots; run it again only after the <code>core-data</code> volume is deleted. <code>--remove</code> stops it.</td></tr>
+        <tr><td class="pick">Core in Docker on a Mac</td><td>macOS has Bonjour instead of avahi: run <code>dns-sd -R "Wiresploit Core" _wiresploit-core._tcp local 8000 core_id=&lt;core_id&gt; api=v1 events=9880</code> and leave that terminal open while Core runs. Allow Docker through the macOS firewall, so Nodes reach ports 8000 and 9880.</td></tr>
+        <tr><td class="pick">Host networking</td><td>Tried and dropped: with <code>network_mode: host</code>, nginx and Fluent Bit can no longer reach the Backend by its service name, and it works on Linux only.</td></tr>
         <tr><td class="pick">WSL2</td><td>Multicast fails under the default NAT mode. Set <code>networkingMode=mirrored</code> in <code>.wslconfig</code>.</td></tr>
         <tr><td class="pick">University or office Wi-Fi</td><td>Often blocks multicast or isolates clients. Use the lab's own router or switch, or <code>CORE_URL</code>.</td></tr>
       </tbody>
@@ -555,9 +556,10 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
       <tbody>
         <tr><td class="k"><code>POST /api/v1/nodes/announce</code></td><td>Node</td><td>None</td><td>Lists the Node under "Not paired" for 30 s. If this Core had it paired, it drops that pairing: the Node says it has none.</td></tr>
         <tr><td class="k"><code>PUT /api/v1/nodes/{node_id}/status</code></td><td>Node</td><td>That Node's token</td><td>Heartbeat and state. Replies with <code>led_color</code>. A wrong or unknown token gets 401.</td></tr>
-        <tr><td class="k"><code>POST /api/v1/nodes/{node_id}/pair</code></td><td>Web application</td><td>Analyst session</td><td>Body <code>{"code"}</code>. Makes the token and colour, calls the Node's <code>/pair</code>, saves the record.</td></tr>
-        <tr><td class="k"><code>POST /api/v1/nodes/{node_id}/identify</code></td><td>Web application</td><td>Analyst session</td><td>Calls the Node's <code>/identify</code> for 5 s.</td></tr>
-        <tr><td class="k"><code>DELETE /api/v1/nodes/{node_id}/pairing</code></td><td>Web application</td><td>Analyst session</td><td>Forget Node: calls the Node's <code>DELETE /pairing</code> if it can, then deletes the record either way.</td></tr>
+        <tr><td class="k"><code>POST /nodes/{node_id}/pair</code></td><td>Web application</td><td>Analyst session</td><td>Body <code>{"code"}</code>. Makes the token and colour, calls the Node's <code>/pair</code>, saves the record.</td></tr>
+        <tr><td class="k"><code>POST /nodes/{node_id}/identify</code></td><td>Web application</td><td>Analyst session</td><td>Calls the Node's <code>/identify</code> for 5 s.</td></tr>
+        <tr><td class="k"><code>DELETE /nodes/{node_id}/pairing</code></td><td>Web application</td><td>Analyst session</td><td>Forget Node: calls the Node's <code>DELETE /pairing</code> if it can, then deletes the record either way.</td></tr>
+        <tr><td class="k"><code>GET /nodes/unpaired</code></td><td>Web application</td><td>Analyst session</td><td>The Nodes under "Not paired", polled every 5 s.</td></tr>
       </tbody>
     </table></div>
 <pre><span class="c"># announce body</span>
@@ -575,7 +577,7 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
         <tr><td class="k"><code>GET /api/v1/node</code></td><td>As today</td><td>Adds <code>node_id</code> and <code>paired</code>.</td></tr>
       </tbody>
     </table></div>
-    <p>Nodes set up by hand keep working: <code>NODE_TOKEN</code> in <code>node.conf</code> and <code>WIRESPLOIT_NODE_TOKEN</code> on Core still match each other, for Nodes listed in <code>WIRESPLOIT_NODES</code>.</p>
+    <p>The web application calls <code>/api/nodes/...</code>; nginx and Vite strip <code>/api</code>, so the Backend serves its routes at <code>/nodes/...</code>. Nodes call <code>/api/v1/...</code> directly. Nodes set up by hand keep working: <code>NODE_TOKEN</code> in <code>node.conf</code> and <code>WIRESPLOIT_NODE_TOKEN</code> on Core still match. Such a Node never announces, so clear <code>NODE_TOKEN</code> to pair it.</p>
   </section>
 
   <!-- 11 -->
@@ -604,6 +606,9 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
         <tr><td class="pick">Core lost</td><td>Stop the capture, close the session, look for Core</td><td><span class="tag yes">Decided</span></td></tr>
         <tr><td class="pick">LED</td><td>Colour from an 8-colour palette at pairing; reuse the longest-offline Node's colour</td><td><span class="tag yes">Decided</span></td></tr>
         <tr><td class="pick">Encryption</td><td>None; plain HTTP accepted</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Advertising in Docker</td><td>The PC's avahi (<code>advertise_core.sh</code>), or <code>dns-sd</code> on a Mac; the container's own mDNS stays off</td><td><span class="tag yes">Built</span></td></tr>
+        <tr><td class="pick">Where events go</td><td>The paired Core's Fluent Bit, found by mDNS; <code>FLUENT_BIT_URL</code> only to override</td><td><span class="tag yes">Built</span></td></tr>
+        <tr><td class="pick">LED pins</td><td>GPIO 13, 19, 26 (red, green, blue)</td><td><span class="tag yes">Built</span></td></tr>
       </tbody>
     </table></div>
 
@@ -620,6 +625,8 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
 - node_id is the Pi serial; NODE_NAME is a label. PAIRING_CODE is in
   node.conf; the pairing is in &lt;install_dir&gt;/pairing.json (mode 600).
 - CORE_URL stays as an override for networks that block multicast.
+- Events go to the paired Core's Fluent Bit (its mDNS events port) when
+  FLUENT_BIT_URL is empty; a hand-set FLUENT_BIT_URL wins.
 - Plain HTTP is accepted on the lab network.</pre>
 
     <h3>Draft C-24 for the Core decisions</h3>
@@ -628,8 +635,9 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
 - Decision: Core advertises _wiresploit-core._tcp with its core_id, kept in
   /data/core_id. Nodes that announce appear under "Not paired" for 30 s.
   Pairing makes one token and one LED colour per Node and keeps them in
-  /data/paired_nodes.json, not in the shared Elasticsearch. The Backend
-  container runs with network_mode: host.
+  /data/paired_nodes.json, not in the shared Elasticsearch. In Docker the
+  Backend stays on the Compose network with its own mDNS off; the PC's
+  avahi announces Core (tools/advertise_core.sh), dns-sd on a Mac.
 - A status with an unknown or wrong token gets 401, which unpairs the Node.</pre>
   </section>
 
@@ -637,14 +645,14 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
   <section class="chapter" id="build">
     <div class="eyebrow">13</div>
     <h2>What gets built</h2>
-    <p>The work is split into 11 tasks for coding agents, each with its own tests: <a href="plan.md"><code>plan.md</code></a> in this folder. It goes on <code>feature/node/BR-SEC-04-node-pairing</code>, with one task branch per task.</p>
+    <p><strong>Status:</strong> built and merged into <code>node-core-integration-1</code>; tested on laptops, and pairing and mDNS seen working with a real Pi. The work was split into 11 tasks for coding agents, each with its own tests: <a href="plan.md"><code>plan.md</code></a> in this folder. It goes on <code>feature/node/BR-SEC-04-node-pairing</code>, with one task branch per task.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>Side</th><th>Parts</th></tr></thead>
       <tbody>
-        <tr><td class="k">Core Backend</td><td>Identity and mDNS advertiser, pairing store and colours, announce and status routes, pair, identify and forget routes</td></tr>
+        <tr><td class="k">Core Backend</td><td>Identity, mDNS advertiser and <code>advertise_core.sh</code>, pairing store and colours, announce and status routes, pair, identify and forget routes</td></tr>
         <tr><td class="k">Web application</td><td>"Not paired" group, Pair dialog, Identify, Forget Node, colour dot</td></tr>
-        <tr><td class="k">Node agent</td><td>Identity and pairing code, Core finder, pairing routes, status reporter, LED</td></tr>
-        <tr><td class="k">Docs</td><td>D-39, C-24, both <code>AGENTS.md</code> files, host networking</td></tr>
+        <tr><td class="k">Node agent</td><td>Identity and pairing code, Core finder, pairing routes, status reporter, LED, events to the paired Core</td></tr>
+        <tr><td class="k">Docs</td><td>D-39, C-24, both <code>AGENTS.md</code> files, Docker and mDNS</td></tr>
       </tbody>
     </table></div>
   </section>
