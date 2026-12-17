@@ -465,8 +465,10 @@ def test_sync_retries_a_node_that_failed_to_start_until_it_joins(env):
     assert fake.calls("/start") == ["pi-b"]
     assert node_states(client) == {"pi-a": "recording", "pi-b": "recording"}
     fake.requests.clear()
-    # everyone recording: nothing to send
-    assert sync(client) == [] and fake.requests == []
+    # everyone recording: no orders, only the Core-to-Node probe of each participant
+    assert sync(client) == []
+    assert all(method == "GET" and path == "/api/v1/node" for _, method, path, _ in fake.requests)
+    assert sorted(node for node, *_ in fake.requests) == ["pi-a", "pi-b"]
 
 
 def test_a_node_unreachable_at_start_gets_the_session_and_start_when_it_is_back(env):
@@ -569,7 +571,16 @@ def test_stop_reports_a_node_that_did_not_stop(env):
 def test_stop_when_not_recording(env):
     client, _, _ = env
     session = setup_session(client)
-    assert client.post(f"/sessions/{session['session_id']}/stop").status_code == 409
+    session_id = session["session_id"]
+    # Stop capture needs a running capture.
+    assert client.post(f"/sessions/{session_id}/capture/stop").status_code == 409
+    # Stop closes the session, also before Capture started.
+    response = client.post(f"/sessions/{session_id}/stop")
+    assert response.status_code == 200 and response.json()["session"]["status"] == "stopped"
+    # Closing it again changes nothing and sends no Node orders.
+    again = client.post(f"/sessions/{session_id}/stop")
+    assert again.status_code == 200 and again.json()["nodes"] == []
+    assert again.json()["session"]["status"] == "stopped"
     assert client.post("/sessions/S-nope/stop").status_code == 404
 
 
