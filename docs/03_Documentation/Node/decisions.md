@@ -782,3 +782,58 @@ say something new: add a new one that replaces it, and mark the old one
   broadcast format. A token per Node, given at pairing, replaces the shared
   one.
 - **Date:** 2026-12-16.
+
+### D-40. Protocols are the decoders the Node's sigrok has
+
+- **Decision:** the protocols an analyst can pick for a bus are the protocol
+  decoders of the sigrok-cli installed on that Node, and their options are
+  sigrok's own. Updates D-34 (option names) and D-35 (decoding).
+    - The agent reads the catalog once at start, in the capability watcher's
+      thread, and again only when the sigrok-cli binary changes
+      (`agent/decoders.py`): `sigrok-cli -V` for the versions, `-L` for the
+      ids, and one `-P id1,id2,... --show` for every decoder's channels and
+      options. Only decoders with `logic` input are kept; stacked decoders
+      such as `eeprom24xx` need another decoder's output. sigrok-cli 0.7.2
+      crashes on `cc1101`; the reader skips a crashing decoder and reads the
+      rest. In the Node dev container this takes about 1 s and gives 60
+      decoders, 33 KB of JSON; it has not been timed on a Pi yet.
+    - The catalog goes to Core as one more capability record (D-38):
+      `id: sigrok`, `kind: decoders`, with `detail.decoders` (each
+      `{id, name, long_name, channels: [{id, name, desc, required}],
+      options: [{id, desc, default, values}]}`), `sigrok_cli`,
+      `libsigrokdecode`, `source` and `skipped`. Without sigrok-cli the
+      record has `source: builtin` and the UART, SPI and I2C descriptions
+      recorded from sigrok-cli 0.7.2 (`agent/decoders_builtin.json`; Core and
+      the web application keep copies, and tests check they agree).
+    - A capture config's `protocol` is a sigrok decoder id or `raw`. A
+      channel's `type` is one of the decoder's channel ids. A bus needs every
+      required channel of its decoder. `options` use sigrok's ids and values
+      (`baudrate`, `cpol`, `cpha`, `bitorder`, `cs_polarity`, ...); the agent
+      fills in the defaults and refuses unknown options and values outside a
+      decoder's list. `format` is set by sr2es and not offered.
+    - Options saved before this decision are converted where they are read
+      (Core's model, the agent, the web application, sr2es for version 1
+      plans): uart `baud` -> `baudrate` and `stop_bits` 2 -> 1.0 (sigrok's
+      UART has no 2.0; a receiver needs only the first stop bit); spi `mode`
+      -> `cpol` and `cpha`, `bit_order` -> `bitorder`, `_` -> `-`; i2c
+      `address_bits` is dropped. SPI no longer needs mosi or miso: sigrok's
+      SPI requires only clk.
+    - `capture_plan.json` is version 2: options are sigrok-native, and each
+      bus carries `decoder_name`. sr2es still reads version 1.
+    - sr2es keeps its detailed descriptions for UART, SPI and I2C. Any other
+      decoder is decoded by a generic runner: one sigrok run with every
+      annotation class, annotations grouped by idle gap into events with
+      `protocol` set to the decoder's name and `psf.decoder`,
+      `psf.annotations` (up to 64 texts, single-character bit values left
+      out) and `psf.annotation_count`. Lines that are one hex byte form the
+      payload. No top-level event field is added (D-29).
+    - Core checks a saved config against the Node's own catalog when the Node
+      has reported it, and answers 422 when it does not fit; otherwise it
+      checks UART, SPI and I2C with the built-in catalog and leaves other
+      decoders to the agent at Start.
+- **Why:** the analyst should see exactly what the Node can decode, with the
+  options sigrok actually takes, instead of a fixed list of three that has to
+  be changed in three places for every new protocol. Using sigrok's names
+  removes a translation layer that had already drifted (sigrok's UART has no
+  2.0 stop bits; its SPI does not need a data line).
+- **Date:** 2026-12-17.

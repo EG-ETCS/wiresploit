@@ -198,9 +198,15 @@ These are load-bearing. Each links to the decision that explains it.
     Several Cores share one Elasticsearch, so a Node listed from stored
     records would be called by every Core (D-37, C-12).
 18. **Capture config rules exist three times on purpose:**
-    `app/models/capture.py`, `node/agent/capture_plan.py` and
+    `app/models/capture.py` with `app/models/decoder_rules.py`,
+    `node/agent/capture_plan.py` with `decoder_rules.py`, and
     `frontend/src/features/nodes/lib/captureConfig.js`, so the analyst sees a
-    mistake at Save. Change them together (D-34).
+    mistake at Save. Change them together (D-34). Protocols, wire types and
+    options come from the Node's `sigrok` capability record, its decoder
+    catalog; options use sigrok's ids. Until a Node reports it, the built-in
+    UART, SPI and I2C (`decoders_builtin.json`, three copies kept equal by
+    tests) are used. Save answers 422 when a config does not fit the Node's
+    catalog (D-40).
 19. **A Node's capture config cannot change while a session runs** (C-13):
     the Node records exactly what came with its Start.
 

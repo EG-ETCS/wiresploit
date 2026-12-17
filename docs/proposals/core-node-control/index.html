@@ -596,17 +596,17 @@ td.drop { font-weight: 600; white-space: nowrap; color: var(--ws-signal); }
   "buses": [
     {"bus_name": "console", "protocol": "uart",
      "wires": {"rx": 0},
-     "options": {"baud": 115200, "data_bits": 8,
-                 "parity": "none", "stop_bits": 1}},
+     "options": {"baudrate": 115200, "data_bits": 8,
+                 "parity": "none", "stop_bits": 1.0}},
     {"bus_name": "flash", "protocol": "spi",
      "wires": {"clk": 2, "mosi": 3},
-     "options": {"mode": 0, "bit_order": "msb_first",
-                 "cs_polarity": "active_low"}}
+     "options": {"cpol": 0, "cpha": 0, "bitorder": "msb-first",
+                 "cs_polarity": "active-low"}}
   ]
 }</pre>
       </div>
     </div>
-    <p class="cap">Updated by D-34: <code>channels</code> lists every channel that is on; <code>buses</code> groups them into decoders, built by Core's channel screen (<code>docs/proposals/node-channel-config/</code>). The highest channel sets how many channels PIO records (here 4), and the rate must be 200&nbsp;MHz divided by a whole number, within the limit for that count. The agent writes the plan to <code>capture_plan.json</code> in the session folder. <code>sr2es</code> reads it and decodes every bus of each burst: UART, SPI, I2C and raw (D-35). The action config is shown with its endpoint in §09.</p>
+    <p class="cap">Updated by D-34: <code>channels</code> lists every channel that is on; <code>buses</code> groups them into decoders, built by Core's channel screen (<code>docs/proposals/node-channel-config/</code>). The highest channel sets how many channels PIO records (here 4), and the rate must be 200&nbsp;MHz divided by a whole number, within the limit for that count. The agent writes the plan to <code>capture_plan.json</code> in the session folder. <code>sr2es</code> reads it and decodes every bus of each burst: UART, SPI, I2C and raw (D-35). Updated by D-40: <code>protocol</code> is any decoder the Node's sigrok has (reported in its <code>sigrok</code> capability), and <code>options</code> use sigrok's own option ids, as above. The action config is shown with its endpoint in §09.</p>
   </section>
 
   <!-- 08 -->
