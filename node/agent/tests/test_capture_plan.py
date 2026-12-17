@@ -129,7 +129,13 @@ class TestWiring(unittest.TestCase):
         self.assertEqual(plan["base_gpio"], 2)
         self.assertEqual(plan["gpio"], {"0": 2, "1": 3, "2": 4, "3": 5})
         self.assertEqual(plan["rate_hz"], 50_000_000)
-        self.assertEqual(plan["buses"], CONFIG["buses"])
+        self.assertEqual([b["bus_name"] for b in plan["buses"]], ["console", "flash"])
+        self.assertEqual(plan["buses"][0]["decoder_name"], "UART")
+        # Options saved before D-40 come out under sigrok's names.
+        self.assertEqual(plan["buses"][0]["options"]["baudrate"], 115200)
+        self.assertEqual(plan["buses"][1]["options"]["cpol"], 0)
+        self.assertEqual(plan["buses"][1]["options"]["bitorder"], "msb-first")
+        self.assertEqual(plan["version"], 2)
 
     def test_channel_listed_twice(self):
         channels = CONFIG["channels"] + [channel(0, "again", "uart", "rx", "console")]
@@ -187,20 +193,26 @@ class TestWiring(unittest.TestCase):
         )
         self.assertIn("scl", str(error))
 
-    def test_spi_needs_a_data_line(self):
-        channels = [channel(0, "clk", "spi", "clk", "flash")]
-        buses = [
-            {
-                "bus_name": "flash",
-                "protocol": "spi",
-                "wires": {"clk": 0},
-                "options": SPI,
-            }
-        ]
+    def test_protocol_must_be_a_known_decoder(self):
+        channels = [channel(0, "bus", "can", "can_rx", "car")]
+        buses = [{"bus_name": "car", "protocol": "can", "wires": {"can_rx": 0},
+                  "options": {}}]
         error = self.assertPlanError(
-            "buses.0.wires", config(channels=channels, buses=buses)
+            "channels.0.protocol", config(channels=channels, buses=buses)
         )
-        self.assertIn("mosi or miso", str(error))
+        self.assertIn("no decoder can", str(error))
+
+    def test_unknown_option_is_refused(self):
+        buses = copy.deepcopy(CONFIG["buses"])
+        buses[1]["options"] = {"cpol": 0, "speed": 9}
+        error = self.assertPlanError("buses.1.options", config(buses=buses))
+        self.assertIn("no option speed", str(error))
+
+    def test_option_value_must_be_a_choice(self):
+        buses = copy.deepcopy(CONFIG["buses"])
+        buses[0]["options"] = {"baudrate": 9600, "parity": "mark"}
+        error = self.assertPlanError("buses.0.options", config(buses=buses))
+        self.assertIn("parity", str(error))
 
     def test_bus_listed_twice(self):
         self.assertPlanError("buses.1.bus_name", config(buses=[CONFIG["buses"][0]] * 2))

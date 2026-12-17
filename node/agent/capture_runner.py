@@ -153,6 +153,9 @@ class CaptureRunner:
         # Returns the Fluent Bit URL for this capture, or None to leave
         # pi5la's own setting (environment, node.conf) alone.
         self.events_url: Callable[[], str | None] | None = None
+        # Returns this Node's decoder catalog (decoders.CatalogCache.get);
+        # None checks buses against the builtin UART, SPI and I2C catalog.
+        self.get_catalog: Callable[[], dict] | None = None
 
     def process_env(self):
         """Return the environment for pi5la, or None to inherit this one.
@@ -184,7 +187,8 @@ class CaptureRunner:
             ValueError: ``capture_command()`` refused a value (its
                 ``InvalidInput`` is a ValueError).
         """
-        plan, warnings = build_plan(capture_config)
+        catalog = self.get_catalog() if self.get_catalog else None
+        plan, warnings = build_plan(capture_config, catalog)
         form = capture_form(plan, dut_id)
         argv, more = self.build_command(
             form, pi5la=self.pi5la_bin, out_path=session_dir

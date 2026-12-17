@@ -115,7 +115,21 @@ RECORDED = {
 
 
 def fake_sigrok(path, decoder, pins, options, classes, sigrok):
+    if classes is None:
+        return RECORDED.get((decoder, None), [])
     return RECORDED.get((decoder, classes[0]), [])
+
+
+# What a generic run could print for a CAN frame: bits, fields and a break.
+RECORDED[("can", None)] = [
+    "100-108 can-1: Start of frame",
+    "108-116 can-1: 0",
+    "108-196 can-1: Identifier: 291 (0x123)",
+    "200-232 can-1: DLC: 1",
+    "232-296 can-1: Data byte 0: 0x11",
+    "5000-5008 can-1: Start of frame",
+    "5008-5096 can-1: Identifier: 292 (0x124)",
+]
 
 
 class Opts:
@@ -297,6 +311,31 @@ class TestRawBus(PlanFolder):
 
 
 class TestPlanErrors(PlanFolder):
+    def test_generic_decoder_groups_annotations(self):
+        plan = {
+            "version": 2,
+            "base_gpio": 2,
+            "channels": [channel(0, "can_rx", "can", "can_rx", "car")],
+            "buses": [{"bus_name": "car", "protocol": "can", "wires": {"can_rx": 0},
+                       "decoder_name": "CAN", "options": {"nominal_bitrate": 500000}}],
+        }
+        self.write_plan(plan)
+        docs = self.documents()
+        self.assertEqual([d["protocol"] for d in docs], ["CAN", "CAN"])
+        psf = docs[0]["psf"]
+        self.assertEqual(psf["decoder"], "can")
+        self.assertEqual(psf["annotations"][:2], ["Start of frame", "Identifier: 291 (0x123)"])
+        self.assertNotIn("0", psf["annotations"])
+        self.assertEqual(psf["can_can_rx_channel"], 0)
+
+    def test_version_1_options_are_converted(self):
+        plan = sr2es.load_plan(self.sr)
+        uart, spi, i2c = (bus["options"] for bus in plan["buses"])
+        self.assertEqual(uart["baudrate"], 115200)
+        self.assertNotIn("baud", uart)
+        self.assertEqual((spi["cpol"], spi["cpha"], spi["bitorder"]), (0, 0, "msb-first"))
+        self.assertEqual(i2c, {})
+
     def test_unknown_plan_version_is_an_error(self):
         self.write_plan(dict(PLAN, version=99))
         with self.assertRaises(sr2es.Error):
@@ -329,7 +368,9 @@ class TestSigrokArguments(unittest.TestCase):
             sr2es.decode_bus(
                 "b.sr",
                 dict(
-                    PLAN["buses"][1], options=dict(SPI, mode=3, bit_order="lsb_first")
+                    PLAN["buses"][1],
+                    options={"cpol": 1, "cpha": 1, "bitorder": "lsb-first",
+                             "cs_polarity": "active-low"},
                 ),
                 2,
                 "sigrok-cli",
@@ -489,6 +530,49 @@ class TestRealSigrok(unittest.TestCase):
         self.assertEqual(
             [bytes.fromhex(d["payload_hex"]) for d in docs], [b"\x03\x00\x10\x00"]
         )
+
+    def test_version_2_plan_with_sigrok_options(self):
+        burst = Burst(4_000_000, 1)
+        burst.uart(0, b"AT\r\n", baud=9600, parity="odd")
+        plan = {
+            "version": 2,
+            "base_gpio": 2,
+            "channels": [channel(0, "rx", "uart", "rx", "modem")],
+            "buses": [{
+                "bus_name": "modem", "protocol": "uart", "wires": {"rx": 0},
+                "decoder_name": "UART",
+                "options": {"baudrate": 9600, "data_bits": 8, "parity": "odd",
+                            "stop_bits": 1.0, "bit_order": "lsb-first"},
+            }],
+        }
+        docs = self.decode(burst, plan)
+        self.assertEqual([bytes.fromhex(d["payload_hex"]) for d in docs], [b"AT\r\n"])
+        self.assertEqual(docs[0]["psf"]["baud_rate"], 9600)
+        self.assertEqual(docs[0]["psf"]["stop_bits"], 1)
+
+    def test_generic_decoder(self):
+        """A decoder sr2es has no description for: UART with its description
+        taken away, so the real sigrok-cli prints every annotation class."""
+        burst = Burst(4_000_000, 1)
+        burst.uart(0, b"OK")
+        plan = {
+            "version": 2,
+            "base_gpio": 2,
+            "channels": [channel(0, "rx", "uart", "rx", "modem")],
+            "buses": [{
+                "bus_name": "modem", "protocol": "uart", "wires": {"rx": 0},
+                "decoder_name": "UART",
+                "options": {"baudrate": 115200},
+            }],
+        }
+        with mock.patch.dict(sr2es.BUS_DECODERS, clear=True):
+            docs = self.decode(burst, plan)
+        self.assertEqual(len(docs), 1)
+        psf = docs[0]["psf"]
+        self.assertEqual(psf["decoder"], "uart")
+        self.assertEqual(bytes.fromhex(docs[0]["payload_hex"]), b"OK")
+        self.assertIn("4F", psf["annotations"])
+        self.assertIn("Start bit", psf["annotations"])
 
 
 if __name__ == "__main__":

@@ -92,42 +92,11 @@ class CreateSession(StrictModel):
 
 # A channel name or bus name: shown in Core and written into every event.
 NAME_PATTERN = r"^[A-Za-z0-9._-]{1,32}$"
-Protocol = Literal["uart", "spi", "i2c", "raw"]
-
-
-class UartOptions(StrictModel):
-    """Decoder settings for a UART bus."""
-
-    baud: int = Field(default=115200, ge=50, le=20_000_000)
-    data_bits: Literal[5, 6, 7, 8] = 8
-    parity: Literal["none", "even", "odd"] = "none"
-    stop_bits: Literal[1, 2] = 1
-
-
-class SpiOptions(StrictModel):
-    """Decoder settings for an SPI bus."""
-
-    mode: Literal[0, 1, 2, 3] = 0
-    bit_order: Literal["msb_first", "lsb_first"] = "msb_first"
-    cs_polarity: Literal["active_low", "active_high"] = "active_low"
-
-
-class I2cOptions(StrictModel):
-    """Decoder settings for an I2C bus."""
-
-    address_bits: Literal[7, 10] = 7
-
-
-class RawOptions(StrictModel):
-    """A raw bus is not decoded, so it takes no settings."""
-
-
-OPTIONS_MODELS = {
-    "uart": UartOptions,
-    "spi": SpiOptions,
-    "i2c": I2cOptions,
-    "raw": RawOptions,
-}
+# A sigrok decoder id (uart, spi, can, onewire_link, ...) or raw. Which ids
+# this Node has is checked against its decoder catalog in capture_plan (D-40).
+PROTOCOL_PATTERN = r"^[A-Za-z0-9_.-]{1,32}$"
+# An option value as sigrok takes it.
+OptionValue = int | float | str
 
 
 class Channel(StrictModel):
@@ -135,26 +104,20 @@ class Channel(StrictModel):
 
     channel: int = Field(ge=0, le=7)
     name: str = Field(pattern=NAME_PATTERN)
-    protocol: Protocol
-    type: str = Field(min_length=1, max_length=16)
+    protocol: str = Field(pattern=PROTOCOL_PATTERN)
+    type: str = Field(min_length=1, max_length=32)
     bus_name: str = Field(pattern=NAME_PATTERN)
 
 
 class Bus(StrictModel):
     """One decoder: a protocol, the channel each of its wires is on, and its
-    settings. ``options`` is checked against the protocol's own model."""
+    settings. ``options`` use sigrok's option ids; ``capture_plan`` checks
+    them against this Node's decoder catalog and fills in defaults (D-40)."""
 
     bus_name: str = Field(pattern=NAME_PATTERN)
-    protocol: Protocol
-    wires: dict[str, int] = Field(min_length=1, max_length=4)
-    options: dict = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def options_match_protocol(self):
-        """Check ``options`` with the protocol's model and fill in defaults."""
-        model = OPTIONS_MODELS[self.protocol]
-        self.options = model.model_validate(self.options).model_dump()
-        return self
+    protocol: str = Field(pattern=PROTOCOL_PATTERN)
+    wires: dict[str, int] = Field(min_length=1, max_length=8)
+    options: dict[str, OptionValue] = Field(default_factory=dict)
 
 
 class CaptureConfig(StrictModel):

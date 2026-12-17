@@ -253,7 +253,10 @@ class TestCapture(AgentTestCase):
         self.agent.capture_start("S-42", CAPTURE_CONFIG)
         plan = read_json(os.path.join(self.captures, "S-42", "capture_plan.json"))
         self.assertEqual(plan["width"], 1)
-        self.assertEqual(plan["buses"], CAPTURE_CONFIG["buses"])
+        self.assertEqual(
+            [b["bus_name"] for b in plan["buses"]],
+            [b["bus_name"] for b in CAPTURE_CONFIG["buses"]],
+        )
         self.assertEqual(plan["decode"]["protocol"], "uart")
 
     def test_same_start_again_is_the_same_answer(self):
