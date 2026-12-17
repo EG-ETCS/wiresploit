@@ -795,8 +795,8 @@ say something new: add a new one that replaces it, and mark the old one
       options. Only decoders with `logic` input are kept; stacked decoders
       such as `eeprom24xx` need another decoder's output. sigrok-cli 0.7.2
       crashes on `cc1101`; the reader skips a crashing decoder and reads the
-      rest. In the Node dev container this takes about 1 s and gives 60
-      decoders, 33 KB of JSON; it has not been timed on a Pi yet.
+      rest. It takes about 1 s in the Node dev container and 1.6 s on a Pi 5
+      (repi, 2026-12-17), and gives 60 decoders, 33 KB of JSON.
     - The catalog goes to Core as one more capability record (D-38):
       `id: sigrok`, `kind: decoders`, with `detail.decoders` (each
       `{id, name, long_name, channels: [{id, name, desc, required}],
