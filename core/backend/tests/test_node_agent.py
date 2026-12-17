@@ -355,3 +355,76 @@ def test_node_list_carries_capabilities_and_rev(env):
     assert nodes["pi-a"]["capabilities_rev"] == "r1"
     assert nodes["pi-b"]["capabilities"] is None
     assert nodes["pi-b"]["capabilities_rev"] is None
+
+
+# --- decoder catalog (D-40) -------------------------------------------------
+
+def sigrok_record(*decoders):
+    return {"id": "sigrok", "kind": "decoders", "name": "sigrok-cli 0.7.2",
+            "available": True, "capture_supported": True,
+            "detail": {"source": "sigrok-cli", "decoders": list(decoders)}}
+
+
+CAN = {"id": "can", "name": "CAN", "long_name": "Controller Area Network",
+       "channels": [{"id": "can_rx", "name": "CAN RX", "desc": "CAN bus line",
+                     "required": True}],
+       "options": [{"id": "nominal_bitrate", "desc": "Nominal bitrate (bits/s)",
+                    "default": 1000000, "values": None},
+                   {"id": "sample_point", "desc": "Sample point (%)", "default": 70.0,
+                    "values": None}]}
+CAN_CAPTURE = {
+    "rate": "10M",
+    "channels": [{"channel": 0, "name": "can_rx", "protocol": "can", "type": "can_rx",
+                  "bus_name": "car"}],
+    "buses": [{"bus_name": "car", "protocol": "can", "wires": {"can_rx": 0},
+               "options": {"nominal_bitrate": 500000}}],
+}
+
+
+def test_old_option_names_are_converted():
+    from app.models.capture import CaptureConfig
+
+    config = CaptureConfig.model_validate({
+        "rate": "4M",
+        "channels": [{"channel": 0, "name": "rx", "protocol": "uart", "type": "rx",
+                      "bus_name": "uart0"}],
+        "buses": [{"bus_name": "uart0", "protocol": "uart", "wires": {"rx": 0},
+                   "options": {"baud": 9600, "data_bits": 8, "parity": "none",
+                               "stop_bits": 1}}],
+    })
+    options = config.buses[0].options
+    assert options["baudrate"] == 9600 and "baud" not in options
+    assert options["stop_bits"] == 1.0 and "format" not in options
+
+
+def test_decoder_only_the_node_knows_is_accepted_until_its_catalog_is():
+    from app.models.capture import CaptureConfig
+
+    config = CaptureConfig.model_validate(CAN_CAPTURE)
+    assert config.buses[0].options == {"nominal_bitrate": 500000}
+
+
+def test_save_checks_the_nodes_decoders(env):
+    client, *_ = env
+    put_status(client, "pi-a", capabilities=[sigrok_record(CAN)], capabilities_rev="r1")
+    saved = client.put("/nodes/pi-a/config", json=node_config("pi-a", CAN_CAPTURE))
+    assert saved.status_code == 200, saved.text
+    options = saved.json()["node"]["config"]["capture"]["buses"][0]["options"]
+    assert options == {"nominal_bitrate": 500000, "sample_point": 70.0}
+
+    bad = dict(CAN_CAPTURE, buses=[dict(CAN_CAPTURE["buses"][0], options={"speed": 1})])
+    refused = client.put("/nodes/pi-a/config", json=node_config("pi-a", bad))
+    assert refused.status_code == 422
+    assert "no option speed" in refused.json()["detail"]
+
+    # This Node's sigrok has no UART decoder.
+    refused = client.put("/nodes/pi-a/config", json=node_config("pi-a"))
+    assert refused.status_code == 422
+    assert "no decoder" in refused.json()["detail"]
+
+
+def test_core_builtin_catalog_matches_the_agents():
+    from app.models.decoder_rules import BUILTIN_FILE
+
+    agent_copy = os.path.join(AGENT_DIR, "decoders_builtin.json")
+    assert read(BUILTIN_FILE) == read(agent_copy)
