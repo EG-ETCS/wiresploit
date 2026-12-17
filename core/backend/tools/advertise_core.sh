@@ -71,10 +71,16 @@ else
 fi
 
 if command -v avahi-browse >/dev/null; then
-    sleep 2
-    if timeout 6 avahi-browse -rtp _wiresploit-core._tcp 2>/dev/null | grep -q "core_id=$core_id"; then
-        echo "Core is advertised by mDNS. Nodes without CORE_URL will find it."
-    else
-        echo "The file is written, but avahi-browse does not show Core yet; try again in a few seconds." >&2
-    fi
+    # avahi needs a few seconds to load the file and answer on every interface.
+    for _ in 1 2 3 4 5; do
+        sleep 2
+        if timeout 8 avahi-browse -rtp _wiresploit-core._tcp 2>/dev/null | grep -q "core_id=$core_id"; then
+            echo "Core is advertised by mDNS. Nodes without CORE_URL will find it."
+            echo "A Node uses the address on its own network; docker and lo entries in"
+            echo "avahi-browse are this PC's view of itself and are not sent to the lab."
+            exit 0
+        fi
+    done
+    echo "The file is written, but avahi-browse does not show Core yet." >&2
+    echo "Check: journalctl -u avahi-daemon --since '5 min ago'" >&2
 fi
