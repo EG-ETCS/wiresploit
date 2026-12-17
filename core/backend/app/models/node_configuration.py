@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.capture import CaptureConfig, default_capture
+from app.models.node import NodeState
 
 NODE_INDEX = "wiresploit-node"
 # The team's existing wiresploit-node index, field for field. Core fits its
@@ -135,7 +136,7 @@ class NodeConfigurationResponse(BaseModel):
     address: str
     connection: Literal["online", "unreachable"] = "online"
     connection_note: str | None = None
-    state: Literal["online", "ready", "recording", "error"] = "online"
+    state: NodeState = NodeState.ONLINE
     port: str = ""
     link: str = ""
     firmware: str = ""

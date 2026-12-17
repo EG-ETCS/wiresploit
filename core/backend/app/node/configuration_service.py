@@ -175,19 +175,21 @@ class NodeConfigurationService:
         async def one(target: NodeTarget) -> NodeConfigurationResponse:
             record = await self._record(target)
             info: dict[str, Any] = {}
+            state = statuses.get(target.node_id, NodeState.ONLINE)
             connection, note = "online", None
-            if probe:
+            if state is NodeState.UNREACHABLE:
+                connection, note = "unreachable", "No status received for 15 seconds"
+            elif probe:
                 try:
                     info = await self._client.describe(target)
                 except NodeCommandError as exc:
                     connection, note = "unreachable", str(exc)
-            state = statuses.get(target.node_id, NodeState.ONLINE).value
             paired = self._pairing_store.get(target.node_id) if self._pairing_store else None
             return NodeConfigurationResponse(
                 node_id=target.node_id,
                 name=paired.name if paired else None,
                 led_color=paired.led_color if paired else None, address=target.address, connection=connection,
-                connection_note=note, state=state,
+                connection_note=note, state=state.value,
                 port=str(info.get("port") or record.port),
                 link=str(info.get("link") or record.link),
                 firmware=str(info.get("firmware") or record.firmware),

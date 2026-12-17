@@ -83,6 +83,10 @@ class NodeClient:
         if close:
             await self._send(node, "POST", f"{API}/sessions/{session_id}/close", None)
 
+    async def close_session(self, node: NodeTarget, session_id: str) -> None:
+        """Stop Capture and close this Node session, including on recovery."""
+        await self._send(node, "POST", f"{API}/sessions/{session_id}/close", None)
+
     async def describe(self, node: NodeTarget) -> dict[str, Any]:
         """Read the Node's identity and state (``GET /api/v1/node``)."""
         response = await self._send(node, "GET", f"{API}/node", None)

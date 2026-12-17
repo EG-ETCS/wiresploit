@@ -42,11 +42,13 @@ There is no `PUT /duts`: a saved DUT is never edited (C-01).
 
 | Method and path | What it does |
 |---|---|
-| `POST /sessions` | Sets up a session and sends it to every Node. Answers 201 even if a Node refused; each Node's answer is in `nodes`. 409 while a session is recording |
+| `POST /sessions` | Opens a session and sends its common config to reachable Nodes, making them Ready without starting Capture. Answers 201 even if a Node refused; each Node's answer is in `nodes`. 409 while a session is recording |
 | `GET /sessions/current` | The open session, if any, and every known Node's state |
 | `GET /sessions/{id}` | Reads one session, with its DUT and the Nodes of its recording |
-| `POST /sessions/{id}/start` | Starts the session on every Node. Answers with the session even if some Nodes failed (C-20). 409 if the session is stopped or cancelled, or no Node is known |
-| `POST /sessions/{id}/stop` | Stops the session on every Node. Answers with the session and each Node's answer. 409 if it is not recording |
+| `POST /sessions/{id}/start` | Starts Capture on every eligible Node. Answers with the session even if some Nodes failed (C-20). 409 if the session is stopped or cancelled, or no reachable Node is available |
+| `POST /sessions/{id}/capture/stop` | Stops Capture but keeps the session open and Nodes Ready, so Capture can be started again |
+| `POST /sessions/{id}/close` | Stops Capture if needed, closes the session on participating Nodes and returns them to Online; finalizes the Core session |
+| `POST /sessions/{id}/stop` | Compatibility alias for closing the session |
 
 `POST /sessions` body:
 
@@ -110,7 +112,7 @@ change on both sides together.
 
 | Method and path | Who calls it | What it does |
 |---|---|---|
-| `PUT /api/v1/nodes/{node_id}/status` | Node agent | Reports the Node's state every 5 s. Needs `Authorization: Bearer <token>`. The first report must carry the Node's `address` (D-37) |
+| `PUT /api/v1/nodes/{node_id}/status` | Node agent | Reports the Node's state every 5 s. Needs `Authorization: Bearer <token>`. The first report must carry the Node's `address` (D-37). Core marks it Unreachable after 15 s without status and does not resume its session on recovery |
 | `GET /nodes` | Web application | Lists the Nodes with their settings and capture config |
 | `GET /nodes/{node_id}` | Web application | Reads one Node |
 | `PUT /nodes/{node_id}/config` | Web application | Saves a Node's capture config in Core and checks it. Nothing is sent to the Node until Start (C-13). Refused while a session runs |

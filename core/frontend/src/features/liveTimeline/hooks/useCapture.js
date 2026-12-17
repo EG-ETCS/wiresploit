@@ -9,13 +9,15 @@
  * push NEW documents over SSE. "Show now, fix later": each packet is shown
  * as soon as it arrives, and one that belongs before packets already shown
  * is inserted at its place (see lib/packetOrder.js), so the list is always
- * sorted by timestamp. Stop capture ends that. Clear only empties the local display buffer;
+ * sorted by timestamp. Stop capture pauses recording but keeps the session open.
+ * Clear only empties the local display buffer;
  * Elasticsearch keeps the full session.
  *
  * The Backend decides what is recording. This follows the current session it
  * reports (useSession), so after a page reload the recording session is shown
  * again (clock, Stop button, and its newest stored packets, loaded from
- * Elasticsearch), and a Stop pressed in another tab ends capture here too. Each new session starts with an empty table and its own
+ * Elasticsearch), and a pause pressed in another tab ends capture here too.
+ * Each new session starts with an empty table and its own
  * clock; the last session's packets stay visible after Stop until the next
  * Start (or Clear).
  *
@@ -26,7 +28,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { readSessionPacketPage, startPacketStream } from '../api.js'
-import { startSession, stopSession } from '../../session/api.js'
+import {
+  closeSession as closeSessionRequest,
+  startSession,
+  stopSession,
+} from '../../session/api.js'
 import { addStoredPackets, keepNewest, mergePackets, restoreNewestPage } from '../lib/packetOrder.js'
 import { PAGE_SIZE, cursorFor } from '../lib/storedWindow.js'
 
@@ -52,7 +58,8 @@ export const LIVE_KEEP_BEHIND = 2000
  *   captureError: string | null, selectedPacketId: string | null,
  *   selectPacket: (packetId: string | null) => void, elapsedMs: number,
  *   startCapture: (sessionId: string) => Promise<string | null>,
- *   stopCapture: () => Promise<void>, clearCaptureError: () => void,
+ *   stopCapture: () => Promise<void>, closeSession: (sessionId: string) => Promise<void>,
+ *   clearCaptureError: () => void,
  *   clearPackets: () => void
  * }}
  */
@@ -82,9 +89,6 @@ export function useCapture(currentSession, { keep = LIVE_KEEP_SHOWN } = {}) {
   // so packets still on their way through Fluent Bit are added too; the
   // Backend stops sending them a few seconds after Stop.
   const shownSessionId = useRef(null)
-  // Sessions stopped here: an older read of the Backend that still says
-  // "running" must not bring them back.
-  const stoppedSessionIds = useRef(new Set())
   // Bumped by Clear and by each new session: a load of stored packets started
   // before that is ignored (Clear must not be undone by it).
   const loadGeneration = useRef(0)
@@ -164,7 +168,6 @@ export function useCapture(currentSession, { keep = LIVE_KEEP_SHOWN } = {}) {
   // Capture ended: the clock keeps the session's length, the table its packets
   // (and the ones still on their way, which the Backend sends a few seconds more).
   const endSession = useCallback(() => {
-    if (activeSessionId.current) stoppedSessionIds.current.add(activeSessionId.current)
     activeSessionId.current = null
     isCapturingRef.current = false
     if (sessionStartMs.current !== null) setElapsedMs(elapsedSinceStart())
@@ -222,21 +225,21 @@ export function useCapture(currentSession, { keep = LIVE_KEEP_SHOWN } = {}) {
   }, [])
 
   // Follow the Backend: a session recording that is not shown here (page
-  // reloaded, or started in another tab) is shown; the session shown here
-  // that is no longer current (stopped in another tab) ends here too.
+  // reloaded, or started in another tab) is shown; a pause or close in another
+  // tab ends capture here while the open session can remain current.
   const currentId = currentSession?.session_id ?? null
   const currentStatus = currentSession?.status ?? null
   const currentStartedAt = currentSession?.started_at ?? null
   useEffect(() => {
     const activeId = activeSessionId.current
     if (currentStatus === 'running') {
-      if (currentId !== activeId && !stoppedSessionIds.current.has(currentId)) {
+      if (currentId !== activeId) {
         beginSession(currentId, Date.parse(currentStartedAt) || Date.now())
         loadStoredPackets(currentId).then((loaded) => {
           if (loaded) setTimeout(() => loadMissedPackets(currentId, loaded.after), RELOAD_AGAIN_MS)
         })
       }
-    } else if (activeId && currentId !== activeId) {
+    } else if (activeId) {
       endSession()
     }
   }, [currentId, currentStatus, currentStartedAt, beginSession, endSession, loadStoredPackets, loadMissedPackets])
@@ -277,6 +280,21 @@ export function useCapture(currentSession, { keep = LIVE_KEEP_SHOWN } = {}) {
     endSession()
   }, [endSession])
 
+  const closeSession = useCallback(async (sessionId) => {
+    setCaptureError(null)
+    try {
+      const result = await closeSessionRequest(sessionId)
+      const notClosed = result.nodes.filter((node) => !node.ok).map((node) => node.node_id)
+      if (notClosed.length > 0) {
+        setCaptureError(`Session closed in Core, but ${notClosed.join(', ')} did not confirm and may need attention`)
+      }
+    } catch (error) {
+      setCaptureError(String(error.message || error))
+      return
+    }
+    endSession()
+  }, [endSession])
+
   const clearCaptureError = useCallback(() => setCaptureError(null), [])
 
   // Clear empties the table. While capturing, the clock keeps running.
@@ -308,6 +326,7 @@ export function useCapture(currentSession, { keep = LIVE_KEEP_SHOWN } = {}) {
     elapsedMs,
     startCapture,
     stopCapture,
+    closeSession,
     clearCaptureError,
     clearPackets,
   }

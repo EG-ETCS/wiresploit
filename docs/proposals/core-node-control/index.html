@@ -410,7 +410,7 @@ td.drop { font-weight: 600; white-space: nowrap; color: var(--ws-signal); }
       <tbody>
         <tr><td>Core needs the Node's address</td><td>mDNS finds the Node before pairing. After pairing, every status the Node sends carries its <code>address</code>, so a new DHCP address reaches Core within 5 s.</td></tr>
         <tr><td>Core sees state changes at once</td><td>The Node sends its status on every change, not only on a timer.</td></tr>
-        <tr><td>Core notices a lost Node</td><td>The Node also sends its status every 5 s. Core marks it Unreachable after 15 s without one (3 missed).</td></tr>
+        <tr><td>Core notices a lost Node</td><td>The Node sends status every 5 s. Core marks it Unreachable after 15 s without one (3 missed). If status resumes, Core sets it to Online; the previous session is not resumed.</td></tr>
       </tbody>
     </table></div>
     <p>MQTT stays dropped for the reasons in version 1: one sender, a handful of Nodes, one network, and no need for a broker.</p>
@@ -513,34 +513,37 @@ td.drop { font-weight: 600; white-space: nowrap; color: var(--ws-signal); }
   <section class="chapter" id="states">
     <div class="eyebrow">06</div>
     <h2>Node states</h2>
-    <p>The BRD defines Online, Ready, Running and Unreachable. Pairing adds <strong>Unpaired</strong>, which needs adding to the terminology table (coding rules §1.5). Each change is caused by one API call.</p>
+    <p>Opening a session moves a paired Node from <strong>Online</strong> to <strong>Ready</strong>. Starting Capture moves it to <strong>Running</strong>. Stopping Capture returns it to <strong>Ready</strong>; starting Capture again moves it back to <strong>Running</strong>. Closing the session returns it to <strong>Online</strong>. If the Node becomes unreachable in any paired state, its session is closed. When status returns, it is <strong>Online</strong> and a new session must be opened.</p>
     <figure class="figure wide" style="margin-left:auto;margin-right:auto">
-      <svg viewBox="0 0 880 190" role="img" aria-labelledby="st-t st-d">
+      <svg viewBox="0 0 880 230" role="img" aria-labelledby="st-t st-d">
         <title id="st-t">Node state machine</title>
-        <desc id="st-d">Unpaired goes to Online on pair, Online to Ready on create session, Ready to Running when Capture or Actions start, Running back to Ready when both have stopped, Ready back to Online on close session. Core shows a Node as Unreachable when no status arrives for 15 seconds; the next status brings back its real state.</desc>
+        <desc id="st-d">Pairing changes Unpaired to Online. Opening a session changes Online to Ready. Starting Capture changes Ready to Running; stopping Capture changes Running to Ready, from which Capture can be started again. Closing the session changes Ready to Online. After 15 seconds without status, any paired state becomes Unreachable and its session is closed. When status returns, Unreachable changes to Online; a new session must be opened.</desc>
         <defs><marker id="ah2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="head"/></marker></defs>
         <rect class="pill" x="20" y="50" width="110" height="44" rx="22"/><text class="t" x="75" y="77" text-anchor="middle">Unpaired</text>
         <rect class="pill" x="200" y="50" width="110" height="44" rx="22"/><text class="t" x="255" y="77" text-anchor="middle">Online</text>
         <rect class="pill" x="380" y="50" width="110" height="44" rx="22"/><text class="t" x="435" y="77" text-anchor="middle">Ready</text>
         <rect class="pill" x="560" y="50" width="110" height="44" rx="22"/><text class="t" x="615" y="77" text-anchor="middle">Running</text>
-        <rect class="pill-bad" x="750" y="50" width="110" height="44" rx="22"/><text class="t" x="805" y="77" text-anchor="middle">Unreachable</text>
+        <rect class="pill-bad" x="375" y="165" width="130" height="44" rx="22"/><text class="t" x="440" y="192" text-anchor="middle">Unreachable</text>
+        <rect class="pill" x="690" y="165" width="150" height="44" rx="22"/><text class="t" x="765" y="192" text-anchor="middle">Any paired state</text>
         <line class="ln" x1="132" y1="72" x2="196" y2="72" marker-end="url(#ah2)"/><text class="tl" x="165" y="64" text-anchor="middle">pair</text>
         <line class="ln" x1="312" y1="72" x2="376" y2="72" marker-end="url(#ah2)"/><text class="ts" x="345" y="40" text-anchor="middle">create session</text>
-        <line class="ln" x1="492" y1="72" x2="556" y2="72" marker-end="url(#ah2)"/><text class="tl" x="525" y="64" text-anchor="middle">start</text>
-        <line class="ln-dash" x1="672" y1="72" x2="746" y2="72" marker-end="url(#ah2)"/><text class="tl" x="710" y="88" text-anchor="middle">15 s silent</text>
-        <path class="ln" d="M615 96 L615 120 L455 120 L455 98" marker-end="url(#ah2)"/><text class="tl" x="535" y="138" text-anchor="middle">all stopped</text>
-        <path class="ln" d="M415 96 L415 160 L255 160 L255 98" marker-end="url(#ah2)"/><text class="tl" x="335" y="178" text-anchor="middle">close session</text>
-        <path class="ln-dash" d="M805 48 L805 22 L635 22 L635 46" marker-end="url(#ah2)"/><text class="tl" x="720" y="16" text-anchor="middle">next status</text>
+        <line class="ln" x1="492" y1="72" x2="556" y2="72" marker-end="url(#ah2)"/><text class="tl" x="525" y="64" text-anchor="middle">start Capture</text>
+        <path class="ln" d="M615 96 L615 120 L455 120 L455 98" marker-end="url(#ah2)"/><text class="tl" x="535" y="138" text-anchor="middle">stop Capture → Ready</text>
+        <path class="ln" d="M415 48 L415 24"/>
+        <path class="ln" d="M615 48 L615 24 L255 24 L255 46" marker-end="url(#ah2)"/><text class="tl" x="435" y="18" text-anchor="middle">close session (Ready or Running)</text>
+        <line class="ln-dash" x1="686" y1="187" x2="509" y2="187" marker-end="url(#ah2)"/><text class="tl" x="598" y="174" text-anchor="middle">15 s silent</text>
+        <path class="ln-dash" d="M375 187 L255 187 L255 98" marker-end="url(#ah2)"/><text class="tl" x="315" y="220" text-anchor="middle">status returns → Online</text>
       </svg>
-      <figcaption>Unreachable is Core's view only: the Node never reports it. Unpair returns any state to Unpaired. Running means Capture, Actions or both are running.</figcaption>
+      <figcaption>Capture can be stopped and started again while the session remains open: Running → Ready → Running. Closing the session gives Ready → Online. A status timeout closes the session; recovery gives Unreachable → Online. Unpair returns any state to Unpaired.</figcaption>
     </figure>
     <div class="table-wrap"><table>
       <thead><tr><th>State</th><th>Meaning</th><th>Calls accepted</th></tr></thead>
       <tbody>
         <tr><td class="pick">Unpaired</td><td>Not linked to a Core. Announced on mDNS with <code>state=unpaired</code>.</td><td><code>POST /pairing</code>, <code>GET /node</code></td></tr>
         <tr><td class="pick">Online</td><td>Paired, sending status, no session open</td><td>Create session, read calls, unpair</td></tr>
-        <tr><td class="pick">Ready</td><td>Session open, nothing running</td><td>Start Capture or Actions, close session</td></tr>
-        <tr><td class="pick">Running</td><td>Capture, Actions or both running</td><td>Start the other function, stop either, close session</td></tr>
+        <tr><td class="pick">Ready</td><td>Session open; Capture is stopped. Capture can be started or restarted.</td><td>Start Capture, close session</td></tr>
+        <tr><td class="pick">Running</td><td>Capture is running</td><td>Stop Capture to return to Ready; close session</td></tr>
+        <tr><td class="pick">Unreachable</td><td>Core has received no status for 15 seconds. The session is closed; when status returns, the Node is Online.</td><td>Pairing remains; open a new session</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -933,7 +936,7 @@ heartbeat  the 5 s timer</pre></div>
         <tr><td class="mono">09:41:10</td><td>Last status arrives</td><td>Running</td></tr>
         <tr><td class="mono">09:41:15, :20</td><td>Two heartbeats missing</td><td>Running</td></tr>
         <tr><td class="mono">09:41:25</td><td>15 s without a status</td><td>Unreachable</td></tr>
-        <tr><td class="mono">09:41:40</td><td>The network is back. The Node's retry gets through with <code>reason: start</code>. <code>pi5la</code> kept recording the whole time.</td><td>Running</td></tr>
+        <tr><td class="mono">09:41:40</td><td>The network is back. The Node has stopped Capture and closed its session. Its retry gets through with <code>reason: start</code>; configuration and start are required again.</td><td>Online</td></tr>
       </tbody>
     </table></div>
   </section>

@@ -5,9 +5,8 @@
  *          for errors.
  * Owner: Full Stack team
  *
- * Start capture needs a session. Until one is configured, the session button
- * is a calm "Configure session" button. Pressing Start without a session only
- * turns that button red, with a short soft glow (again on every press).
+ * Opening a session configures its Nodes in Ready. Start capture is a separate
+ * action; stopping Capture leaves the session open for another start.
  * File > New session opens the same session setup as that button.
  */
 import { useCallback, useEffect, useState } from 'react'
@@ -23,8 +22,10 @@ import './Navbar.css'
 
 export default function Navbar() {
   const { capture, session, sessionTabs } = useAppContext()
-  const { isCapturing, elapsedMs, packetCount, captureError, startCapture, stopCapture, clearPackets } =
-    capture
+  const {
+    isCapturing, elapsedMs, packetCount, captureError,
+    startCapture, stopCapture, closeSession, clearPackets,
+  } = capture
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isOpenSessionShown, setIsOpenSessionShown] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
@@ -69,6 +70,12 @@ export default function Navbar() {
 
   const handleStop = async () => {
     await stopCapture()
+    await session.refresh()
+  }
+
+  const handleCloseSession = async () => {
+    if (!session.current) return
+    await closeSession(session.current.session_id)
     await session.refresh()
   }
 
@@ -129,6 +136,12 @@ export default function Navbar() {
           >
             <StartIcon />
             {isStarting ? 'Starting…' : 'Start capture'}
+          </button>
+        )}
+
+        {session.current && (
+          <button className="btn btn-ghost" onClick={handleCloseSession} disabled={isStarting}>
+            Close session
           </button>
         )}
 

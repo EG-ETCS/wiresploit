@@ -740,11 +740,13 @@ say something new: add a new one that replaces it, and mark the old one
       `NODE_NAME` is a label. `PAIRING_CODE` is in `node.conf` (mode 600);
       the pairing is in `<install_dir>/pairing.json` (mode 600). `unpair.sh`
       deletes it.
-    - Core lost: after 3 failed 5 s heartbeats in a row the agent stops
+    - Core lost: after 3 failed 5 s status sends in a row the agent stops
       Capture and closes the session folder, once, and the state becomes
-      Online. It then looks for Core again and keeps its pairing. A 401 from
-      its own Core means Core forgot it: the agent deletes `pairing.json` and
-      announces again.
+      Online. It then looks for Core again and keeps its pairing. On recovery,
+      Core does not reopen the lost session; the analyst must open a new one.
+      If a recovered report still says Ready or Running, Core closes that
+      session before accepting the Node as Online. A 401 from its own Core
+      means Core forgot it: the agent deletes `pairing.json` and announces again.
     - Core's TXT record also carries `events` (Fluent Bit's port) and the agent
       parses it, but nothing uses it yet: `FLUENT_BIT_URL` is still required
       for forwarding events. Learning it from mDNS is a follow-up.

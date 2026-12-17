@@ -18,14 +18,16 @@ Set up (POST /sessions, the analyst's Confirm)
 Sync (every SESSION_SYNC_S seconds, see run_sync())
     While a session is set up and not yet started, every configured node
     that is not ready for it gets its info: a node that connected after the
-    Confirm, or one that was unreachable or refused. The setup is stored, so
-    this also works after a Core restart. When nodes register with the Core,
-    the Node Router can call sync() to send it at once instead of waiting.
-    While a session is recording, every configured node that is not
-    recording it gets the session info (if it lacks it) and Start: a node
-    that failed at Start, was unreachable, or connected later joins the
-    recording (C-20). A node still recording a session that is not the
-    recording one (it missed its Stop) is stopped. These orders are sent
+    Confirm or refused. The setup is stored, so this also works after a Core
+    restart. When nodes register with the Core, the Node Router can call
+    sync() to send it at once instead of waiting. While Capture is running,
+    any participating Node that misses its heartbeat or Core API probe closes
+    the Core session and stops Capture on every participant. A recovered Node
+    is closed on arrival and returns Online; it can join only a new session. Before Capture
+    starts, the session stays configured and Ready; sync retries setup for
+    Nodes that were unavailable. Otherwise, while recording, a node that
+    failed at Start or connected later can join (C-20). A Node still recording
+    a different session (it missed its Stop) is stopped. Orders are sent
     outside the session lock (a node that does not answer takes
     NODE_TIMEOUT_S), and every order can be repeated (D-33).
 
@@ -225,7 +227,10 @@ class SessionService:
         self._deleting: set[str] = set()
         # In memory only, never stored. Lost on a Core restart, which is safe:
         # Stop then falls back to every configured node.
-        self._recording_nodes: dict[str, list[NodeTarget]] = {}  # session_id -> nodes started
+        self._recording_nodes: dict[str, list[NodeTarget]] = {}  # session_id -> nodes admitted
+        # Remember a heartbeat loss during this session so a racing Start or
+        # sync cannot resume it before the automatic close is saved.
+        self._lost_nodes: dict[str, set[str]] = {}
 
     async def current(self) -> CurrentSession:
         """The session recording (or else the one set up), and every node's state."""
@@ -282,6 +287,11 @@ class SessionService:
                     )
             for record in open_sessions:   # a setup that never started is replaced
                 await self._repository.save(record.model_copy(update={"status": SessionStatus.CANCELLED}))
+                self._recording_nodes.pop(record.session_id, None)
+                self._lost_nodes.pop(record.session_id, None)
+            # A new session is the explicit point where previously lost Nodes
+            # may participate again.
+            self._nodes.take_timed_out_nodes()
             record = await self._create_unique(data)
 
             results = await self._send_pending(record, dut, await self._nodes.configured_nodes())
@@ -314,10 +324,19 @@ class SessionService:
 
             dut = _checked(await self._duts.get(record.dut_id))
             targets = await self._nodes.configured_nodes()
+            statuses = {s.node_id: s for s in await self._nodes.statuses()}
+            self._exclude_lost_nodes(record.session_id, statuses)
+            lost = self._lost_nodes.get(record.session_id, set())
             if not targets:
                 raise Conflict(
                     "No node is connected yet. The session is saved and is sent to each node "
                     "when it connects; start capture once at least one node is ready."
+                )
+            targets = [target for target in targets if target.node_id not in lost]
+            if not targets:
+                raise Conflict(
+                    "No reachable node is ready for this session. Wait for the node to reconnect, "
+                    "then open a new session before starting Capture."
                 )
 
             # A Node whose logic analyzer is missing cannot capture at all, so
@@ -335,6 +354,13 @@ class SessionService:
             # sync; it does not hold the others back (C-20).
             await self._send_pending(record, dut, targets)
             timer.step("send_session")
+            excluded = self._lost_nodes.get(record.session_id, set())
+            targets = [target for target in targets if target.node_id not in excluded]
+            if not targets:
+                raise Conflict(
+                    "Every node became Unreachable before Capture started. Wait for recovery "
+                    "and open a new session."
+                )
             ready = [
                 t for t in targets if self._nodes.is_ready_for(t.node_id, session_id)
             ]
@@ -365,23 +391,30 @@ class SessionService:
                 self._recording.recording_stopped(session_id)
                 raise
             timer.step("save")
-            self._recording_nodes[session_id] = targets
+            # Only Nodes that accepted the session are participants. A
+            # configured but unreachable Node must not stop another Node's
+            # recording merely because it has no heartbeat.
+            self._recording_nodes[session_id] = ready
             return await self._view(running, dut)
 
     async def stop(self, session_id: str) -> StopResult:
+        """Close the session and return its Nodes to Online."""
+        return await self.close_session(session_id)
+
+    async def close_session(self, session_id: str) -> StopResult:
         async with self._lock:
             ended_at = utc_now()
             record = await self._record(session_id)
             if record.status is SessionStatus.STOPPED:
                 return StopResult(session=await self._view(record), nodes=[])
-            if record.status is not SessionStatus.RUNNING:
-                raise Conflict(f"Session {session_id} is not recording")
-
-            # The live timeline takes this session's events a few seconds more
-            # (still in flight through Fluent Bit), then no more.
-            self._recording.recording_stopped(session_id)
-            # After a Core restart the list is gone: stop every configured node.
+            if record.status not in (SessionStatus.CONFIGURED, SessionStatus.RUNNING):
+                raise Conflict(f"Session {session_id} is already closed")
+            if record.status is SessionStatus.RUNNING:
+                # Keep taking events for the normal in-flight grace period.
+                self._recording.recording_stopped(session_id)
             targets = self._recording_nodes.get(session_id) or await self._nodes.configured_nodes()
+            lost = self._lost_nodes.get(session_id, set())
+            targets = [target for target in targets if target.node_id not in lost]
             results = await self._nodes.stop(targets, session_id)
             # event_count stays null until count_stopped_sessions() counts it.
             stopped = record.model_copy(
@@ -389,9 +422,28 @@ class SessionService:
             )
             await self._repository.save(stopped)
             self._recording_nodes.pop(session_id, None)
+            self._lost_nodes.pop(session_id, None)
             return StopResult(
                 session=await self._view(stopped),
                 nodes=[NodeResultOut(**r.to_dict()) for r in results],
+            )
+
+    async def stop_capture(self, session_id: str) -> StopResult:
+        """Stop Capture but leave the Core and Node sessions open in Ready."""
+        async with self._lock:
+            record = await self._record(session_id)
+            if record.status is not SessionStatus.RUNNING:
+                raise Conflict(f"Session {session_id} is not recording")
+            self._recording.recording_stopped(session_id)
+            targets = self._recording_nodes.get(session_id) or await self._nodes.configured_nodes()
+            lost = self._lost_nodes.get(session_id, set())
+            targets = [target for target in targets if target.node_id not in lost]
+            results = await self._nodes.stop(targets, session_id, keep_session=True)
+            ready = record.model_copy(update={"status": SessionStatus.CONFIGURED})
+            await self._repository.save(ready)
+            return StopResult(
+                session=await self._view(ready),
+                nodes=[NodeResultOut(**result.to_dict()) for result in results],
             )
 
     async def sync(self) -> list[NodeResult]:
@@ -402,6 +454,9 @@ class SessionService:
         - set up, not started: send the session to the nodes that lack it;
         - recording: send the session (if missing) and Start to the nodes
           not recording it (C-20);
+        - while recording, a participating node misses its heartbeat or
+          Core-to-Node API probe:
+          close the session and stop/close every node in it;
         - always: stop a node still recording a session that is not the one
           recording now (it missed its Stop).
 
@@ -416,44 +471,140 @@ class SessionService:
         """
         if self._lock.locked():
             return []   # a setup, start or stop is running; try again next time
+
+        # Heartbeats only prove that Node can reach Core. Probe active
+        # participants in the other direction as well, before reconciliation
+        # can mistake a recovered Node for a joinable member of this session.
+        open_snapshot = await self._repository.find_open()
+        running_snapshot = next(
+            (record for record in open_snapshot if record.status is SessionStatus.RUNNING),
+            None,
+        )
+        if running_snapshot is not None:
+            snapshot_targets = await self._nodes.configured_nodes()
+            snapshot_statuses = {
+                status.node_id: status for status in await self._nodes.statuses()
+            }
+            active_ids = {
+                target.node_id
+                for target in self._recording_nodes.get(running_snapshot.session_id, [])
+            }
+            active_ids.update(
+                node_id
+                for node_id, status in snapshot_statuses.items()
+                if _is_recording(status, running_snapshot.session_id)
+            )
+            await self._nodes.probe(
+                [target for target in snapshot_targets if target.node_id in active_ids]
+            )
+            if self._lock.locked():
+                return []   # a user action won the race with the probe
+
+        close_for_unreachable: tuple[str, list[NodeTarget]] | None = None
         async with self._lock:
             open_sessions = await self._repository.find_open()
             running = [r for r in open_sessions if r.status is SessionStatus.RUNNING]
             targets = await self._nodes.configured_nodes()
             statuses = {s.node_id: s for s in await self._nodes.statuses()}
-            recording_id = running[0].session_id if running else None
-            # Nodes recording another session: {session_id: [node, ...]}.
-            strays: dict[str, list[NodeTarget]] = {}
-            for target in targets:
-                status = statuses.get(target.node_id)
-                if (
-                    status is not None
-                    and status.state is NodeState.RECORDING
-                    and status.session_id
-                    and status.session_id != recording_id
-                ):
-                    strays.setdefault(status.session_id, []).append(target)
-            if running:
-                record = running[0]
-                # After a Core restart, tell the live timeline again which
-                # session is recording.
-                if self._recording.recording_session_id != record.session_id:
-                    self._recording.recording_started(record.session_id, record.dut_id)
-                stray_ids = {t.node_id for nodes in strays.values() for t in nodes}
-                missing = [
-                    t
-                    for t in targets
-                    if t.node_id not in stray_ids
-                    and not _is_recording(statuses.get(t.node_id), record.session_id)
-                ]
-                dut = _checked(await self._duts.get(record.dut_id)) if missing else None
-            elif open_sessions and targets:
-                record = open_sessions[0]
-                return await self._send_pending(
-                    record, _checked(await self._duts.get(record.dut_id)), targets
+            # Keep the transition event as well as the current state: a Node
+            # may recover between sync passes, but the session must still end
+            # if it crossed the heartbeat timeout even briefly.
+            timed_out = self._nodes.take_timed_out_nodes()
+            unreachable = timed_out | {
+                node_id for node_id, status in statuses.items()
+                if status.state is NodeState.UNREACHABLE
+            }
+
+            record_to_close = running[0] if running else None
+            active_node_ids: set[str] = set()
+            if record_to_close is not None:
+                members = self._recording_nodes.setdefault(record_to_close.session_id, [])
+                active_node_ids = {node.node_id for node in members}
+                # Rebuild membership after a Core restart from agents that
+                # reported they are actually recording this session.
+                for target in targets:
+                    if (
+                        target.node_id not in active_node_ids
+                        and _is_recording(
+                            statuses.get(target.node_id), record_to_close.session_id
+                        )
+                    ):
+                        members.append(target)
+                        active_node_ids.add(target.node_id)
+            lost_participants = (
+                (unreachable | self._lost_nodes.get(record_to_close.session_id, set()))
+                & active_node_ids
+                if record_to_close is not None else set()
+            )
+            if record_to_close is not None and lost_participants:
+                # If a participating Node drops out, stop the Core timeline
+                # and close the session on every participant. A configured
+                # Node that never joined cannot interrupt this recording.
+                # Send close to the unreachable Node too: it may have come
+                # back between the heartbeat timeout and this sync pass.
+                record = record_to_close
+                # Preserve the loss if saving STOPPED fails; the next sync
+                # must retry closure instead of resuming this session.
+                self._lost_nodes.setdefault(record.session_id, set()).update(
+                    lost_participants
                 )
+                if record.status is SessionStatus.RUNNING:
+                    self._recording.recording_stopped(record.session_id)
+                stopped = record.model_copy(
+                    update={"status": SessionStatus.STOPPED, "ended_at": utc_now()}
+                )
+                await self._repository.save(stopped)
+                close_targets = self._recording_nodes.get(record.session_id) or targets
+                self._recording_nodes.pop(record.session_id, None)
+                self._lost_nodes.pop(record.session_id, None)
+                close_for_unreachable = (record.session_id, close_targets)
             else:
-                record, missing, dut = None, [], None
+                recording_id = running[0].session_id if running else None
+                # Nodes still holding another session: {session_id: [node, ...]}.
+                strays: dict[str, list[NodeTarget]] = {}
+                for target in targets:
+                    status = statuses.get(target.node_id)
+                    if (
+                        status is not None
+                        and status.state in (NodeState.READY, NodeState.RECORDING)
+                        and status.session_id
+                        and status.session_id != recording_id
+                    ):
+                        strays.setdefault(status.session_id, []).append(target)
+
+                if running:
+                    record = running[0]
+                    self._exclude_lost_nodes(record.session_id, statuses)
+                    # After a Core restart, tell the live timeline again which
+                    # session is recording.
+                    if self._recording.recording_session_id != record.session_id:
+                        self._recording.recording_started(record.session_id, record.dut_id)
+                    stray_ids = {t.node_id for nodes in strays.values() for t in nodes}
+                    missing = [
+                        t
+                        for t in targets
+                        if t.node_id not in stray_ids
+                        and t.node_id not in self._lost_nodes.get(record.session_id, set())
+                        and not _is_recording(statuses.get(t.node_id), record.session_id)
+                    ]
+                    dut = _checked(await self._duts.get(record.dut_id)) if missing else None
+                elif open_sessions and targets:
+                    record = open_sessions[0]
+                    # No Capture is active yet, so keep this prepared session
+                    # open and let unavailable Nodes join when they recover.
+                    self._lost_nodes.pop(record.session_id, None)
+                    return await self._send_pending(
+                        record,
+                        _checked(await self._duts.get(record.dut_id)),
+                        targets,
+                        exclude_lost=False,
+                    )
+                else:
+                    record, missing, dut = None, [], None
+
+        if close_for_unreachable:
+            session_id, close_targets = close_for_unreachable
+            return await self._nodes.stop(close_targets, session_id)
 
         # Outside the lock: a node that does not answer must not hold up the
         # analyst's Start or Stop.
@@ -474,7 +625,12 @@ class SessionService:
         """
         session_id = record.session_id
         results = await self._send_pending(record, dut, nodes)
-        ready = [t for t in nodes if self._nodes.is_ready_for(t.node_id, session_id)]
+        excluded = self._lost_nodes.get(session_id, set())
+        ready = [
+            target for target in nodes
+            if target.node_id not in excluded
+            and self._nodes.is_ready_for(target.node_id, session_id)
+        ]
         started = await self._nodes.start(ready, session_id) if ready else []
         results += started
         joined = _ok_targets(ready, started)
@@ -801,6 +957,7 @@ class SessionService:
             deleted = await self._events.delete_for_session(session_id)
             await self._repository.delete(session_id)
             self._recording_nodes.pop(session_id, None)
+            self._lost_nodes.pop(session_id, None)
             return DeleteResult(session_id=session_id, deleted_events=deleted)
         finally:
             self._deleting.discard(session_id)
@@ -834,14 +991,34 @@ class SessionService:
         )
 
     async def _send_pending(
-        self, record: SessionRecord, dut: Dut, targets: list[NodeTarget]
+        self,
+        record: SessionRecord,
+        dut: Dut,
+        targets: list[NodeTarget],
+        exclude_lost: bool = True,
     ) -> list[NodeResult]:
         """Send JSON 2 to the nodes not ready for this session yet. Nodes that
         fail are marked error, so they are sent it again next time."""
-        pending = [t for t in targets if not self._nodes.is_ready_for(t.node_id, record.session_id)]
+        statuses = {s.node_id: s for s in await self._nodes.statuses()}
+        if exclude_lost:
+            self._exclude_lost_nodes(record.session_id, statuses)
+        excluded = self._lost_nodes.get(record.session_id, set()) if exclude_lost else set()
+        pending = [
+            t for t in targets
+            if t.node_id not in excluded
+            and not self._nodes.is_ready_for(t.node_id, record.session_id)
+        ]
         if not pending:
             return []
         return await self._nodes.send_session(pending, _node_info(record, dut))
+
+    def _exclude_lost_nodes(self, session_id: str, statuses: dict[str, NodeStatus]) -> None:
+        lost = self._lost_nodes.setdefault(session_id, set())
+        lost.update(self._nodes.take_timed_out_nodes())
+        lost.update(
+            node_id for node_id, status in statuses.items()
+            if status.state is NodeState.UNREACHABLE
+        )
 
 
 def encode_cursor(position: list) -> str:

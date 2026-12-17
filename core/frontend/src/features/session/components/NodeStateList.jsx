@@ -10,6 +10,7 @@ const STATES = {
   sending: { label: 'Sending…', badge: 'is-pending' },
   ready: { label: 'Ready', badge: 'is-ok' },
   recording: { label: 'Recording', badge: 'is-running' },
+  unreachable: { label: 'Unreachable', badge: 'is-err' },
   error: { label: 'Error', badge: 'is-err' },
 }
 
@@ -23,8 +24,8 @@ export default function NodeStateList({ nodes, isSending = false }) {
   if (nodes.length === 0) {
     return (
       <div className="hint node-states-empty">
-        No node is connected yet. That is fine: the session is saved, and each node gets it
-        automatically when it connects. Capture can start once at least one node is ready.
+        No node is connected yet. The session can be opened now; a node that misses its
+        heartbeat must reconnect before it can join a newly opened session.
       </div>
     )
   }
@@ -46,8 +47,9 @@ export default function NodeStateList({ nodes, isSending = false }) {
         })}
       </ul>
       <div className="hint">
-        Nodes that connect later get this session automatically. States come from the Core&apos;s
-        commands; nodes do not report their own status yet.
+        Ready means the session is open and Capture is stopped. Stopping Capture returns the
+        Node to Ready; closing the session returns it to Online. An Unreachable Node must join
+        a new session after it reconnects.
       </div>
     </div>
   )
@@ -59,6 +61,10 @@ export function summarizeNodes(nodes, isCapturing) {
   const goal = isCapturing ? 'recording' : 'ready'
   const done = nodes.filter((node) => node.state === goal).length
   const errors = nodes.filter((node) => node.state === 'error').length
+  const unreachable = nodes.filter((node) => node.state === 'unreachable').length
+  if (unreachable > 0) {
+    return { text: `${unreachable} node${unreachable === 1 ? '' : 's'} unreachable`, hasError: true }
+  }
   if (errors > 0) return { text: `${errors} node error${errors === 1 ? '' : 's'}`, hasError: true }
   return { text: `${done}/${nodes.length} ${goal}`, hasError: false }
 }

@@ -266,7 +266,24 @@ async def start_session(session_id: ResourceId, service: SessionService = Depend
 
 @sessions.post("/{session_id}/stop", response_model=StopResult)
 async def stop_session(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+    """Close a session and return its Nodes to Online."""
     return await service.stop(session_id)
+
+
+@sessions.post("/{session_id}/capture/stop", response_model=StopResult)
+async def stop_capture(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
+    """Stop Capture while keeping the session open and Nodes Ready."""
+    return await service.stop_capture(session_id)
+
+
+@sessions.post("/{session_id}/close", response_model=StopResult)
+async def close_session(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
+    """Stop Capture if needed and close the session on every participating Node."""
+    return await service.close_session(session_id)
 
 
 # The module's one router, like live_timeline's: main.py includes only this.

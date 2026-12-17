@@ -69,7 +69,7 @@ export const createDut = (dut) => request('POST', '/duts', dut)
 
 /**
  * @returns {Promise<{session: object|null,
- *   nodes: {node_id: string, state: 'online'|'ready'|'recording'|'error', session_id: string|null, error: string|null}[]}>}
+ *   nodes: {node_id: string, state: 'online'|'ready'|'recording'|'unreachable'|'error', session_id: string|null, error: string|null}[]}>}
  */
 export const readCurrentSession = () => request('GET', '/sessions/current')
 
@@ -84,9 +84,13 @@ export const createSession = (session) => request('POST', '/sessions', session)
 export const startSession = (sessionId) =>
   request('POST', `/sessions/${encodeURIComponent(sessionId)}/start`)
 
-/** @returns {Promise<{session: object, nodes: {node_id: string, ok: boolean, error: string|null}[]}>} */
+/** Stop Capture but leave the Node session open in Ready. */
 export const stopSession = (sessionId) =>
-  request('POST', `/sessions/${encodeURIComponent(sessionId)}/stop`)
+  request('POST', `/sessions/${encodeURIComponent(sessionId)}/capture/stop`)
+
+/** Stop Capture and close the Node session, returning it to Online. */
+export const closeSession = (sessionId) =>
+  request('POST', `/sessions/${encodeURIComponent(sessionId)}/close`)
 
 // --- Stored sessions (File > Open session) ---------------------------------
 
