@@ -72,6 +72,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 24
+      # Elasticsearch can take several minutes to boot on a busy laptop. Checks
+      # that fail in this window do not count, so the Backend and the frontend
+      # wait for it instead of giving up after 2 minutes.
+      start_period: 5m
     restart: unless-stopped
 
 volumes:
