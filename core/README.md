@@ -45,11 +45,11 @@ blocked, set `CORE_URL=http://<core-host>:8000` in the Node's `node.conf`. A Nod
 set up by hand with `NODE_TOKEN` still works (D-37).
 
 Core keeps its `core_id` and the paired Nodes in `WIRESPLOIT_DATA_DIR`
-(default `/data`, the `core-data` volume in Docker). In `compose.yaml` the
-Backend runs with `network_mode: host`, so its mDNS announcement reaches the
-lab network; nginx and Fluent Bit reach it through `host.docker.internal`, and
-it reaches Elasticsearch on `127.0.0.1:9200`. See `core/AGENTS.md`, "Docker and
-mDNS". `WIRESPLOIT_MDNS=off` turns advertising off.
+(default `/data`, the `core-data` volume in Docker). Start it with
+`docker compose up -d --build`. The default stack uses the Compose network and
+publishes the API and event-ingest ports for Nodes; mDNS is off, so configure
+each Node with `CORE_URL=http://<core-host>:8000`. Open `http://localhost:8080`.
+See `core/AGENTS.md`, "Docker and mDNS".
 
 Settings in `backend/.env` (copy `backend/.env.example`):
 
