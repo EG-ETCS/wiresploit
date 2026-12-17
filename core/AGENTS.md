@@ -105,8 +105,15 @@ token in `/data/paired_nodes.json`: only in `.env`, `/data` or the environment.
 **Docker and mDNS.** The default `compose.yaml` uses the private Compose
 network for the UI, Backend, Fluent Bit and Elasticsearch. Core's API and event
 ingest ports are published on the host so configured Nodes can reach them.
-mDNS is off; set `CORE_URL` on each Node. The named `core-data` volume keeps
-`core_id` and pairings across rebuilds.
+The container's own mDNS is off, because its packets cannot leave the
+Compose network. To let Nodes find Core by mDNS anyway, run
+`core/backend/tools/advertise_core.sh` once while the stack is up: it reads
+`core_id` from the Backend and writes an avahi service file on the host
+(`/etc/avahi/services/wiresploit-core.service`, needs sudo), so the PC's
+avahi-daemon announces `_wiresploit-core._tcp` with the PC's own address.
+`--remove` stops it. Without it, set `CORE_URL` on each Node. The named
+`core-data` volume keeps `core_id` and pairings across rebuilds, so the
+service file stays valid.
 
 ## Critical constraints
 

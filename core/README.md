@@ -47,8 +47,10 @@ set up by hand with `NODE_TOKEN` still works (D-37).
 Core keeps its `core_id` and the paired Nodes in `WIRESPLOIT_DATA_DIR`
 (default `/data`, the `core-data` volume in Docker). Start it with
 `docker compose up -d --build`. The default stack uses the Compose network and
-publishes the API and event-ingest ports for Nodes; mDNS is off, so configure
-each Node with `CORE_URL=http://<core-host>:8000`. Open `http://localhost:8080`.
+publishes the API and event-ingest ports for Nodes. For Nodes to find Core by
+mDNS, run `core/backend/tools/advertise_core.sh` once after the first start
+(it asks for sudo); otherwise configure each Node with
+`CORE_URL=http://<core-host>:8000`. Open `http://localhost:8080`.
 See `core/AGENTS.md`, "Docker and mDNS".
 
 Settings in `backend/.env` (copy `backend/.env.example`):
