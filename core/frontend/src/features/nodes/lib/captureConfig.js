@@ -11,7 +11,14 @@
  * the same as Core's app/models/capture.py and the agent's capture_plan.py,
  * so the analyst sees a mistake before saving. Prototype:
  * docs/proposals/node-channel-config/.
+ *
+ * Protocols, wire types and options come from the Node's decoder catalog: the
+ * decoders its sigrok has, reported as the `sigrok` capability (D-40). A
+ * protocol is a sigrok decoder id or raw; options use sigrok's option ids.
+ * Until a Node reports its catalog, the built-in UART, SPI and I2C are used.
  */
+
+import { BUILTIN_DECODERS } from './decodersBuiltin.js'
 
 export const BASE_GPIO = 2
 export const CHANNEL_COUNT = 8
@@ -33,43 +40,129 @@ export const WIRE_COLORS = [
   { name: 'violet', color: '#a575f0' },
 ]
 
-/** The channel types each protocol has; the first is the default. */
-export const TYPES = {
-  uart: ['rx', 'tx'],
-  spi: ['clk', 'mosi', 'miso', 'cs'],
-  i2c: ['scl', 'sda'],
-  raw: ['level'],
+export const RAW = 'raw'
+const RAW_DECODER = { id: RAW, name: 'Raw', long_name: 'Not decoded', channels: [{ id: 'level', name: 'Level', desc: 'Any line', required: false }], options: [] }
+/** Options sr2es sets itself; the analyst does not choose them. */
+const FIXED_OPTIONS = new Set(['format'])
+/** Decoders listed first in the protocol menu, when the Node has them. */
+export const COMMON_DECODERS = ['uart', 'spi', 'i2c', 'can', 'onewire_link', 'jtag', 'swd', 'lin', 'dmx512']
+/** Decoders sr2es turns into detailed events; others give generic ones. */
+export const DETAILED_DECODERS = new Set(['uart', 'spi', 'i2c'])
+
+function catalogFrom(decoders, info) {
+  const byId = new Map(decoders.filter((decoder) => decoder && decoder.id).map((decoder) => [decoder.id, decoder]))
+  return { ...info, byId }
 }
-const REQUIRED = { uart: ['rx'], spi: ['clk'], i2c: ['scl', 'sda'], raw: [] }
-export const PROTOCOL_LABELS = { uart: 'UART', spi: 'SPI', i2c: 'I2C', raw: 'Raw' }
+
+/** The catalog used while a Node's own is unknown. */
+export const BUILTIN_CATALOG = catalogFrom(BUILTIN_DECODERS, { source: 'builtin', reported: false })
+
+/**
+ * The decoders a Node offers, from its `sigrok` capability record.
+ * @returns {{source: string, reported: boolean, version?: string, reason?: string, byId: Map<string, object>}}
+ */
+export function decoderCatalog(capabilities) {
+  const record = Array.isArray(capabilities) ? capabilities.find((entry) => entry.id === 'sigrok') : null
+  const decoders = record?.detail?.decoders
+  if (!Array.isArray(decoders) || decoders.length === 0) return BUILTIN_CATALOG
+  return catalogFrom(decoders, {
+    source: record.detail.source ?? 'sigrok-cli',
+    reported: true,
+    version: record.detail.sigrok_cli ?? undefined,
+    reason: record.detail.reason ?? undefined,
+  })
+}
+
+/** The decoder description of a protocol; raw included; null when the Node lacks it. */
+export function decoderOf(catalog, protocol) {
+  if (protocol === RAW) return RAW_DECODER
+  return catalog.byId.get(protocol) ?? null
+}
+
+/** A protocol's name for menus and cards. */
+export function protocolLabel(catalog, protocol) {
+  const decoder = decoderOf(catalog, protocol)
+  return decoder ? decoder.name || protocol : protocol
+}
+
+/**
+ * The protocol menu: common decoders first, then all others by name, then Raw.
+ * `filter` matches id, name or long name; the current protocol always stays.
+ * @returns {{common: object[], others: object[], raw: boolean}}
+ */
+export function protocolMenu(catalog, filter = '', keep = []) {
+  const query = filter.trim().toLowerCase()
+  const matches = (decoder) => !query || keep.includes(decoder.id)
+    || [decoder.id, decoder.name, decoder.long_name].some((text) => (text ?? '').toLowerCase().includes(query))
+  const all = [...catalog.byId.values()].filter(matches)
+  const common = COMMON_DECODERS.map((id) => all.find((decoder) => decoder.id === id)).filter(Boolean)
+  const others = all.filter((decoder) => !COMMON_DECODERS.includes(decoder.id))
+    .sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id))
+  return { common, others, raw: !query || 'raw'.includes(query) || keep.includes(RAW) }
+}
+
+/** The wire types (sigrok channel ids) of a protocol; the first is the default. */
+export function typesOf(catalog, protocol) {
+  const decoder = decoderOf(catalog, protocol)
+  return decoder ? decoder.channels.map((channel) => channel.id) : []
+}
+
+/** The wire types a bus of this protocol cannot do without. */
+export function requiredOf(catalog, protocol) {
+  const decoder = decoderOf(catalog, protocol)
+  return decoder ? decoder.channels.filter((channel) => channel.required).map((channel) => channel.id) : []
+}
+
+/** The options the analyst sets for a protocol: [{id, desc, default, values}]. */
+export function optionFields(catalog, protocol) {
+  const decoder = decoderOf(catalog, protocol)
+  return decoder ? decoder.options.filter((option) => !FIXED_OPTIONS.has(option.id)) : []
+}
+
+/** A protocol's options with their defaults. */
+export function defaultOptions(catalog, protocol) {
+  return Object.fromEntries(optionFields(catalog, protocol)
+    .filter((option) => option.default !== null && option.default !== undefined)
+    .map((option) => [option.id, option.default]))
+}
+
+/**
+ * Options saved before D-40 under sigrok's names, as Core and the agent do:
+ * uart baud -> baudrate, stop_bits 2 -> 1.0; spi mode -> cpol and cpha,
+ * bit_order -> bitorder, `_` -> `-`; i2c address_bits dropped.
+ */
+export function legacyOptions(protocol, options) {
+  const out = { ...(options ?? {}) }
+  if (protocol === 'uart') {
+    if ('baud' in out) { out.baudrate = out.baud; delete out.baud }
+    if (out.stop_bits === 2) out.stop_bits = 1.0
+  } else if (protocol === 'spi') {
+    if ('mode' in out) { out.cpol = Number(out.mode) >> 1; out.cpha = Number(out.mode) & 1; delete out.mode }
+    if ('bit_order' in out) { out.bitorder = out.bit_order; delete out.bit_order }
+    for (const key of ['bitorder', 'cs_polarity']) if (typeof out[key] === 'string') out[key] = out[key].replaceAll('_', '-')
+  } else if (protocol === 'i2c') {
+    delete out.address_bits
+  }
+  return out
+}
+
+/** A value typed or picked for an option, with the type of its default. */
+export function optionValue(option, text) {
+  if (typeof option.default === 'number') {
+    const number = Number(text)
+    return Number.isFinite(number) && String(text).trim() !== '' ? number : text
+  }
+  return text
+}
 
 /** Rates PIO can make cleanly: 200 MHz divided by a whole number (D-05), in MSa/s. */
 export const CLEAN_RATES_MSA = [1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200]
 /** Sustained limit per recorded channel count: 50 MB/s of packed samples (D-05). */
 export const MAX_RATE_MSA = { 1: 200, 2: 200, 4: 100, 8: 50 }
 
-export const DEFAULT_OPTIONS = {
-  uart: { baud: 115200, data_bits: 8, parity: 'none', stop_bits: 1 },
-  spi: { mode: 0, bit_order: 'msb_first', cs_polarity: 'active_low' },
-  i2c: { address_bits: 7 },
-  raw: {},
-}
-
-/** The settings shown for each protocol's bus: [key, label, choices]. */
-export const OPTION_FIELDS = {
-  uart: [
-    ['baud', 'Baud rate', [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]],
-    ['data_bits', 'Data bits', [5, 6, 7, 8]],
-    ['parity', 'Parity', ['none', 'even', 'odd']],
-    ['stop_bits', 'Stop bits', [1, 2]],
-  ],
-  spi: [
-    ['mode', 'SPI mode', [0, 1, 2, 3]],
-    ['bit_order', 'Bit order', ['msb_first', 'lsb_first']],
-    ['cs_polarity', 'Chip select', ['active_low', 'active_high']],
-  ],
-  i2c: [['address_bits', 'Address bits', [7, 10]]],
-  raw: [],
+/** Common values offered beside free options (the field still takes any value). */
+export const OPTION_SUGGESTIONS = {
+  baudrate: [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600],
 }
 
 const NAME_RE = /^[A-Za-z0-9._-]{1,32}$/
@@ -85,7 +178,7 @@ export function defaultCapture() {
   return {
     rateMSa: 4, gap: '100ms', pre: '10ms', post: '50ms',
     channels,
-    options: { uart0: { ...DEFAULT_OPTIONS.uart } },
+    options: { uart0: defaultOptions(BUILTIN_CATALOG, 'uart') },
   }
 }
 
@@ -130,7 +223,7 @@ export function allowedRates(width) {
  * Group the channels that are on into buses.
  * @returns {{name: string, protocol: string, wires: Record<string, number>, problems: string[]}[]}
  */
-export function groupBuses(capture) {
+export function groupBuses(capture, catalog = BUILTIN_CATALOG) {
   const buses = new Map()
   for (const entry of capture.channels) {
     if (!entry.on) continue
@@ -141,7 +234,7 @@ export function groupBuses(capture) {
     if (!name) bus.problems.push(`Give ch${entry.channel} a bus name.`)
     else if (!NAME_RE.test(name)) bus.problems.push(`Bus name ${name} may use only letters, digits, . _ and -.`)
     if (bus.protocol !== entry.protocol) {
-      bus.problems.push(`ch${entry.channel} is ${PROTOCOL_LABELS[entry.protocol]}, but bus ${name} is ${PROTOCOL_LABELS[bus.protocol]}.`)
+      bus.problems.push(`ch${entry.channel} is ${protocolLabel(catalog, entry.protocol)}, but bus ${name} is ${protocolLabel(catalog, bus.protocol)}.`)
     } else if (bus.wires[entry.type] !== undefined) {
       bus.problems.push(`ch${bus.wires[entry.type]} and ch${entry.channel} are both ${entry.type}.`)
     } else {
@@ -149,11 +242,12 @@ export function groupBuses(capture) {
     }
   }
   for (const bus of buses.values()) {
-    for (const wire of REQUIRED[bus.protocol]) {
-      if (bus.wires[wire] === undefined) bus.problems.push(`Needs a ${wire} channel.`)
-    }
-    if (bus.protocol === 'spi' && bus.wires.mosi === undefined && bus.wires.miso === undefined) {
-      bus.problems.push('Needs a mosi or miso channel.')
+    if (!decoderOf(catalog, bus.protocol)) {
+      bus.problems.push(`This Node's sigrok has no ${bus.protocol} decoder.`)
+    } else {
+      for (const wire of requiredOf(catalog, bus.protocol)) {
+        if (bus.wires[wire] === undefined) bus.problems.push(`Needs a ${wire} channel.`)
+      }
     }
     bus.problems = [...new Set(bus.problems)]
   }
@@ -168,7 +262,7 @@ export function groupBuses(capture) {
  * then on ch3 gives one bus, spi0, with clk = ch2 and mosi = ch3.
  * @returns {{bus: string, type: string}}
  */
-export function placeChannel(capture, channel, protocol) {
+export function placeChannel(capture, channel, protocol, catalog = BUILTIN_CATALOG) {
   const others = capture.channels.filter((entry) => entry.on && entry.channel !== channel)
   const buses = new Map()
   for (const entry of others) {
@@ -179,16 +273,17 @@ export function placeChannel(capture, channel, protocol) {
   }
   for (const [name, bus] of buses) {
     if (bus.protocol !== protocol) continue
-    const free = TYPES[protocol].find((type) => !bus.types.has(type))
+    const free = typesOf(catalog, protocol).find((type) => !bus.types.has(type))
     if (free) return { bus: name, type: free }
   }
   let index = 0
-  while (buses.has(`${protocol}${index}`)) index += 1
-  return { bus: `${protocol}${index}`, type: TYPES[protocol][0] }
+  const stem = protocol.split('_')[0]
+  while (buses.has(`${stem}${index}`)) index += 1
+  return { bus: `${stem}${index}`, type: typesOf(catalog, protocol)[0] ?? '' }
 }
 
 /** @returns {string[]} Every problem that stops this capture from being saved. */
-export function captureProblems(capture) {
+export function captureProblems(capture, catalog = BUILTIN_CATALOG) {
   const problems = []
   const on = capture.channels.filter((entry) => entry.on)
   if (!on.length) problems.push('Turn on at least one channel.')
@@ -200,22 +295,36 @@ export function captureProblems(capture) {
   if (width && !allowedRates(width).includes(capture.rateMSa)) {
     problems.push(`${capture.rateMSa} MSa/s is not allowed with ${width} recorded channels.`)
   }
-  for (const bus of groupBuses(capture)) problems.push(...bus.problems)
+  for (const entry of on) {
+    const types = typesOf(catalog, entry.protocol)
+    if (types.length && !types.includes(entry.type)) problems.push(`ch${entry.channel}'s type must be one of ${types.join(', ')}.`)
+  }
+  for (const bus of groupBuses(capture, catalog)) {
+    problems.push(...bus.problems)
+    const options = busOptions(capture, bus, catalog)
+    for (const option of optionFields(catalog, bus.protocol)) {
+      const value = options[option.id]
+      if (value === undefined) continue
+      if (option.values && !option.values.includes(value)) problems.push(`${bus.name}: ${option.desc} must be one of ${option.values.join(', ')}.`)
+      else if (typeof option.default === 'number' && typeof value !== 'number') problems.push(`${bus.name}: ${option.desc} must be a number.`)
+    }
+  }
   return problems
 }
 
-/** The settings of a bus, filled in with its protocol's defaults. */
-export function busOptions(capture, bus) {
-  const saved = capture.options[bus.name]
-  const defaults = DEFAULT_OPTIONS[bus.protocol]
-  const keys = Object.keys(defaults)
-  const fits = saved && Object.keys(saved).every((key) => keys.includes(key))
-  return { ...defaults, ...(fits ? saved : {}) }
+/** The settings of a bus: its saved ones that its decoder has, over the decoder's defaults. */
+export function busOptions(capture, bus, catalog = BUILTIN_CATALOG) {
+  const fields = optionFields(catalog, bus.protocol)
+  const keys = new Set(fields.map((option) => option.id))
+  const saved = legacyOptions(bus.protocol, capture.options[bus.name])
+  const kept = Object.fromEntries(Object.entries(saved).filter(([key]) => keys.has(key)))
+  if (!decoderOf(catalog, bus.protocol)) return saved
+  return { ...defaultOptions(catalog, bus.protocol), ...kept }
 }
 
 /** The per-Node JSON for the Core API and the Node agent. */
-export function toApiCapture(capture) {
-  const buses = groupBuses(capture).filter((bus) => bus.name)
+export function toApiCapture(capture, catalog = BUILTIN_CATALOG) {
+  const buses = groupBuses(capture, catalog).filter((bus) => bus.name)
   return {
     rate: `${capture.rateMSa}M`,
     gap: capture.gap,
@@ -229,7 +338,7 @@ export function toApiCapture(capture) {
       bus_name: entry.bus.trim(),
     })),
     buses: buses.map((bus) => ({
-      bus_name: bus.name, protocol: bus.protocol, wires: bus.wires, options: busOptions(capture, bus),
+      bus_name: bus.name, protocol: bus.protocol, wires: bus.wires, options: busOptions(capture, bus, catalog),
     })),
   }
 }
@@ -254,6 +363,6 @@ export function fromApiCapture(api) {
     pre: api.pre ?? '10ms',
     post: api.post ?? '50ms',
     channels,
-    options: Object.fromEntries((api.buses ?? []).map((bus) => [bus.bus_name, { ...bus.options }])),
+    options: Object.fromEntries((api.buses ?? []).map((bus) => [bus.bus_name, legacyOptions(bus.protocol, bus.options)])),
   }
 }

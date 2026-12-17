@@ -4,7 +4,7 @@
  *          reports it can capture from, grouped by kind, read only.
  * Owner: Full Stack team
  */
-import { EMPTY_MESSAGE, UNKNOWN_MESSAGE, capabilityStatus, groupCapabilities } from '../lib/capabilities.js'
+import { EMPTY_MESSAGE, UNKNOWN_MESSAGE, capabilityDetail, capabilityStatus, groupCapabilities } from '../lib/capabilities.js'
 
 /**
  * @param {object} props
@@ -22,14 +22,14 @@ export default function CapabilitiesTab({ node }) {
           <ul className="cap-list">
             {group.items.map((item) => {
               const status = capabilityStatus(item)
-              const secondary = item.detail?.usb_id || item.detail?.driver
+              const secondary = capabilityDetail(item)
               return (
                 <li key={item.id} className="cap-row">
                   <span className="cap-main">
                     <span className="cap-name">{item.name}</span>
                     {(secondary || item.detail?.uplink) && (
                       <span className="cap-sub">
-                        {secondary && <span className="mono">{secondary}</span>}
+                        {secondary && <span className={item.kind === 'decoders' ? undefined : 'mono'}>{secondary}</span>}
                         {item.detail?.uplink && <span className="cap-tag">Uplink to Core</span>}
                       </span>
                     )}
