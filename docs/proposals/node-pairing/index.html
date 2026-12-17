@@ -537,10 +537,13 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
     <div class="table-wrap"><table>
       <thead><tr><th>Case</th><th>What to do</th></tr></thead>
       <tbody>
-        <tr><td class="pick">Core in Docker on Linux (chosen)</td><td>Run <code>core/backend/tools/advertise_core.sh</code> once on the PC. It reads <code>core_id</code> from the running Backend and writes <code>/etc/avahi/services/wiresploit-core.service</code>; the PC's avahi then announces Core with its own address. It survives restarts, rebuilds and reboots; run it again only after the <code>core-data</code> volume is deleted. <code>--remove</code> stops it.</td></tr>
-        <tr><td class="pick">Core in Docker on a Mac</td><td>macOS has Bonjour instead of avahi: run <code>dns-sd -R "Wiresploit Core" _wiresploit-core._tcp local 8000 core_id=&lt;core_id&gt; api=v1 events=9880</code> and leave that terminal open while Core runs. Allow Docker through the macOS firewall, so Nodes reach ports 8000 and 9880.</td></tr>
+        <tr><td class="pick">Core in Docker, any OS (chosen)</td><td>Run <code>python core/backend/tools/advertise_core.py</code> once on the PC while the stack is up. It reads <code>core_id</code> from the running Backend and has the PC announce Core with its own address. It survives restarts, rebuilds and reboots; run it again only after the <code>core-data</code> volume is deleted. <code>--remove</code> stops it, <code>--status</code> checks it. <code>advertise_core.sh</code> still works and calls it.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;on Linux</td><td>Writes <code>/etc/avahi/services/wiresploit-core.service</code> for the PC's avahi-daemon. Needs avahi and sudo.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;on a Mac</td><td>Writes a launchd agent (<code>~/Library/LaunchAgents/org.wiresploit.core-advertiser.plist</code>) that runs the built-in <code>dns-sd -R</code> at every login. No sudo. Allow Docker through the macOS firewall, so Nodes reach ports 8000 and 9880.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;on Windows</td><td>Windows has no command to register a service, so the script advertises itself with Python zeroconf (<code>pip install zeroconf ifaddr</code>). It adds a Startup-folder entry that runs it windowless at every login and starts it now. No administrator rights. Allow Python on private networks (UDP 5353) and Docker on 8000 and 9880.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;anything else</td><td><code>advertise_core.py --run</code> advertises from that terminal with zeroconf until Ctrl+C.</td></tr>
         <tr><td class="pick">Host networking</td><td>Tried and dropped: with <code>network_mode: host</code>, nginx and Fluent Bit can no longer reach the Backend by its service name, and it works on Linux only.</td></tr>
-        <tr><td class="pick">WSL2</td><td>Multicast fails under the default NAT mode. Set <code>networkingMode=mirrored</code> in <code>.wslconfig</code>.</td></tr>
+        <tr><td class="pick">WSL2</td><td>With Docker Desktop, run the script on Windows, not inside WSL. For Core run inside WSL itself, multicast fails under the default NAT mode: Set <code>networkingMode=mirrored</code> in <code>.wslconfig</code>.</td></tr>
         <tr><td class="pick">University or office Wi-Fi</td><td>Often blocks multicast or isolates clients. Use the lab's own router or switch, or <code>CORE_URL</code>.</td></tr>
       </tbody>
     </table></div>
@@ -606,7 +609,7 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
         <tr><td class="pick">Core lost</td><td>Stop the capture, close the session, look for Core</td><td><span class="tag yes">Decided</span></td></tr>
         <tr><td class="pick">LED</td><td>Colour from an 8-colour palette at pairing; reuse the longest-offline Node's colour</td><td><span class="tag yes">Decided</span></td></tr>
         <tr><td class="pick">Encryption</td><td>None; plain HTTP accepted</td><td><span class="tag yes">Decided</span></td></tr>
-        <tr><td class="pick">Advertising in Docker</td><td>The PC's avahi (<code>advertise_core.sh</code>), or <code>dns-sd</code> on a Mac; the container's own mDNS stays off</td><td><span class="tag yes">Built</span></td></tr>
+        <tr><td class="pick">Advertising in Docker</td><td>The PC announces Core through <code>advertise_core.py</code>: avahi on Linux, <code>dns-sd</code> on a Mac, zeroconf on Windows; the container's own mDNS stays off</td><td><span class="tag yes">Built</span></td></tr>
         <tr><td class="pick">Where events go</td><td>The paired Core's Fluent Bit, found by mDNS; <code>FLUENT_BIT_URL</code> only to override</td><td><span class="tag yes">Built</span></td></tr>
         <tr><td class="pick">LED pins</td><td>GPIO 13, 19, 26 (red, green, blue)</td><td><span class="tag yes">Built</span></td></tr>
       </tbody>
@@ -636,8 +639,9 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
   /data/core_id. Nodes that announce appear under "Not paired" for 30 s.
   Pairing makes one token and one LED colour per Node and keeps them in
   /data/paired_nodes.json, not in the shared Elasticsearch. In Docker the
-  Backend stays on the Compose network with its own mDNS off; the PC's
-  avahi announces Core (tools/advertise_core.sh), dns-sd on a Mac.
+  Backend stays on the Compose network with its own mDNS off; the PC
+  announces Core (tools/advertise_core.py): avahi on Linux, dns-sd on a
+  Mac, zeroconf on Windows.
 - A status with an unknown or wrong token gets 401, which unpairs the Node.</pre>
   </section>
 
@@ -649,7 +653,7 @@ TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
     <div class="table-wrap"><table>
       <thead><tr><th>Side</th><th>Parts</th></tr></thead>
       <tbody>
-        <tr><td class="k">Core Backend</td><td>Identity, mDNS advertiser and <code>advertise_core.sh</code>, pairing store and colours, announce and status routes, pair, identify and forget routes</td></tr>
+        <tr><td class="k">Core Backend</td><td>Identity, mDNS advertiser and <code>advertise_core.py</code>, pairing store and colours, announce and status routes, pair, identify and forget routes</td></tr>
         <tr><td class="k">Web application</td><td>"Not paired" group, Pair dialog, Identify, Forget Node, colour dot</td></tr>
         <tr><td class="k">Node agent</td><td>Identity and pairing code, Core finder, pairing routes, status reporter, LED, events to the paired Core</td></tr>
         <tr><td class="k">Docs</td><td>D-39, C-24, both <code>AGENTS.md</code> files, Docker and mDNS</td></tr>

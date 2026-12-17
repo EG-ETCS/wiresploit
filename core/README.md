@@ -48,8 +48,8 @@ Core keeps its `core_id` and the paired Nodes in `WIRESPLOIT_DATA_DIR`
 (default `/data`, the `core-data` volume in Docker). Start it with
 `docker compose up -d --build`. The default stack uses the Compose network and
 publishes the API and event-ingest ports for Nodes. For Nodes to find Core by
-mDNS, run `core/backend/tools/advertise_core.sh` once after the first start
-(it asks for sudo); otherwise configure each Node with
+mDNS, run `python core/backend/tools/advertise_core.py` once after the first
+start, on Linux, macOS or Windows; otherwise configure each Node with
 `CORE_URL=http://<core-host>:8000`. Open `http://localhost:8080`.
 See `core/AGENTS.md`, "Docker and mDNS".
 
