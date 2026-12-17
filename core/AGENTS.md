@@ -107,11 +107,15 @@ network for the UI, Backend, Fluent Bit and Elasticsearch. Core's API and event
 ingest ports are published on the host so configured Nodes can reach them.
 The container's own mDNS is off, because its packets cannot leave the
 Compose network. To let Nodes find Core by mDNS anyway, run
-`core/backend/tools/advertise_core.sh` once while the stack is up: it reads
-`core_id` from the Backend and writes an avahi service file on the host
-(`/etc/avahi/services/wiresploit-core.service`, needs sudo), so the PC's
-avahi-daemon announces `_wiresploit-core._tcp` with the PC's own address.
-`--remove` stops it. Without it, set `CORE_URL` on each Node. The named
+`python core/backend/tools/advertise_core.py` once while the stack is up: it
+reads `core_id` from the Backend and has the host announce
+`_wiresploit-core._tcp` with the host's own address. On Linux it writes
+`/etc/avahi/services/wiresploit-core.service` for avahi-daemon (needs sudo);
+on macOS a launchd agent that runs `dns-sd -R` at login; on Windows a
+Startup-folder entry that runs the script windowless with `--run`, which
+advertises with Python zeroconf (`pip install zeroconf ifaddr`). `--remove`
+stops it, `--status` checks it, and `--run` advertises from the terminal on
+any other host. `advertise_core.sh` is a wrapper kept for old instructions. Without it, set `CORE_URL` on each Node. The named
 `core-data` volume keeps `core_id` and pairings across rebuilds, so the
 service file stays valid.
 
