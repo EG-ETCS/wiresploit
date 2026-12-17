@@ -336,13 +336,16 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 - When a session folder has `capture_plan.json` (written by the Node agent),
   `sr2es.py` decodes every bus in it from each burst (D-35): one generic
   sigrok runner (`run_sigrok`, `decode_bus`) and one `BUS_DECODERS`
-  description per protocol (uart, spi, i2c; raw needs none). A new protocol
-  is a new description plus the protocol in Core's channel screen and
-  `agent_models.py`. sigrok-cli 0.7 prints annotations without their class,
-  so ask for one direction per run. `exporter/tests/srgen.py` draws bursts
-  with known UART, SPI and I2C traffic; `test_sr2es_plan.py` decodes them
-  with the real sigrok-cli when `SIGROK_CLI` or `sigrok-cli` on `PATH` is
-  found, and replays recorded annotations otherwise.
+  description per protocol for UART, SPI and I2C. Any other sigrok decoder
+  is decoded by `generic_messages` (annotations grouped by idle gap into
+  `psf.annotations`, D-40); a description is only needed for richer events.
+  Plans are version 2 (sigrok option ids); version 1 options are converted
+  by `legacy_options`, which matches `agent/decoder_rules.py`. sigrok-cli 0.7
+  prints annotations without their class, so ask for one direction per run.
+  `exporter/tests/srgen.py` draws bursts with known UART, SPI and I2C
+  traffic; `test_sr2es_plan.py` decodes them with the real sigrok-cli when
+  `SIGROK_CLI` or `sigrok-cli` on `PATH` is found, and replays recorded
+  annotations otherwise.
 - **Event shape is Core's strict mapping.** Top-level fields, in order:
   `timestamp`, `node_id`, `session_id`, `dut_id`, `event_type`, `protocol`,
   `duration`, `length_bytes`, `payload_hex` (UART only), `psf`. The index
@@ -385,6 +388,20 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
   the rev in Core's last 2xx reply differs. Core must echo the rev in that
   reply, and an older Core without it gets the list each time. Capture
   functions and `Start` depend on the onboard record, so keep that id.
+- **Decoder catalog** (D-40). `decoders.py` reads the decoders of
+  `SIGROK_CLI` (`-V`, `-L`, one combined `-P ... --show`), keeps those with
+  `logic` input, skips any that crash sigrok-cli (`cc1101` in 0.7.2), and
+  caches the result until the binary changes. It is reported as the
+  capability record `id: sigrok`, `kind: decoders`. Without sigrok-cli it
+  reports `decoders_builtin.json` (UART, SPI and I2C as sigrok-cli 0.7.2
+  describes them); Core and the web application keep copies of that file,
+  and their tests check the copies agree. `decoder_rules.py` checks a bus
+  against the catalog (wire types, required wires, sigrok option ids and
+  values) for `capture_plan.py`; Core's `app/models/decoder_rules.py` and the
+  web application's `captureConfig.js` apply the same rules. Change the three
+  together. Parser tests use sigrok-cli output recorded in
+  `agent/tests/fixtures/sigrok/`; re-record it from the dev container when
+  sigrok-cli is upgraded.
 - New hardware behaviour should be verifiable by loopback (generator → a
   channel), so it can be checked without an external target.
 - Usage examples and docs write commands as `<install_dir>/bin/…` and hosts as
@@ -415,7 +432,7 @@ Wiring diagram and buffer pinout: the capture guide's "Hardware safety" section.
 | Test page | `capture/tools/web_ui/` | Flask monitor page that runs `pi5la --monitor` as a subprocess; `static/brand/` holds the copied brand assets. Local testing only, no authentication |
 | Exporter | `exporter/sr2es.py` | Decode with sigrok-cli, build stable-ID events, forward to Fluent Bit |
 | Tests | `capture/tests/unit/`, `capture/tests/integration/`, `*/tests/` | C and Python unit tests, sample-based integration tests |
-| Node agent | `agent/node_agent.py`, `agent_api.py`, `agent_state.py`, `agent_models.py`, `agent_errors.py`, `capture_plan.py`, `capture_runner.py`, `status_reporter.py`, `capabilities.py` | HTTP API for Core, state machine, pi5la runner, status push (D-33), capability scan (D-38) |
+| Node agent | `agent/node_agent.py`, `agent_api.py`, `agent_state.py`, `agent_models.py`, `agent_errors.py`, `capture_plan.py`, `capture_runner.py`, `status_reporter.py`, `capabilities.py`, `decoders.py`, `decoder_rules.py` | HTTP API for Core, state machine, pi5la runner, status push (D-33), capability scan (D-38), sigrok decoder catalog and bus rules (D-40) |
 | Fake Core | `agent/fake_core.py` | Accepts the status PUT like Core; for tests and the bench, not installed |
 | Actions | `actions/README.md` | Placeholder for the Actions function |
 

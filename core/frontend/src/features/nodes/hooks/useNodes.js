@@ -5,13 +5,13 @@ import {
   readNodes, readUnpairedNodes, rescanNodes, writeNodeConfig, writeNodeRoles,
 } from '../api.js'
 import { toUiNode, unpairedNode } from '../lib/nodeList.js'
-import { toApiCapture } from '../lib/captureConfig.js'
+import { decoderCatalog, toApiCapture } from '../lib/captureConfig.js'
 
 function toUiNodes(apiNodes) {
   return apiNodes.map(toUiNode)
 }
 
-function toApiConfig(config) {
+function toApiConfig(config, capabilities) {
   return {
     name: config.name,
     description: config.description,
@@ -22,7 +22,7 @@ function toApiConfig(config) {
       dma_buffer_size_bytes: Math.round(config.dmaBufferKb * 1024),
       dma_periods: config.dmaPeriods,
     },
-    capture: toApiCapture(config.capture),
+    capture: toApiCapture(config.capture, decoderCatalog(capabilities)),
   }
 }
 
@@ -95,7 +95,8 @@ export function useNodes() {
   const rescan = useCallback(() => { void loadNodes(true) }, [loadNodes])
 
   const saveNode = useCallback(async (nodeId, { role, config }) => {
-    const response = await writeNodeConfig(nodeId, toApiConfig(config))
+    const capabilities = nodesRef.current.find((node) => node.id === nodeId)?.capabilities
+    const response = await writeNodeConfig(nodeId, toApiConfig(config, capabilities))
     if (!response.delivery?.ok) {
       throw new Error(response.delivery?.error || 'The Core did not save the configuration.')
     }

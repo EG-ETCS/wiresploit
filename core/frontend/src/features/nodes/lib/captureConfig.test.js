@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import {
   allowedRates, captureProblems, defaultCapture, fromApiCapture, groupBuses, placeChannel,
   recordedWidth, toApiCapture, onboardLimits, fitsWidths, WIRE_COLORS, CHANNEL_COUNT,
+  BUILTIN_CATALOG, busOptions, decoderCatalog, optionFields, optionValue, protocolMenu, typesOf,
 } from './captureConfig.js'
+import { BUILTIN_DECODERS } from './decodersBuiltin.js'
 
 /** POC 1's example: a UART console on ch0-1 and an SPI flash on ch2-3. */
 function example() {
@@ -53,7 +56,6 @@ test('wiring mistakes are reported', () => {
   const capture = example()
   capture.channels[3] = { ...capture.channels[3], type: 'clk' }
   assert.match(captureProblems(capture).join(' '), /ch2 and ch3 are both clk/)
-  assert.match(captureProblems(capture).join(' '), /Needs a mosi or miso channel/)
 
   const i2c = defaultCapture()
   i2c.channels[0] = { channel: 0, on: true, name: 'sda', protocol: 'i2c', type: 'sda', bus: 'sensor' }
@@ -70,9 +72,12 @@ test('the API body matches what the Node agent accepts', () => {
   assert.deepEqual(body.channels[2], { channel: 2, name: 'flash_clk', protocol: 'spi', type: 'clk', bus_name: 'flash' })
   assert.deepEqual(body.buses[0], {
     bus_name: 'console', protocol: 'uart', wires: { rx: 0, tx: 1 },
-    options: { baud: 9600, data_bits: 8, parity: 'none', stop_bits: 1 },
+    options: {
+      baudrate: 9600, data_bits: 8, parity: 'none', stop_bits: 1, bit_order: 'lsb-first',
+      invert_rx: 'no', invert_tx: 'no', rx_packet_delim: -1, tx_packet_delim: -1, rx_packet_len: -1, tx_packet_len: -1,
+    },
   })
-  assert.deepEqual(body.buses[1].options, { mode: 0, bit_order: 'msb_first', cs_polarity: 'active_low' })
+  assert.deepEqual(body.buses[1].options, { cs_polarity: 'active-low', cpol: 0, cpha: 0, bitorder: 'msb-first', wordsize: 8 })
 })
 
 test('reading the API body back gives the same capture', () => {
@@ -93,7 +98,7 @@ test('SPI channels picked one after another form one bus', () => {
   turnOn(3, 'spi')
   turnOn(4, 'spi')
   assert.deepEqual(groupBuses(capture).find((bus) => bus.protocol === 'spi'),
-    { name: 'spi0', protocol: 'spi', wires: { clk: 2, mosi: 3, miso: 4 }, problems: [] })
+    { name: 'spi0', protocol: 'spi', wires: { clk: 2, miso: 3, mosi: 4 }, problems: [] })
   assert.deepEqual(captureProblems(capture), [])
 })
 
@@ -147,4 +152,87 @@ test('fitsWidths refuses a capture that needs a width the analyzer lacks', () =>
   capture.channels[7] = { channel: 7, on: true, name: 'x', protocol: 'raw', type: 'level', bus: 'x' }
   assert.equal(fitsWidths(capture, [1, 2, 4]), false)
   assert.equal(fitsWidths(capture, [1, 2, 4, 8]), true)
+})
+
+// --- decoder catalog (D-40) ------------------------------------------------
+
+const CAN = {
+  id: 'can', name: 'CAN', long_name: 'Controller Area Network',
+  channels: [{ id: 'can_rx', name: 'CAN RX', desc: 'CAN bus line', required: true }],
+  options: [
+    { id: 'nominal_bitrate', desc: 'Nominal bitrate (bits/s)', default: 1000000, values: null },
+    { id: 'sample_point', desc: 'Sample point (%)', default: 70.0, values: null },
+  ],
+}
+const SIGROK = {
+  id: 'sigrok', kind: 'decoders', name: 'sigrok-cli 0.7.2', available: true, capture_supported: true,
+  detail: { source: 'sigrok-cli', sigrok_cli: '0.7.2', decoders: [...BUILTIN_DECODERS, CAN] },
+}
+
+test('the catalog comes from the sigrok record, else the built-in one', () => {
+  const catalog = decoderCatalog([SIGROK])
+  assert.equal(catalog.reported, true)
+  assert.equal(catalog.version, '0.7.2')
+  assert.deepEqual(typesOf(catalog, 'can'), ['can_rx'])
+  assert.equal(decoderCatalog(null), BUILTIN_CATALOG)
+  assert.equal(decoderCatalog([{ id: 'onboard' }]), BUILTIN_CATALOG)
+  assert.deepEqual(typesOf(BUILTIN_CATALOG, 'raw'), ['level'])
+})
+
+test('the protocol menu lists common decoders first and filters', () => {
+  const lin = { id: 'lin', name: 'LIN', long_name: 'Local Interconnect Network', channels: [{ id: 'data', required: true }], options: [] }
+  const z80 = { id: 'z80', name: 'Z80', long_name: 'Zilog Z80 CPU', channels: [{ id: 'd0', required: true }], options: [] }
+  const catalog = decoderCatalog([{ id: 'sigrok', detail: { decoders: [z80, ...BUILTIN_DECODERS, CAN, lin] } }])
+  const menu = protocolMenu(catalog)
+  assert.deepEqual(menu.common.map((d) => d.id), ['uart', 'spi', 'i2c', 'can', 'lin'])
+  assert.deepEqual(menu.others.map((d) => d.id), ['z80'])
+  assert.equal(menu.raw, true)
+  const filtered = protocolMenu(catalog, 'zilog', ['uart'])
+  assert.deepEqual(filtered.common.map((d) => d.id), ['uart'])
+  assert.deepEqual(filtered.others.map((d) => d.id), ['z80'])
+  assert.equal(filtered.raw, false)
+})
+
+test('a CAN bus takes its wires and options from the catalog', () => {
+  const catalog = decoderCatalog([SIGROK])
+  const capture = defaultCapture()
+  capture.channels[0] = { channel: 0, on: true, name: 'can_rx', protocol: 'can', ...placeChannel(capture, 0, 'can', catalog) }
+  assert.equal(capture.channels[0].type, 'can_rx')
+  assert.equal(capture.channels[0].bus, 'can0')
+  assert.deepEqual(captureProblems(capture, catalog), [])
+  const [bus] = toApiCapture(capture, catalog).buses
+  assert.deepEqual(bus, { bus_name: 'can0', protocol: 'can', wires: { can_rx: 0 }, options: { nominal_bitrate: 1000000, sample_point: 70 } })
+  assert.deepEqual(optionFields(catalog, 'can').map((o) => o.id), ['nominal_bitrate', 'sample_point'])
+  assert.equal(optionValue(CAN.options[0], '500000'), 500000)
+  assert.equal(optionValue(CAN.options[0], 'fast'), 'fast')
+})
+
+test('a decoder the Node lacks and bad option values are problems', () => {
+  const capture = defaultCapture()
+  capture.channels[0] = { channel: 0, on: true, name: 'can_rx', protocol: 'can', type: 'can_rx', bus: 'can0' }
+  assert.match(captureProblems(capture).join(' '), /no can decoder/)
+  const catalog = decoderCatalog([SIGROK])
+  capture.options = { can0: { nominal_bitrate: 'fast' } }
+  assert.match(captureProblems(capture, catalog).join(' '), /must be a number/)
+})
+
+test('options saved under the old names are read as sigrok\'s', () => {
+  const capture = fromApiCapture({
+    rate: '4M',
+    channels: [{ channel: 0, name: 'rx', protocol: 'uart', type: 'rx', bus_name: 'uart0' }],
+    buses: [{ bus_name: 'uart0', protocol: 'uart', wires: { rx: 0 }, options: { baud: 9600, data_bits: 8, parity: 'odd', stop_bits: 2 } }],
+  })
+  const [bus] = groupBuses(capture)
+  const options = busOptions(capture, bus)
+  assert.equal(options.baudrate, 9600)
+  assert.equal(options.parity, 'odd')
+  assert.equal(options.stop_bits, 1)
+  assert.equal('baud' in options, false)
+})
+
+test('the built-in decoders match the agent\'s and Core\'s copies', () => {
+  for (const path of ['../../../../../../node/agent/decoders_builtin.json', '../../../../../backend/app/models/decoders_builtin.json']) {
+    const copy = JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
+    assert.deepEqual(copy.decoders, BUILTIN_DECODERS)
+  }
 })

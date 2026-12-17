@@ -246,6 +246,7 @@ def scan(
     channels=(),
     max_rate="",
     uplink_ifname=None,
+    extra=(),
 ):
     """Scan the attached hardware.
 
@@ -256,6 +257,8 @@ def scan(
         channels: Channel counts the onboard analyzer supports.
         max_rate: The onboard analyzer's top sample rate, for example ``200M``.
         uplink_ifname: The interface that carries the Core link, if known.
+        extra: Records that do not come from ``/sys``, such as the ``sigrok``
+            decoder catalog record (D-40).
 
     Returns:
         ``(records, rev)``: records sorted by id, and their short hash.
@@ -264,6 +267,7 @@ def scan(
     class_records, claimed = _detect_classes(sys_root, uplink_ifname)
     records += class_records
     records += _detect_unclaimed_usb(sys_root, claimed)
+    records += list(extra)
     records.sort(key=lambda record: record["id"])
     return records, compute_rev(records)
 

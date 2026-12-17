@@ -54,6 +54,7 @@ from agent_state import NodeAgent, utc_now  # noqa: E402
 from capabilities import CapabilityWatcher, scan  # noqa: E402
 from capture_runner import CaptureRunner, load_args_module  # noqa: E402
 from core_finder import fixed_core  # noqa: E402
+from decoders import CatalogCache, capability_record  # noqa: E402
 from led import LedController, NullDriver  # noqa: E402
 from pairing import PairingFile, new_pairing_code  # noqa: E402
 from status_reporter import FixedFinder, StatusReporter, local_address  # noqa: E402
@@ -166,9 +167,13 @@ def make_fake_tree(folder, onboard):
 def start_agents(captures):
     """Start each Node agent's API and status reporter in its own thread."""
     args = load_args_module(NODE_ROOT)
+    # The decoders of sigrok-cli on this machine (SIGROK_CLI picks another);
+    # without one, the agents report the built-in UART, SPI and I2C (D-40).
+    catalog = CatalogCache(os.environ.get("SIGROK_CLI") or "sigrok-cli")
     agents = []
     for name, port in AGENTS.items():
         runner = CaptureRunner(FAKE_PI5LA, args.capture_command)
+        runner.get_catalog = catalog.get
         folder = os.path.join(captures, name)
         os.makedirs(folder, exist_ok=True)
         pairing_file = PairingFile(os.path.join(folder, "pairing.json"))
@@ -199,11 +204,14 @@ def start_agents(captures):
             agent.set_capabilities(records, rev)
             reporter.notify()
 
-        watcher = CapabilityWatcher(functools.partial(
+        hardware = functools.partial(
             scan, sys_root=os.path.join(folder, "sys"), dev_root=os.path.join(folder, "dev"),
             pi5la_bin=FAKE_PI5LA, channels=list(args.VALID_CHANNELS),
             max_rate=f"{int(args.PIO_CLOCK_HZ / 1e6)}M", uplink_ifname="eth0",
-        ), on_capabilities)
+        )
+        watcher = CapabilityWatcher(
+            lambda hardware=hardware: hardware(extra=[capability_record(catalog.get())]),
+            on_capabilities)
         server = uvicorn.Server(uvicorn.Config(
             agent_api.create_app(agent, "", pairing_file, code, led.identify), host=HOST, port=port, log_level="warning"))
         threading.Thread(target=server.run, name=f"agent-{name}", daemon=True).start()

@@ -1,0 +1,59 @@
+ID: jtag
+Name: JTAG
+Long name: Joint Test Action Group (IEEE 1149.1)
+Description: Protocol for testing, debugging, and flashing ICs.
+License: gplv2+
+Possible decoder input IDs:
+- logic
+Possible decoder output IDs:
+- jtag
+Decoder tags:
+Annotation classes:
+- test-logic-reset: TEST-LOGIC-RESET
+- run-test/idle: RUN-TEST/IDLE
+- select-dr-scan: SELECT-DR-SCAN
+- capture-dr: CAPTURE-DR
+- update-dr: UPDATE-DR
+- pause-dr: PAUSE-DR
+- shift-dr: SHIFT-DR
+- exit1-dr: EXIT1-DR
+- exit2-dr: EXIT2-DR
+- select-ir-scan: SELECT-IR-SCAN
+- capture-ir: CAPTURE-IR
+- update-ir: UPDATE-IR
+- pause-ir: PAUSE-IR
+- shift-ir: SHIFT-IR
+- exit1-ir: EXIT1-IR
+- exit2-ir: EXIT2-IR
+- bit-tdi: Bit (TDI)
+- bit-tdo: Bit (TDO)
+- bitstring-tdi: Bitstring (TDI)
+- bitstring-tdo: Bitstring (TDO)
+Annotation rows:
+- bits-tdi (Bits (TDI)): bit-tdi
+- bits-tdo (Bits (TDO)): bit-tdo
+- bitstrings-tdi (Bitstring (TDI)): bitstring-tdi
+- bitstrings-tdo (Bitstring (TDO)): bitstring-tdo
+- states (States): test-logic-reset, run-test/idle, select-dr-scan, capture-dr, update-dr, pause-dr, shift-dr, exit1-dr, exit2-dr, select-ir-scan, capture-ir, update-ir, pause-ir, shift-ir, exit1-ir, exit2-ir
+Binary classes:
+None.
+Required channels:
+- tdi (TDI): Test data input
+- tdo (TDO): Test data output
+- tck (TCK): Test clock
+- tms (TMS): Test mode select
+Optional channels:
+- trst (TRST#): Test reset
+- srst (SRST#): System reset
+- rtck (RTCK): Return clock signal
+Options:
+None.
+Documentation:
+JTAG (Joint Test Action Group), a.k.a. "IEEE 1149.1: Standard Test Access Port
+and Boundary-Scan Architecture", is a protocol used for testing, debugging,
+and flashing various digital ICs.
+
+Details:
+https://en.wikipedia.org/wiki/Joint_Test_Action_Group
+http://focus.ti.com/lit/an/ssya002c/ssya002c.pdf
+

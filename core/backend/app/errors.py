@@ -5,6 +5,7 @@ lives here, in one place:
 
   NotFound            404  the DUT or session does not exist
   Conflict            409  the request is valid but not allowed right now
+  Invalid             422  the request does not fit the Node it is for
   NodeCommandFailed   502  one or more nodes refused or did not answer
   StorageUnavailable  503  Elasticsearch is unreachable or answered badly
 """
@@ -21,6 +22,10 @@ class NotFound(Exception):
 
 
 class Conflict(Exception):
+    pass
+
+
+class Invalid(Exception):
     pass
 
 
@@ -55,5 +60,6 @@ def register_error_handlers(app: FastAPI) -> None:
 
     app.add_exception_handler(NotFound, simple(404))
     app.add_exception_handler(Conflict, simple(409))
+    app.add_exception_handler(Invalid, simple(422))
     app.add_exception_handler(StorageUnavailable, simple(503))
     app.add_exception_handler(NodeCommandFailed, node_failed)

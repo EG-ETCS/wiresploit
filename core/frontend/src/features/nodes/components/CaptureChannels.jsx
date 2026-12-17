@@ -4,13 +4,16 @@
  *          are wired, say what each one is and which bus it belongs to, set
  *          each bus's decoder settings and the sample rate. Laid out like a
  *          logic analyzer app (prototype: docs/proposals/node-channel-config/).
+ *          The protocols, wire types and decoder options are the ones the
+ *          Node's sigrok reported (D-40).
  * Owner: Full Stack team
  */
 import { useState } from 'react'
 import { LANES } from '../../../shared/theme/lanes.js'
 import {
-  BASE_GPIO, OPTION_FIELDS, PROTOCOL_LABELS, TYPES, WIRE_COLORS, allowedRates, busOptions,
-  fitsWidths, groupBuses, placeChannel, recordedWidth,
+  BASE_GPIO, BUILTIN_CATALOG, DETAILED_DECODERS, OPTION_SUGGESTIONS, RAW, WIRE_COLORS, allowedRates,
+  busOptions, decoderOf, fitsWidths, groupBuses, optionFields, optionValue, placeChannel, protocolLabel,
+  protocolMenu, recordedWidth,
 } from '../lib/captureConfig.js'
 
 function readable(value) {
@@ -29,20 +32,74 @@ function LaneMark({ protocol }) {
   return <span className={'lane-mark' + (color ? '' : ' is-raw')} style={color ? { background: color } : undefined} aria-hidden="true" />
 }
 
+function decoderOption(decoder) {
+  const label = decoder.name && decoder.name.toLowerCase() !== decoder.id ? `${decoder.name} (${decoder.id})` : decoder.name || decoder.id
+  return <option key={decoder.id} value={decoder.id} title={decoder.long_name}>{label}</option>
+}
+
+/** The protocol menu of one channel: common decoders, all others, Raw. */
+function ProtocolSelect({ catalog, filter, value, disabled, label, onChange }) {
+  const menu = protocolMenu(catalog, filter, [value])
+  const missing = value !== RAW && !decoderOf(catalog, value)
+  return (
+    <select className="input" value={value} disabled={disabled} aria-label={label} onChange={(event) => onChange(event.target.value)}>
+      {missing && <option value={value}>{value} (not on this Node)</option>}
+      {menu.common.length > 0 && <optgroup label="Common">{menu.common.map(decoderOption)}</optgroup>}
+      {menu.others.length > 0 && <optgroup label="All decoders">{menu.others.map(decoderOption)}</optgroup>}
+      {menu.raw && <option value={RAW}>Raw (not decoded)</option>}
+    </select>
+  )
+}
+
+/** One decoder option: a list when sigrok gives its values, else a number or text field. */
+function OptionField({ bus, option, value, disabled, onChange }) {
+  const id = `opt-${bus.name}-${option.id}`
+  const suggestions = OPTION_SUGGESTIONS[option.id]
+  let control
+  if (option.values) {
+    control = (
+      <select id={id} value={String(value)} disabled={disabled}
+        onChange={(event) => onChange(option.values.find((choice) => String(choice) === event.target.value))}>
+        {option.values.map((choice) => <option key={String(choice)} value={String(choice)}>{readable(choice)}</option>)}
+      </select>
+    )
+  } else {
+    control = (
+      <>
+        <input id={id} className="input" type="text" inputMode={typeof option.default === 'number' ? 'decimal' : undefined}
+          value={value ?? ''} placeholder={option.default ?? ''} disabled={disabled}
+          list={suggestions ? `${id}-list` : undefined}
+          onChange={(event) => onChange(optionValue(option, event.target.value))} />
+        {suggestions && <datalist id={`${id}-list`}>{suggestions.map((choice) => <option key={choice} value={choice} />)}</datalist>}
+      </>
+    )
+  }
+  return (
+    <div className="field">
+      <label htmlFor={id} title={option.id}>{option.desc || readable(option.id)}</label>
+      {control}
+    </div>
+  )
+}
+
 /**
  * @param {object} props
  * @param {object} props.capture The capture state (lib/captureConfig.js).
  * @param {(capture: object) => void} props.onChange
  * @param {boolean} props.disabled True while a session is running.
  * @param {{available: boolean|null, reason?: string, widths: number[]}} [props.limits] The logic analyzer's limits (onboardLimits).
+ * @param {object} [props.catalog] The Node's decoders (decoderCatalog); the built-in UART, SPI and I2C by default.
  */
-export default function CaptureChannels({ capture, onChange, disabled = false, limits = { available: null, widths: [1, 2, 4, 8] } }) {
+export default function CaptureChannels({
+  capture, onChange, disabled = false, limits = { available: null, widths: [1, 2, 4, 8] }, catalog = BUILTIN_CATALOG,
+}) {
   const [note, setNote] = useState('')
+  const [filter, setFilter] = useState('')
   const missing = limits.available === false
   disabled = disabled || missing
   const width = recordedWidth(capture.channels)
   const rates = allowedRates(width || 1)
-  const buses = groupBuses(capture)
+  const buses = groupBuses(capture, catalog)
 
   const setChannel = (index, patch) => {
     const channels = capture.channels.map((entry) => entry.channel === index ? { ...entry, ...patch } : entry)
@@ -64,16 +121,19 @@ export default function CaptureChannels({ capture, onChange, disabled = false, l
       return undefined
     }
     setNote('')
+    const protocol = decoderOf(catalog, entry.protocol) ? entry.protocol : RAW
     return setChannel(entry.channel, {
       on: true,
       name: entry.name || `ch${entry.channel}`,
-      ...placeChannel(capture, entry.channel, entry.protocol),
+      protocol,
+      ...placeChannel(capture, entry.channel, protocol, catalog),
     })
   }
   const setOption = (bus, key, value) => onChange({
     ...capture,
-    options: { ...capture.options, [bus.name]: { ...busOptions(capture, bus), [key]: value } },
+    options: { ...capture.options, [bus.name]: { ...busOptions(capture, bus, catalog), [key]: value } },
   })
+  const decoderCount = catalog.byId.size
 
   return (
     <div className="capture-channels">
@@ -98,38 +158,54 @@ export default function CaptureChannels({ capture, onChange, disabled = false, l
 
       {note && <p className="field-error" role="status">{note}</p>}
       {width === 0 ? <p className="hint">No channel is on.</p> : (
-        <div className="channel-table" role="table" aria-label="Channels that are on">
-          <div className="channel-row is-head" role="row">
-            <span role="columnheader">Channel</span><span role="columnheader">Name</span>
-            <span role="columnheader">Protocol</span><span role="columnheader">Type</span>
-            <span role="columnheader">Bus</span>
+        <>
+          <div className="decoder-filter">
+            <input className="input" type="search" value={filter} placeholder="Find a decoder: can, 1-wire, jtag"
+              aria-label="Find a decoder" onChange={(event) => setFilter(event.target.value)} />
+            <span className="hint">
+              {catalog.reported
+                ? `${decoderCount} decoders from this Node's sigrok-cli${catalog.version ? ` ${catalog.version}` : ''}.`
+                : 'This Node has not reported its decoders yet: UART, SPI and I2C only.'}
+            </span>
           </div>
-          {capture.channels.filter((entry) => entry.on).map((entry) => (
-            <div key={entry.channel} className="channel-row" role="row">
-              <span role="cell" className="channel-id"><WireMark channel={entry.channel} />
-                <span>ch{entry.channel}<small>GPIO{BASE_GPIO + entry.channel} · {WIRE_COLORS[entry.channel].name}</small></span></span>
-              <span role="cell"><input className="input" type="text" maxLength={32} value={entry.name} disabled={disabled}
-                aria-label={`Channel ${entry.channel} name`} placeholder={`ch${entry.channel}`}
-                onChange={(event) => setChannel(entry.channel, { name: event.target.value })} /></span>
-              <span role="cell" className="channel-protocol">
-                <LaneMark protocol={entry.protocol} />
-                <select className="input" value={entry.protocol} disabled={disabled} aria-label={`Channel ${entry.channel} protocol`}
-                  onChange={(event) => setChannel(entry.channel, {
-                    protocol: event.target.value, ...placeChannel(capture, entry.channel, event.target.value),
-                  })}>
-                  {Object.keys(TYPES).map((protocol) => <option key={protocol} value={protocol}>{PROTOCOL_LABELS[protocol]}</option>)}
-                </select>
-              </span>
-              <span role="cell"><select className="input" value={entry.type} disabled={disabled} aria-label={`Channel ${entry.channel} type`}
-                onChange={(event) => setChannel(entry.channel, { type: event.target.value })}>
-                {TYPES[entry.protocol].map((type) => <option key={type} value={type}>{type}</option>)}
-              </select></span>
-              <span role="cell"><input className="input" type="text" maxLength={32} value={entry.bus} disabled={disabled}
-                aria-label={`Channel ${entry.channel} bus`} placeholder="bus name"
-                onChange={(event) => setChannel(entry.channel, { bus: event.target.value })} /></span>
+          <div className="channel-table" role="table" aria-label="Channels that are on">
+            <div className="channel-row is-head" role="row">
+              <span role="columnheader">Channel</span><span role="columnheader">Name</span>
+              <span role="columnheader">Protocol</span><span role="columnheader">Type</span>
+              <span role="columnheader">Bus</span>
             </div>
-          ))}
-        </div>
+            {capture.channels.filter((entry) => entry.on).map((entry) => {
+              const decoder = decoderOf(catalog, entry.protocol)
+              const wires = decoder ? decoder.channels : [{ id: entry.type, name: entry.type, required: false }]
+              return (
+                <div key={entry.channel} className="channel-row" role="row">
+                  <span role="cell" className="channel-id"><WireMark channel={entry.channel} />
+                    <span>ch{entry.channel}<small>GPIO{BASE_GPIO + entry.channel} · {WIRE_COLORS[entry.channel].name}</small></span></span>
+                  <span role="cell"><input className="input" type="text" maxLength={32} value={entry.name} disabled={disabled}
+                    aria-label={`Channel ${entry.channel} name`} placeholder={`ch${entry.channel}`}
+                    onChange={(event) => setChannel(entry.channel, { name: event.target.value })} /></span>
+                  <span role="cell" className="channel-protocol">
+                    <LaneMark protocol={entry.protocol} />
+                    <ProtocolSelect catalog={catalog} filter={filter} value={entry.protocol} disabled={disabled}
+                      label={`Channel ${entry.channel} protocol`}
+                      onChange={(protocol) => setChannel(entry.channel, { protocol, ...placeChannel(capture, entry.channel, protocol, catalog) })} />
+                  </span>
+                  <span role="cell"><select className="input" value={entry.type} disabled={disabled} aria-label={`Channel ${entry.channel} type`}
+                    onChange={(event) => setChannel(entry.channel, { type: event.target.value })}>
+                    {wires.map((wire) => (
+                      <option key={wire.id} value={wire.id} title={wire.desc}>
+                        {wire.id}{wire.name && wire.name.toLowerCase() !== wire.id ? ` (${wire.name})` : ''}{wire.required ? ' · required' : ''}
+                      </option>
+                    ))}
+                  </select></span>
+                  <span role="cell"><input className="input" type="text" maxLength={32} value={entry.bus} disabled={disabled}
+                    aria-label={`Channel ${entry.channel} bus`} placeholder="bus name"
+                    onChange={(event) => setChannel(entry.channel, { bus: event.target.value })} /></span>
+                </div>
+              )
+            })}
+          </div>
+        </>
       )}
 
       <h4 className="node-section-title">Sample rate</h4>
@@ -158,29 +234,29 @@ export default function CaptureChannels({ capture, onChange, disabled = false, l
       <p className="hint">One per bus. Channels with the same bus name form one decoder.</p>
       {buses.length === 0 && <p className="hint">Turn on a channel to add a decoder.</p>}
       {buses.map((bus) => {
-        const options = busOptions(capture, bus)
+        const options = busOptions(capture, bus, catalog)
+        const fields = optionFields(catalog, bus.protocol)
+        const decoder = decoderOf(catalog, bus.protocol)
         return (
           <section key={bus.name || bus.problems[0]} className="decoder-card">
             <div className="decoder-head">
               <LaneMark protocol={bus.protocol} />
               <b>{bus.name || 'No bus name'}</b>
-              <span className="hint">{PROTOCOL_LABELS[bus.protocol]}</span>
+              <span className="hint">{protocolLabel(catalog, bus.protocol)}{decoder?.long_name && bus.protocol !== RAW ? `: ${decoder.long_name}` : ''}</span>
               <span className="decoder-wires">{Object.entries(bus.wires).map(([wire, ch]) => `${wire}=ch${ch}`).join(' ')}</span>
             </div>
-            {bus.name && OPTION_FIELDS[bus.protocol].length > 0 && (
+            {bus.name && fields.length > 0 && (
               <div className="field-row">
-                {OPTION_FIELDS[bus.protocol].map(([key, label, choices]) => (
-                  <div className="field" key={key}>
-                    <label htmlFor={`opt-${bus.name}-${key}`}>{label}</label>
-                    <select id={`opt-${bus.name}-${key}`} value={options[key]} disabled={disabled}
-                      onChange={(event) => setOption(bus, key, typeof choices[0] === 'number' ? Number(event.target.value) : event.target.value)}>
-                      {choices.map((choice) => <option key={choice} value={choice}>{readable(choice)}</option>)}
-                    </select>
-                  </div>
+                {fields.map((option) => (
+                  <OptionField key={option.id} bus={bus} option={option} value={options[option.id]} disabled={disabled}
+                    onChange={(value) => setOption(bus, option.id, value)} />
                 ))}
               </div>
             )}
-            {bus.protocol === 'raw' && <p className="hint">Not decoded. Each burst gives one event when this line moved.</p>}
+            {bus.protocol === RAW && <p className="hint">Not decoded. Each burst gives one event when this line moved.</p>}
+            {decoder && bus.protocol !== RAW && !DETAILED_DECODERS.has(bus.protocol) && (
+              <p className="hint">Decoded by sigrok. Each event holds the decoder's annotations; bytes are kept when the decoder prints them.</p>
+            )}
             {bus.problems.map((problem) => <div key={problem} className="field-error">{problem}</div>)}
           </section>
         )

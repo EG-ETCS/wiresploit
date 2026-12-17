@@ -545,11 +545,18 @@ for _name, _spec in PROTOCOLS.items():
 # the sidecar's single protocol is not used.
 #
 # Decoding is one generic sigrok runner driven by a description per protocol
-# (BUS_DECODERS). Adding a protocol sigrok knows means adding a description
-# and the protocol in Core's channel screen and the agent's models.
+# (BUS_DECODERS) for UART, SPI and I2C. Any other sigrok decoder the Node
+# offers (D-40) is decoded by generic_messages: its annotations, grouped by
+# idle gaps, go into psf. A description is only needed for richer events.
+#
+# Plan version 2 (D-40) holds sigrok's own option ids, checked and filled in
+# by the agent, and passed to sigrok-cli as they are. Version 1 plans use the
+# older names and are converted on read (legacy_options).
 
 PLAN_FILE_NAME = "capture_plan.json"
-PLAN_VERSION = 1
+PLAN_VERSION = 2
+PLAN_VERSIONS = (1, 2)
+GENERIC_MAX_ANNOTATIONS = 64     # annotation texts kept per generic event
 I2C_LINE_RE = re.compile(
     r"^(?P<kind>Start|Repeat start|Stop|ACK|NACK|Address (?:read|write)|"
     r"Data (?:read|write))(?::\s*(?P<value>[0-9A-Fa-f]{2}))?", re.IGNORECASE)
@@ -733,15 +740,46 @@ def _annotation_start(line):
     return (int(m.group("start")), int(m.group("end"))) if m else (0, 0)
 
 
+def legacy_options(protocol, options):
+    """Options of a version 1 plan -> sigrok's names (as the agent's
+    decoder_rules.legacy_options; change the two together)."""
+    out = dict(options or {})
+    if protocol == "uart":
+        if "baud" in out:
+            out["baudrate"] = out.pop("baud")
+        if out.get("stop_bits") == 2:
+            out["stop_bits"] = 1.0  # sigrok has no 2.0; rx needs only the first
+    elif protocol == "spi":
+        if "mode" in out:
+            mode = int(out.pop("mode"))
+            out["cpol"], out["cpha"] = mode >> 1, mode & 1
+        if "bit_order" in out:
+            out["bitorder"] = out.pop("bit_order")
+        for key in ("bitorder", "cs_polarity"):
+            if isinstance(out.get(key), str):
+                out[key] = out[key].replace("_", "-")
+    elif protocol == "i2c":
+        out.pop("address_bits", None)
+    return out
+
+
+def _number(value):
+    """1.0 -> 1, so psf keeps whole numbers whole."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 def _uart_options(o):
-    return {"baudrate": o["baud"], "data_bits": o["data_bits"], "parity": o["parity"],
-            "stop_bits": f"{o['stop_bits']:.1f}", "format": "hex"}
+    out = dict(o)
+    if "stop_bits" in out:
+        out["stop_bits"] = f"{float(out['stop_bits']):.1f}"
+    out["format"] = "hex"
+    return out
 
 
 def _spi_options(o):
-    return {"cpol": o["mode"] >> 1, "cpha": o["mode"] & 1,
-            "bitorder": o["bit_order"].replace("_", "-"),
-            "cs_polarity": o["cs_polarity"].replace("_", "-"), "wordsize": 8}
+    return dict({"wordsize": 8}, **o)
 
 
 BUS_DECODERS = {
@@ -749,10 +787,10 @@ BUS_DECODERS = {
         "UART", "uart", {"rx": "rx", "tx": "tx"}, _uart_options,
         [Stream("rx", "rx", ["rx-data", "rx-parity-err", "rx-break", "rx-warnings"]),
          Stream("tx", "tx", ["tx-data", "tx-parity-err", "tx-break", "tx-warnings"])],
-        lambda bus: {"baud_rate": bus["options"]["baud"],
-                     "data_bits": bus["options"]["data_bits"],
-                     "parity": bus["options"]["parity"],
-                     "stop_bits": bus["options"]["stop_bits"]},
+        lambda bus: {"baud_rate": bus["options"].get("baudrate", 115200),
+                     "data_bits": bus["options"].get("data_bits", 8),
+                     "parity": bus["options"].get("parity", "none"),
+                     "stop_bits": _number(bus["options"].get("stop_bits", 1))},
     ),
     "spi": BusDecoder(
         "SPI", "spi", {"clk": "clk", "mosi": "mosi", "miso": "miso", "cs": "cs"},
@@ -761,12 +799,15 @@ BUS_DECODERS = {
                 {"cs": ["mosi-transfer", "warnings"]}),
          Stream("miso", "miso", ["miso-data", "warnings"],
                 {"cs": ["miso-transfer", "warnings"]})],
-        lambda bus: {"spi_mode": bus["options"]["mode"],
-                     "spi_bit_order": bus["options"]["bit_order"],
-                     "spi_cs_polarity": bus["options"]["cs_polarity"]},
+        lambda bus: {"spi_mode": 2 * int(bus["options"].get("cpol", 0))
+                     + int(bus["options"].get("cpha", 0)),
+                     "spi_bit_order": bus["options"].get("bitorder", "msb-first")
+                     .replace("-", "_"),
+                     "spi_cs_polarity": bus["options"].get("cs_polarity", "active-low")
+                     .replace("-", "_")},
     ),
     "i2c": BusDecoder(
-        "I2C", "i2c", {"scl": "scl", "sda": "sda"}, lambda o: {},
+        "I2C", "i2c", {"scl": "scl", "sda": "sda"}, dict,
         [Stream(None, None, ["start", "repeat-start", "stop", "ack", "nack",
                              "address-read", "address-write", "data-read",
                              "data-write", "warnings"])],
@@ -791,17 +832,24 @@ def load_plan(sr_path):
         return None
     except (OSError, ValueError) as e:
         raise Error(f"{path} is unreadable: {e}")
-    if not isinstance(plan, dict) or plan.get("version") != PLAN_VERSION:
+    if not isinstance(plan, dict) or plan.get("version") not in PLAN_VERSIONS:
         version = plan.get("version") if isinstance(plan, dict) else None
         raise Error(f"{path}: unknown plan version {version!r}")
+    if plan["version"] == 1:
+        for bus in plan.get("buses", []):
+            bus["options"] = legacy_options(bus.get("protocol"), bus.get("options"))
     return plan
 
 
 def run_sigrok(path, decoder, pins, options, classes, sigrok):
-    """Run one sigrok decoder over a burst and return its annotation lines."""
+    """Run one sigrok decoder over a burst and return its annotation lines.
+
+    ``classes`` None asks for every annotation class of the decoder.
+    """
     spec = ":".join([decoder] + [f"{k}={v}" for k, v in pins.items()] +
                     [f"{k}={v}" for k, v in options.items()])
-    argv = [sigrok, "-i", path, "-P", spec, "-A", decoder + "=" + ":".join(classes),
+    shown = decoder if classes is None else decoder + "=" + ":".join(classes)
+    argv = [sigrok, "-i", path, "-P", spec, "-A", shown,
             "--protocol-decoder-samplenum"]
     try:
         done = subprocess.run(argv, capture_output=True, timeout=600, check=False)
@@ -815,7 +863,7 @@ def run_sigrok(path, decoder, pins, options, classes, sigrok):
 
 def decode_bus(sr_path, bus, base_gpio, sigrok, gap_bytes=DEFAULT_GAP_BYTES):
     """Decode one plan bus of a burst into messages, each with its direction."""
-    spec = BUS_DECODERS[bus["protocol"]]
+    spec = bus_decoder(bus)
     wires = bus["wires"]
     pins = {spec.pins[w]: f"GPIO{base_gpio + ch}" for w, ch in wires.items()}
     options = spec.options(bus.get("options") or {})
@@ -836,6 +884,71 @@ def decode_bus(sr_path, bus, base_gpio, sigrok, gap_bytes=DEFAULT_GAP_BYTES):
             out.append(message)
     out.sort(key=lambda m: (m["start"], m["end"]))
     return out
+
+
+def generic_messages(lines, stream, bus, gap_bytes=DEFAULT_GAP_BYTES):
+    """Group any decoder's annotations into messages wherever the line is idle.
+
+    For decoders without a description (D-40). Every annotation is kept as
+    text in ``psf.annotations``, except single-character ones (bit values),
+    which would bury the rest. Lines that are one hex byte make the payload.
+    """
+    events = []
+    for line in lines:
+        m = ANNOTATION_RE.match(line.strip())
+        if not m:
+            continue
+        text = m.group("text").strip()
+        if m.group("cls"):
+            text = f"{m.group('cls')}: {text}"
+        events.append({"start": int(m.group("start")), "end": int(m.group("end")),
+                       "text": text})
+    events.sort(key=lambda e: (e["start"], e["end"]))
+    lengths = sorted(e["end"] - e["start"] for e in events)
+    typical = lengths[len(lengths) // 2] if lengths else 0
+    gap = gap_bytes * max(typical, 1)
+    messages, current = [], []
+
+    def close():
+        if not current:
+            return
+        words = [e["text"] for e in current if len(e["text"]) > 1]
+        payload = bytes(int(e["text"], 16) for e in current
+                        if re.fullmatch(r"[0-9A-Fa-f]{2}", e["text"]))
+        errors = [t for t in words if ERROR_TEXT_RE.search(t)]
+        messages.append({
+            "start": current[0]["start"],
+            "end": max(e["end"] for e in current),
+            "payload": payload,
+            "errors": errors,
+            "fields": {
+                "decoder": bus["protocol"],
+                "annotations": words[:GENERIC_MAX_ANNOTATIONS],
+                "annotation_count": len(words),
+            },
+        })
+        current.clear()
+
+    for event in events:
+        if current and event["start"] - max(e["end"] for e in current) > gap:
+            close()
+        current.append(event)
+    close()
+    return messages
+
+
+def generic_decoder(bus):
+    """A description for a decoder sr2es has none for: one sigrok run with
+    every annotation class, the plan's wire ids as sigrok's channel names."""
+    return BusDecoder(
+        bus.get("decoder_name") or bus["protocol"].upper(), bus["protocol"],
+        {wire: wire for wire in bus["wires"]}, dict,
+        [Stream(None, None, None)], lambda b: {}, messages=generic_messages)
+
+
+def bus_decoder(bus):
+    """The description to decode a plan bus with."""
+    return BUS_DECODERS.get(bus["protocol"]) or generic_decoder(bus)
 
 
 def _data_channel(bus):
@@ -881,10 +994,7 @@ def plan_documents(sr_path, start_ns, rate_hz, opts, extra, plan):
             doc["psf"].update(plan_bus_fields(bus, plan))
             docs.append(stamp_event_id(doc))
             continue
-        if bus["protocol"] not in BUS_DECODERS:
-            raise Error(f"bus {bus['bus_name']}: no decoder for protocol "
-                        f"{bus['protocol']!r}")
-        spec = BUS_DECODERS[bus["protocol"]]
+        spec = bus_decoder(bus)
         for message in decode_bus(sr_path, bus, base_gpio, opts.sigrok, opts.gap_bytes):
             opts.channel, opts.base_gpio = message["channel"], base_gpio
             opts.port = names.get(message["channel"])

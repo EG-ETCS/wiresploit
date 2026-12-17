@@ -12,12 +12,18 @@ saving, not at Start. The agent checks again.
   channels, 100 for 4, 200 for 1 or 2 (D-05).
 - Each channel belongs to one bus of the same protocol, as the wire of its
   type; a bus has the wires its protocol needs.
+- A protocol is a sigrok decoder id or raw; its wire types and options come
+  from the Node's decoder catalog (app/models/decoder_rules.py, D-40).
 """
 from __future__ import annotations
 
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.models.decoder_rules import (
+    BUILTIN, RAW, Catalog, check_options, legacy_options, required_wires, wire_types,
+)
 
 NAME_PATTERN = r"^[A-Za-z0-9._-]{1,32}$"
 RATE_PATTERN = r"^\d+(\.\d+)?[kMG]?$"
@@ -26,16 +32,9 @@ PIO_CLOCK_HZ = 200_000_000
 MAX_RATE_HZ = {1: 200_000_000, 2: 200_000_000, 4: 100_000_000, 8: 50_000_000}
 BLOCK_SIZES = (1, 2, 4, 8)
 
-Protocol = Literal["uart", "spi", "i2c", "raw"]
-TYPES: dict[str, tuple[str, ...]] = {
-    "uart": ("rx", "tx"),
-    "spi": ("clk", "mosi", "miso", "cs"),
-    "i2c": ("scl", "sda"),
-    "raw": ("level",),
-}
-REQUIRED: dict[str, tuple[str, ...]] = {
-    "uart": ("rx",), "spi": ("clk",), "i2c": ("scl", "sda"), "raw": (),
-}
+# A sigrok decoder id (uart, spi, can, onewire_link, ...) or raw (D-40).
+PROTOCOL_PATTERN = r"^[A-Za-z0-9_.-]{1,32}$"
+OptionValue = int | float | str
 _SUFFIX = {"": 1, "k": 1_000, "M": 1_000_000, "G": 1_000_000_000}
 
 
@@ -43,53 +42,28 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class UartOptions(_Strict):
-    baud: int = Field(default=115200, ge=50, le=20_000_000)
-    data_bits: Literal[5, 6, 7, 8] = 8
-    parity: Literal["none", "even", "odd"] = "none"
-    stop_bits: Literal[1, 2] = 1
-
-
-class SpiOptions(_Strict):
-    mode: Literal[0, 1, 2, 3] = 0
-    bit_order: Literal["msb_first", "lsb_first"] = "msb_first"
-    cs_polarity: Literal["active_low", "active_high"] = "active_low"
-
-
-class I2cOptions(_Strict):
-    address_bits: Literal[7, 10] = 7
-
-
-class RawOptions(_Strict):
-    pass
-
-
-OPTIONS_MODELS: dict[str, type[_Strict]] = {
-    "uart": UartOptions, "spi": SpiOptions, "i2c": I2cOptions, "raw": RawOptions,
-}
-
-
 class CaptureChannel(_Strict):
     """One channel that is on: its name, protocol, wire type and bus."""
 
     channel: int = Field(ge=0, le=7)
     name: str = Field(pattern=NAME_PATTERN)
-    protocol: Protocol
-    type: str = Field(min_length=1, max_length=16)
+    protocol: str = Field(pattern=PROTOCOL_PATTERN)
+    type: str = Field(min_length=1, max_length=32)
     bus_name: str = Field(pattern=NAME_PATTERN)
 
 
 class CaptureBus(_Strict):
-    """One decoder: its wires (type -> channel) and its protocol's settings."""
+    """One decoder: its wires (type -> channel) and its settings, under
+    sigrok's own option ids (D-40). Options saved before D-40 are converted."""
 
     bus_name: str = Field(pattern=NAME_PATTERN)
-    protocol: Protocol
-    wires: dict[str, int] = Field(min_length=1, max_length=4)
-    options: dict = Field(default_factory=dict)
+    protocol: str = Field(pattern=PROTOCOL_PATTERN)
+    wires: dict[str, int] = Field(min_length=1, max_length=8)
+    options: dict[str, OptionValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def options_match_protocol(self) -> "CaptureBus":
-        self.options = OPTIONS_MODELS[self.protocol].model_validate(self.options).model_dump()
+    def sigrok_option_names(self) -> "CaptureBus":
+        self.options = legacy_options(self.protocol, self.options)
         return self
 
 
@@ -107,6 +81,7 @@ class CaptureConfig(_Strict):
     @model_validator(mode="after")
     def wiring_and_rate_fit(self) -> "CaptureConfig":
         check_wiring(self)
+        check_decoders(self, BUILTIN, strict=False)
         check_rate(rate_hz(self.rate), recorded_width(self))
         return self
 
@@ -156,11 +131,6 @@ def check_wiring(config: CaptureConfig) -> None:
         if ch.channel in seen:
             raise ValueError(f"ch{ch.channel} is listed twice")
         seen.add(ch.channel)
-        if ch.type not in TYPES[ch.protocol]:
-            raise ValueError(
-                f"ch{ch.channel} is {ch.protocol}, so its type must be one of "
-                f"{', '.join(TYPES[ch.protocol])}, not {ch.type}"
-            )
     buses = {}
     for bus in config.buses:
         if bus.bus_name in buses:
@@ -185,8 +155,35 @@ def check_wiring(config: CaptureConfig) -> None:
             raise ValueError(f"bus {name} has no channel that is on")
         if bus.wires != wires:
             raise ValueError(f"bus {name} lists wires {bus.wires}, but its channels give {wires}")
-        for wire in REQUIRED[bus.protocol]:
-            if wire not in wires:
-                raise ValueError(f"bus {name} needs a {wire} channel")
-        if bus.protocol == "spi" and "mosi" not in wires and "miso" not in wires:
-            raise ValueError(f"bus {name} needs a mosi or miso channel")
+
+
+def check_decoders(config: CaptureConfig, catalog: Catalog, strict: bool = True) -> None:
+    """Check wire types, required wires and options against a decoder catalog,
+    and fill each bus's options with its decoder's defaults.
+
+    ``strict`` False skips protocols the catalog does not have: the model
+    checks with the builtin UART, SPI and I2C catalog, and a decoder only the
+    Node knows is checked when its catalog is known (on Save) or by the agent.
+    """
+    def known(protocol: str) -> bool:
+        return protocol == RAW or protocol in catalog
+
+    for ch in config.channels:
+        if not strict and not known(ch.protocol):
+            continue
+        types = wire_types(catalog, ch.protocol)
+        if ch.type not in types:
+            raise ValueError(
+                f"ch{ch.channel} is {ch.protocol}, so its type must be one of "
+                f"{', '.join(types)}, not {ch.type}"
+            )
+    for bus in config.buses:
+        if not strict and not known(bus.protocol):
+            continue
+        for wire in required_wires(catalog, bus.protocol):
+            if wire not in bus.wires:
+                raise ValueError(f"bus {bus.bus_name} needs a {wire} channel")
+        try:
+            bus.options = check_options(catalog, bus.protocol, bus.options)
+        except ValueError as error:
+            raise ValueError(f"bus {bus.bus_name}: {error}") from None

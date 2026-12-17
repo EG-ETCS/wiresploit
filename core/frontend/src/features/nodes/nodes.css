@@ -133,7 +133,7 @@
 .channel-button.is-recorded { border-style: dashed; }
 .channel-button:disabled { opacity: 0.55; cursor: not-allowed; }
 .channel-table { border: 1px solid var(--border-soft); border-radius: var(--radius-sm); margin-top: 8px; }
-.channel-row { display: grid; grid-template-columns: 120px minmax(0, 1.3fr) 120px 96px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--border-soft); }
+.channel-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 0.8fr); gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--border-soft); }
 .channel-row.is-head { border-top: 0; font-size: var(--text-xs); color: var(--text-dim); }
 .channel-row [role="cell"] { min-width: 0; }
 .channel-row .input { width: 100%; min-width: 0; padding: 6px 8px; }
@@ -146,6 +146,8 @@
 .channel-protocol { display: flex; align-items: center; gap: 6px; }
 .lane-mark { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .lane-mark.is-raw { border: 1.5px solid var(--text-dim); }
+.decoder-filter { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.decoder-filter .input { width: 260px; padding: 6px 8px; }
 .decoder-card { border: 1px solid var(--border-soft); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 8px; }
 .decoder-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .decoder-wires { margin-left: auto; font: var(--text-xs) var(--mono); color: var(--text-dim); }

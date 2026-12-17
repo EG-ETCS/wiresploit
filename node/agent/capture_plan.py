@@ -8,7 +8,8 @@ Owner: node
 
 The plan is written to ``<session folder>/capture_plan.json`` before pi5la
 starts. sr2es reads it and decodes every bus of each burst: UART (rx and tx),
-SPI, I2C, and raw buses as one document per burst.
+SPI and I2C in detail, any other sigrok decoder with its generic runner, and
+raw buses as one document per burst.
 
 Rules (the same as Core's channel screen, docs/proposals/node-channel-config/):
 
@@ -18,23 +19,18 @@ Rules (the same as Core's channel screen, docs/proposals/node-channel-config/):
   channels, 100 for 4, and 200 for 1 or 2 (50 MB/s of packed samples).
 - Every channel belongs to exactly one bus of the same protocol, and the bus
   lists it as the wire of its type. A bus has the types its protocol needs.
+- A protocol is a decoder this Node's sigrok has, or raw; wire types and
+  options come from that decoder (``decoder_rules``, D-40).
 """
+
+from decoder_rules import RuleError, check_options, check_wires, decoder_for, wire_types
 
 PIO_CLOCK_HZ = 200_000_000
 BASE_GPIO = 2
 BLOCK_SIZES = (1, 2, 4, 8)
 MAX_RATE_HZ = {1: 200_000_000, 2: 200_000_000, 4: 100_000_000, 8: 50_000_000}
 PLAN_FILE_NAME = "capture_plan.json"
-PLAN_VERSION = 1
-
-# The channel types each protocol has, and the ones a bus cannot do without.
-TYPES = {
-    "uart": ("rx", "tx"),
-    "spi": ("clk", "mosi", "miso", "cs"),
-    "i2c": ("scl", "sda"),
-    "raw": ("level",),
-}
-REQUIRED = {"uart": ("rx",), "spi": ("clk",), "i2c": ("scl", "sda"), "raw": ()}
+PLAN_VERSION = 2
 
 SI_SUFFIXES = {"": 1, "k": 1_000, "M": 1_000_000, "G": 1_000_000_000}
 
@@ -95,7 +91,7 @@ def check_rate(hz, width):
         )
 
 
-def check_channels(channels):
+def check_channels(channels, catalog):
     """Check each channel on its own: no repeats, a type its protocol has."""
     seen = set()
     for index, channel in enumerate(channels):
@@ -103,8 +99,14 @@ def check_channels(channels):
         if number in seen:
             raise PlanError(f"channels.{index}.channel", f"ch{number} is listed twice")
         seen.add(number)
-        if channel["type"] not in TYPES[channel["protocol"]]:
-            allowed = ", ".join(TYPES[channel["protocol"]])
+        try:
+            types = wire_types(catalog, channel["protocol"])
+        except RuleError as error:
+            raise PlanError(
+                f"channels.{index}.protocol", f"ch{number}: {error}"
+            ) from None
+        if channel["type"] not in types:
+            allowed = ", ".join(types)
             raise PlanError(
                 f"channels.{index}.type",
                 f"ch{number} is {channel['protocol']}, so its type must be one of "
@@ -112,7 +114,7 @@ def check_channels(channels):
             )
 
 
-def check_buses(channels, buses):
+def check_buses(channels, buses, catalog):
     """Check that the buses and the channels describe the same wiring."""
     by_name = {}
     for index, bus in enumerate(buses):
@@ -153,15 +155,28 @@ def check_buses(channels, buses):
                 f"buses.{index}.wires",
                 f"bus {name} lists wires {bus['wires']}, but its channels give {wires}",
             )
-        for wire in REQUIRED[bus["protocol"]]:
-            if wire not in wires:
-                raise PlanError(
-                    f"buses.{index}.wires", f"bus {name} needs a {wire} channel"
-                )
-        if bus["protocol"] == "spi" and "mosi" not in wires and "miso" not in wires:
+        try:
+            check_wires(catalog, bus["protocol"], wires)
+        except RuleError as error:
+            raise PlanError(f"buses.{index}.wires", f"bus {name} {error}") from None
+
+
+def normal_buses(buses, catalog):
+    """The buses as the plan holds them: options checked and filled in with
+    the decoder's defaults, and the decoder's name for sr2es's events."""
+    out = []
+    for index, bus in enumerate(buses):
+        try:
+            options = check_options(catalog, bus["protocol"], bus.get("options"))
+        except RuleError as error:
             raise PlanError(
-                f"buses.{index}.wires", f"bus {name} needs a mosi or miso channel"
-            )
+                f"buses.{index}.options", f"bus {bus['bus_name']}: {error}"
+            ) from None
+        normal = dict(bus, options=options)
+        if bus["protocol"] != "raw":
+            normal["decoder_name"] = decoder_for(catalog, bus["protocol"])["name"]
+        out.append(normal)
+    return out
 
 
 def decode_choice(buses):
@@ -178,23 +193,29 @@ def decode_choice(buses):
         ``warnings`` is empty.
     """
     decoded = [bus for bus in buses if bus["protocol"] != "raw"]
-    if len(decoded) == 1 and decoded[0]["protocol"] == "uart":
+    if (
+        len(decoded) == 1
+        and decoded[0]["protocol"] == "uart"
+        and "rx" in decoded[0]["wires"]
+    ):
         bus = decoded[0]
         return {
             "protocol": "uart",
             "bus_name": bus["bus_name"],
             "channel": bus["wires"]["rx"],
-            "baud": bus["options"]["baud"],
+            "baud": bus["options"]["baudrate"],
         }, []
     return {"protocol": "raw"}, []
 
 
-def build_plan(config):
+def build_plan(config, catalog=None):
     """Check a capture config and turn it into a capture plan.
 
     Args:
         config: A capture config as a dict, already checked by
             ``agent_models.CaptureConfig``.
+        catalog: This Node's decoder catalog (``decoders.py``); None uses the
+            builtin UART, SPI and I2C catalog.
 
     Returns:
         ``(plan, warnings)``. ``plan`` holds the recorded block (``width``,
@@ -204,10 +225,15 @@ def build_plan(config):
     Raises:
         PlanError: the config cannot be recorded; ``field`` names the part.
     """
+    if catalog is None:
+        from decoders import builtin_catalog
+
+        catalog = builtin_catalog("no catalog given")
     channels = config["channels"]
     buses = config.get("buses", [])
-    check_channels(channels)
-    check_buses(channels, buses)
+    check_channels(channels, catalog)
+    check_buses(channels, buses, catalog)
+    buses = normal_buses(buses, catalog)
     width = block_size([channel["channel"] for channel in channels])
     hz = rate_hz(config["rate"])
     check_rate(hz, width)

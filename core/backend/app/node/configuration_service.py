@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from app.errors import Conflict, NotFound
+from app.errors import Conflict, Invalid, NotFound
 from app.models.node import NodeResult, NodeState, NodeStatus, NodeTarget
 from app.models.node_configuration import (
     ApplyAllResult, NodeConfig, NodeConfigurationRecord, NodeConfigurationResponse, NodeSetup,
@@ -21,7 +21,8 @@ from app.node.configuration_repository import NodeConfigurationRepository
 from app.node.directory import NodeDirectory
 from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
-from app.models.capture import default_capture
+from app.models.capture import check_decoders, default_capture
+from app.models.decoder_rules import node_catalog
 
 
 class NodeConfigurationService:
@@ -52,10 +53,25 @@ class NodeConfigurationService:
     async def save_config(self, node_id: str, config: NodeConfig) -> SaveNodeConfigurationResponse:
         target = await self._target(node_id)
         await self._assert_session_stopped()
+        config = self._checked_against_node(node_id, config)
         self._configs[node_id] = config
         node = (await self._views([target], probe=False))[0]
         node = node.model_copy(update={"config": config})
         return SaveNodeConfigurationResponse(node=node, delivery=self._stored(node_id))
+
+    def _checked_against_node(self, node_id: str, config: NodeConfig) -> NodeConfig:
+        """Check the capture's decoders against the ones this Node's sigrok
+        has, and fill in their defaults (D-40). A Node that reported no
+        decoders is checked by its agent at Start."""
+        catalog = node_catalog(self._sessions.capabilities(node_id))
+        if catalog is None:
+            return config
+        capture = config.capture.model_copy(deep=True)
+        try:
+            check_decoders(capture, catalog)
+        except ValueError as error:
+            raise Invalid(str(error)) from None
+        return config.model_copy(update={"capture": capture})
 
     async def apply_all(self, settings: NodeSettings) -> list[ApplyAllResult]:
         targets = await self._targets()

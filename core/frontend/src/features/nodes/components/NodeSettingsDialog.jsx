@@ -17,7 +17,7 @@ import CapabilitiesTab from './CapabilitiesTab.jsx'
 import NodeSettingsTab from './NodeSettingsTab.jsx'
 import CaptureChannels from './CaptureChannels.jsx'
 import TabBar from '../../../shared/components/TabBar.jsx'
-import { captureProblems, onboardLimits } from '../lib/captureConfig.js'
+import { captureProblems, decoderCatalog, onboardLimits } from '../lib/captureConfig.js'
 import { DESCRIPTION_MAX_CHARS, NODE_ROLES, NODE_STATUS, validateConfig } from '../lib/nodeConfig.js'
 import {
   dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
@@ -119,7 +119,8 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
   const paired = node ? isPaired(node) : false
   const isLocked = isSessionRunning || node?.status === NODE_STATUS.RUNNING
   const errors = useMemo(() => (draft ? validateConfig(draft.config) : {}), [draft])
-  const problems = useMemo(() => (draft ? captureProblems(draft.config.capture) : []), [draft])
+  const catalog = useMemo(() => decoderCatalog(node?.capabilities), [node?.capabilities])
+  const problems = useMemo(() => (draft ? captureProblems(draft.config.capture, catalog) : []), [draft, catalog])
   const problem = firstProblem(errors, problems)
   const dirty = Boolean(node && paired && isDirty(node, draft) && (!lastSaved[node.id] || isDirty(lastSaved[node.id], draft)))
   const name = node ? nameOf(node) : ''
@@ -395,7 +396,7 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
                   {tabId === 'capture' && (
                     <div className="ns-pane">
                       <CaptureChannels key={node.id} capture={draft.config.capture} onChange={(capture) => updateConfig({ capture })} disabled={isLocked}
-                        limits={onboardLimits(node.capabilities)} />
+                        limits={onboardLimits(node.capabilities)} catalog={catalog} />
                     </div>
                   )}
 

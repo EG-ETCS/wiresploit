@@ -95,6 +95,7 @@ def build(config, port):
     from capabilities import CapabilityWatcher, interface_for_ip, scan
     from capture_runner import CaptureRunner, load_args_module
     from core_finder import CoreFinder, fixed_core
+    from decoders import CatalogCache, capability_record
     from led import LedController, make_driver
     from pairing import PairingFile, read_node_id
     from status_reporter import (
@@ -106,6 +107,10 @@ def build(config, port):
 
     args_module = load_args_module(config.root)
     runner = CaptureRunner(config.get_pi5la_bin(), args_module.capture_command)
+    # The decoders this Node's sigrok has (D-40): read once, in the capability
+    # watcher's thread, and again only when sigrok-cli changes.
+    catalog = CatalogCache(config.get("SIGROK_CLI") or "sigrok-cli")
+    runner.get_catalog = catalog.get
     captures_dir = config.get_path("CAPTURES_DIR")
     os.makedirs(captures_dir, exist_ok=True)
     node_name = config.get("NODE_NAME")
@@ -185,7 +190,7 @@ def build(config, port):
         address = urllib.parse.urlsplit(local_address(core_url, port)).hostname
         if address and not ipaddress.ip_address(address).is_loopback:
             uplink = interface_for_ip(address)
-    scan_fn = functools.partial(
+    hardware_scan = functools.partial(
         scan,
         sys_root=config.get("SYS_ROOT") or "/sys",
         dev_root=config.get("DEV_ROOT") or "/dev",
@@ -194,6 +199,9 @@ def build(config, port):
         max_rate=f"{int(args_module.PIO_CLOCK_HZ / 1e6)}M",
         uplink_ifname=uplink,
     )
+
+    def scan_fn():
+        return hardware_scan(extra=[capability_record(catalog.get())])
 
     def on_capabilities(records, rev):
         agent.set_capabilities(records, rev)
