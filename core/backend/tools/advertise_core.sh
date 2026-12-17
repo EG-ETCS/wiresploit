@@ -51,7 +51,7 @@ fi
 
 service_xml="<?xml version=\"1.0\" standalone='no'?>
 <!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">
-<!-- Written by core/backend/tools/advertise_core.sh. Remove with --remove. -->
+<!-- Written by core/backend/tools/advertise_core.sh (run it with remove to delete). -->
 <service-group>
   <name replace-wildcards=\"yes\">Wiresploit Core on %h</name>
   <service>
