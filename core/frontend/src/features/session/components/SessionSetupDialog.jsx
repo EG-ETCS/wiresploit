@@ -4,7 +4,7 @@
  *          and details, and the session name. Confirm saves it and sends it
  *          to every node connected now; the dialog stays open so the analyst
  *          sees each node go Online -> Ready (or Error, with the reason).
- *          No node is needed: nodes that connect later get it automatically.
+ *          Opening a session prepares reachable Nodes in Ready; Capture starts separately.
  * Owner: Full Stack team
  *
  * A saved DUT cannot be edited: once picked, its details are read-only, so
@@ -182,7 +182,7 @@ export default function SessionSetupDialog({ session, onClose }) {
         <div className="modal-header">
           <div>
             <h2 id="session-dialog-title">Session setup</h2>
-            <p className="hint">The device under test and the session, sent to every configured node.</p>
+            <p className="hint">Opening the session prepares reachable Nodes in Ready. Capture stays stopped until you start it.</p>
           </div>
           <button type="button" className="btn btn-icon" onClick={onClose} disabled={isSending} aria-label="Close">
             ×
@@ -343,7 +343,7 @@ function initialForm(current, lastAnalyst) {
 function submitLabel(phase) {
   if (phase === PHASE.SENDING) return 'Saving…'
   if (phase === PHASE.SENT) return 'Done'
-  return 'Confirm'
+  return 'Open session'
 }
 
 /** What to tell the analyst once the setup is saved, from each node's answer. */
@@ -351,7 +351,7 @@ function describeSent(nodeResults) {
   if (nodeResults.length === 0) {
     return {
       tone: 'ok',
-      text: 'Session saved. No node is connected yet: each node gets it automatically when it connects.',
+      text: 'Session is open. Nodes will be prepared when they connect; start Capture separately when a Node is Ready.',
     }
   }
   const failed = nodeResults.filter((node) => !node.ok).length
@@ -360,8 +360,8 @@ function describeSent(nodeResults) {
       tone: 'warn',
       text:
         `Session saved. ${failed} of ${nodeResults.length} node${nodeResults.length === 1 ? '' : 's'} ` +
-        'did not take it yet; the Core keeps sending it automatically and the state updates here.',
+        'did not take it yet; the Core retries while they remain reachable. A Node that becomes Unreachable must join a new session after recovery.',
     }
   }
-  return { tone: 'ok', text: 'Session saved and sent to every node. Press Start capture when you are ready.' }
+  return { tone: 'ok', text: 'Session is open and sent to every node. They are Ready; press Start capture when you are ready.' }
 }

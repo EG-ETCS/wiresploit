@@ -173,7 +173,8 @@ machine-specific path in code, scripts or docs.
   `NODE_TOKEN`, `PAIRING_CODE` and `pairing.json` are credentials: only in
   `node.conf`, `pairing.json` or the environment, never in the repo or a log.
   When Core is lost (3 failed 5 s heartbeats) the agent stops Capture and
-  closes the session; see D-39.
+  closes the session. On recovery it reports Online; Core will not reopen that
+  session, so the analyst must open a new one; see D-39 and C-20.
 - `pi5la` finds the exporter in this order (`src/shipper.c`): the path given
   with `--sr2es PATH`; `sr2es.py` next to its own binary (the build folder);
   `sr2es` next to its own binary (an install folder); then `sr2es` on `PATH`.

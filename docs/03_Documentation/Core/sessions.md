@@ -1,8 +1,9 @@
 # Sessions
 
-A session is one recording of one DUT. The analyst sets it up, starts capture
-on every Node, stops it, and can open it again later. Core stores the session
-in Elasticsearch (`wiresploit-session`); the events themselves are in
+A session is one configured capture of one DUT. Opening it prepares Nodes in
+Ready without starting Capture. Capture can be stopped and restarted while the
+session remains open; closing the session returns its Nodes to Online. Core
+stores the session in Elasticsearch (`wiresploit-session`); events are in
 `wiresploit-event`, written by Fluent Bit.
 
 ## DUTs
@@ -24,11 +25,12 @@ the 5 newest saved DUTs; every DUT stays stored in `wiresploit-dut`.
 |---|---|---|
 | 1. Nodes appear | Nothing to do | Each Node agent sends its status every 5 s. The first report adds the Node (D-37) |
 | 2. Configure Nodes | Saves each Node's channels and buses in the Nodes panel | Checks the capture config and keeps it in memory. Nothing is sent to the Node yet (C-13) |
-| 3. Set up | Configure session: picks or adds a DUT, names the session, enters the analyst name, confirms | Saves the session as `configured` and sends the common session config to every Node. Node state: Online → Ready |
-| 4. Start | Start capture | Sends each Node its own capture config. The live timeline opens for this session. Session `running`; Node state: Recording |
+| 3. Open session | Configure session: picks or adds a DUT, names the session, enters the analyst name, confirms | Saves as `configured` and sends the common config. Node state: Online → Ready |
+| 4. Start Capture | Start capture | Sends each Node its own capture config. The live timeline opens for this session. Session `running`; Node state: Ready → Recording |
 | 5. Recording | Watches the live timeline | Fluent Bit stores every event and passes a copy to the live timeline |
-| 6. Stop | Stop capture | Sends Stop to every Node of the session. Session `stopped`. The live timeline still takes late events for 10 s (C-10) |
-| 7. Count | Nothing to do | About 12 s after Stop, saves the number of stored events (`event_count`). The session can now be opened from File › Open session. Core keeps the number correct afterwards (C-21) |
+| 6. Pause Capture | Stop capture | Stops Capture and leaves the session open. Node state: Recording → Ready. Capture can be started again |
+| 7. Close session | Close session | Stops Capture if needed, closes each Node session and returns Nodes to Online. The live timeline still takes late events for 10 s (C-10) |
+| 8. Count | Nothing to do | About 12 s after closing, saves the number of stored events (`event_count`). The session can now be opened from File › Open session. Core keeps the number correct afterwards (C-21) |
 
 A session can be set up before any Node is connected (C-05): each Node gets the
 session when it connects. Start needs at least one known Node.
@@ -37,9 +39,9 @@ session when it connects. Start needs at least one known Node.
 
 | State | Meaning |
 |---|---|
-| `configured` | Set up and sent to the Nodes; not started |
+| `configured` | Session open; Nodes are Ready when they have accepted its config. Capture may not have started yet or may be paused |
 | `running` | Recording |
-| `stopped` | Recorded. Its event count is added about 12 s after Stop |
+| `stopped` | Closed. Its event count is added about 12 s after Close session |
 | `cancelled` | Set up and never started; a new setup replaced it |
 
 There is one open session at a time (C-04). A new setup cancels a `configured`
@@ -50,37 +52,37 @@ starts again: set up a new one.
 
 | State | Meaning |
 |---|---|
-| Online | Known to Core; has no session yet, or its last session ended |
-| Ready | Took the session config of the open session |
-| Recording | Took Start for the session and records |
+| Online | Paired, reporting status, and has no open session |
+| Ready | Session is open; Capture is stopped and may be started or restarted |
+| Recording | Capture is running |
+| Unreachable | Core has received no status for 15 s. The Node closes its session; after recovery it is Online |
 | Error | The last order failed; the Node's error says why |
 
 ## When a Node fails
 
 Each Node records on its own, so a Node's failure is its own (C-20).
 
-- **At Start**, a Node that is unreachable, refuses the session or can't start
-  Capture shows as Error. The other Nodes record. The session starts even if
-  every Node failed.
-- **While the session records**, Core tries every Node that isn't recording it
-  again every 5 s (`SESSION_SYNC_S`). It sends the session config if the Node
-  lacks it, then Start. A Node that failed, was unreachable, or connected after
-  Start joins the recording this way.
-- **At Stop**, Core sends Stop to every Node of the session and records the
-  session as stopped even if a Node doesn't answer. A Node that later reports
-  it is still recording a session that is over is stopped by the same 5 s
-  loop.
+- **At Start**, a Node that refuses the session or can't start Capture shows
+  as Error; the other Nodes can record.
+- **While the session is open**, Core retries ordinary failed orders every 5 s
+  (`SESSION_SYNC_S`). If a Node misses status for 15 s, Core marks it
+  Unreachable and excludes it from that session. The Node agent stops Capture
+  and closes its session after three failed status sends. On recovery, Core
+  closes any session the Node still reports, marks it Online, and does not
+  automatically resume it in the same session. Open a new session for it to
+  participate again.
+- **At Pause Capture**, Core stops Capture and keeps the Node session open in
+  Ready. At **Close session**, Core stops Capture if needed, closes the Node
+  session and records the Core session as stopped. A Node that does not answer
+  may need attention when it reconnects.
 - **If Elasticsearch can't save the running session**, the Nodes that started
   are stopped again: a Node never records a session Core has no record of.
 
 These retries run outside the session lock, so a Node that doesn't answer
-never holds up the analyst's Start or Stop.
+never holds up the analyst's Start, Pause or Close.
 
-!!! note "Coming next"
-    An Unreachable state after 15 s without a status report, and a "Retry
-    connection" button in a Node's details for the analyst to try at once
-    instead of waiting for the next 5 s retry. See Q-06 and Q-07 in the
-    [decisions](decisions.md#open-questions).
+The Node details "Retry connection" button remains open work (Q-06). See the
+[decisions](decisions.md#open-questions).
 
 ## The event count
 
@@ -93,7 +95,7 @@ Events can reach Elasticsearch after the first count, so Core corrects it:
 
 | When | What Core does |
 |---|---|
-| About 12 s after Stop | First count. The session becomes completed |
+| About 12 s after Close session | First count. The session becomes completed |
 | A late event reaches `/ingest` | Counts that session again 2 s later and saves the new number |
 | Every 60 s, and when Core starts | Counts every completed session in one query and saves the ones that differ |
 
@@ -141,6 +143,6 @@ Set in `core/backend/.env`; `app/config.py` documents each one.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `SESSION_SYNC_S` | `5` | How often Core retries Nodes not recording the open session, stops Nodes still recording an ended one, and counts stopped sessions |
+| `SESSION_SYNC_S` | `5` | How often Core retries ordinary Node orders, observes heartbeat timeouts, stops Nodes still recording an ended session, and counts stopped sessions |
 | `NODE_TIMEOUT_S` | `5` | How long Core waits for one Node to answer |
 | `ES_URL`, `ES_API_KEY` | `http://localhost:9200`, none | Elasticsearch for DUTs, sessions and the event count. The key is a credential: only in `.env` or the environment |

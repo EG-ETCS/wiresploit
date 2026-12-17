@@ -75,6 +75,5 @@ Not done yet:
 - The tabs, filter and limits in a browser against stored sessions. Unit tests
   and `vite build` pass.
 - The payload search (text or hex) in Elasticsearch (C-18).
-- Unreachable after 15 s without a status report, and the analyst's "Retry
-  connection" for an Unreachable Node (Q-06).
+- The analyst's "Retry connection" action for an Unreachable Node (Q-06).
 - Pairing, which replaces the shared Node token.

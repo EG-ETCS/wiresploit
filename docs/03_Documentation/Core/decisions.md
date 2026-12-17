@@ -85,9 +85,10 @@ first appeared.
 ### C-05. A session can be set up before any Node is connected
 
 - **Decision:** Confirm saves the session even with no Node connected. Every
-  `SESSION_SYNC_S` (5 s) Core sends the set-up session to each Node that does
-  not have it yet, so a Node that connects later turns Ready. Start is refused
-  while no Node is connected. A Node's setup is frozen while a session runs.
+  `SESSION_SYNC_S` (5 s) Core sends the set-up session to each eligible Node
+  that does not have it yet, so a Node that connects later turns Ready. Start
+  is refused while no Node is connected or every known Node has timed out. A
+  Node's setup is frozen while a session runs.
 - **Why:** the analyst can prepare a session while the bench is being wired.
 - **Date:** 2026-12-05.
 
@@ -118,27 +119,23 @@ first appeared.
 
 ### C-20. A Node's failure is its own: Start goes on, Core retries the Node
 
-- **Decision:** at Start, each Node that takes the session config and starts
-  records; a Node that fails (unreachable, refused, Capture failed) shows as
-  error and does not stop the others. The session starts even if every Node
-  failed; Start is refused only when Core knows no Node at all. While the
-  session records, the sync loop (every `SESSION_SYNC_S`, 5 s) sends the
-  session config (if missing) and Start again to every known Node that is
-  not recording it, so a Node that failed, was unreachable or connected
-  later joins the recording. These orders go out outside the session lock,
-  so a Node that does not answer never holds up the analyst's Start or
-  Stop. Stop goes to every Node of the session and is recorded even if some
-  fail; a Node that later reports it is still recording a session that is
-  not the recording one is stopped by the sync loop. If saving the running
-  session fails, the Nodes that started are stopped again: a Node must
-  never record a session Core has no record of.
-- **Why:** each Node records on its own (D-33). One broken or unreachable
-  Node must not cancel the recording of the others; its orders can be
-  repeated, so Core simply tries again. Replaces C-06.
-- **Still to do:** the analyst's "Retry connection" for an Unreachable Node,
-  and Unreachable after 15 s without a status report (Q-06). The retry and
-  the stop of a Node that missed its Stop are still to be agreed with the
-  Node team (Q-07).
+- **Decision:** at Start, each eligible Node that takes the session config
+  and starts records; a Node that fails an order shows as error and does not
+  stop the others. While the session records, the sync loop retries ordinary
+  failed orders. If a Node misses status for 15 s, Core marks it
+  `unreachable` and excludes it from that session. The Node agent stops
+  Capture and closes its session after three failed status sends. If it
+  reconnects still reporting Ready or Running, Core closes that session
+  before accepting its status as Online. The Node does not automatically
+  rejoin the same Core session; it may join after the analyst opens a new
+  session. Stop goes to participating Nodes and is recorded even if some
+  fail. If saving the running session fails, Nodes that started are stopped
+  again: a Node must never record a session Core has no record of.
+- **Why:** each Node records on its own (D-33). An ordinary failed order on
+  one Node must not cancel recording on the others. A heartbeat timeout ends
+  that Node's participation so capture cannot silently resume. Replaces C-06.
+- **Still to do:** the analyst's "Retry connection" for an Unreachable Node
+  and the stop of a Node that missed its Stop (Q-07).
 - **Date:** 2026-12-09.
 
 ### C-21. `event_count` is the ground truth, and Core keeps it correct
@@ -276,16 +273,30 @@ first appeared.
   (D-36).
 - **Date:** 2026-12-06.
 
+### C-25. Stopping Capture keeps the session Ready; closing returns Nodes Online
+
+- **Decision:** `POST /sessions` opens the Node session and moves it to
+  Ready without starting Capture. `POST /sessions/{id}/start` starts Capture
+  and moves it to Running. `POST /sessions/{id}/capture/stop` stops Capture
+  but keeps the session open in Ready, so Capture can be started again.
+  `POST /sessions/{id}/close` stops Capture if needed, closes the session and
+  returns participating Nodes to Online. The existing `/stop` route continues
+  to close the session for compatibility.
+- **Why:** Capture can be paused or restarted without discarding the session
+  configuration; ending the session is a separate action.
+- **Date:** 2026-12-17.
+
 ### C-14. Node states come from Core's orders and the Nodes' reports
 
 - **Decision:** Core keeps each Node's state in memory: `online`, `ready`
-  (took the session), `recording` (took Start) and `error` (the last order
-  failed). The answers to Core's own orders set it, and so do the Nodes'
-  status reports, which map the agent's `Online`, `Ready`, `Running` onto
-  `online`, `ready`, `recording`; a failed Capture shows as `error` with the
-  Node's reason (D-36). A report needs the shared token; its first one adds
-  the Node (D-37). After a Core restart, every Node shows `online` until its
-  next report, within 5 s.
+  (session open, Capture stopped), `recording` (Capture running),
+  `unreachable` (no status for 15 s) and `error` (the last order failed).
+  Orders and reports set the state. On recovery from `unreachable`, Core
+  closes any session the Node still reports and sets it to `online`; it does
+  not resume that Node in the same Core session. A fresh session is required.
+  A report needs the shared token; its first one adds the Node (D-37). After a
+  Core restart, known Nodes start as `online`; they become `unreachable` if no
+  report arrives within 15 s of their first status check.
 - **Why:** reports keep Core right when a Node changes on its own (pi5la
   crashes, the agent restarts) and not only when Core gives an order.
 - **Date:** 2026-12-06.
@@ -477,14 +488,10 @@ once answered.
   gets a 201 and its events are dropped. D-28 requires a catch-all
   (`Match *`). D-30 also says this config is not kept in the repo. Keep it
   here and change `Match` to `*`?
-- **Q-06. Unreachable and "Retry connection".** D-33 marks a Node
-  Unreachable after 15 s without a status report, and the analyst should see
-  a "Retry connection" button in the Node's details for an Unreachable Node.
-  Today Core marks a Node unreachable only when the Nodes panel's own check
-  fails, and keeps no "last seen" time. Both need changes to the Node
-  handling in `core/backend/app/node/`, which only its owners change. Should
-  that code be changed, or should Core add this in a separate module that
-  reads the status reports?
+- **Q-06. Retry connection button.** Core now marks a Node Unreachable after
+  15 s without status and prevents it from resuming the same session on
+  recovery. The separate analyst-facing "Retry connection" button remains
+  open for the Nodes details UI.
 - **Q-07. Retrying and stopping a Node (C-20).** While a session records,
   Core sends the session config and Start again every 5 s to a Node not
   recording it, including a Node whose last order failed, and stops a Node

@@ -23,9 +23,10 @@ import logging
 import re
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, HTTPException, Path, Request
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Path, Request
 from pydantic import BaseModel
 
+from app.node.client import NodeCommandError
 from app.node.directory import address_problem
 
 router = APIRouter(prefix="/api/v1/nodes", tags=["node"])
@@ -80,6 +81,7 @@ async def node_status(
     node_id: NodeId,
     status: dict[str, Any],
     request: Request,
+    background_tasks: BackgroundTasks,
     authorization: str = Header(default=""),
 ):
     state = request.app.state
@@ -120,9 +122,26 @@ async def node_status(
             raise HTTPException(400, "the first status from a Node must carry its address")
         led_color = None
     recorded = nodes.record_status(node_id, status)
+    recovery_session = nodes.recovery_session(node_id)
+    if recovery_session:
+        background_tasks.add_task(
+            _close_recovered_session, nodes, node_id, recovery_session
+        )
     return {
         "node_id": node_id,
         "state": recorded.state.value,
         "capabilities_rev": recorded.capabilities_rev,
         "led_color": led_color,
     }
+
+
+async def _close_recovered_session(nodes, node_id: str, session_id: str) -> None:
+    """Finish recovery outside the heartbeat request so its short timeout is met."""
+    try:
+        await nodes.close_recovered_session(node_id, session_id)
+    except NodeCommandError as error:
+        log.warning(
+            "could not close recovered session %s on %s: %s", session_id, node_id, error
+        )
+    else:
+        nodes.confirm_recovery_closed(node_id)

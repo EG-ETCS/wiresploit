@@ -33,20 +33,17 @@ class NodeResult:
 class NodeState(str, Enum):
     """Where a node is, as far as the Core knows.
 
-    online     configured, no session info sent yet (or the last session ended)
-    ready      accepted the session + DUT info of session_id
-    recording  accepted start for session_id
+    online     paired and sending status, with no open session
+    ready      session open for session_id; Capture is stopped
+    recording  Capture is running for session_id
+    unreachable Core has received no status for the heartbeat timeout
     error      the last command failed; see error
-
-    Today these come only from the answers to the Core's own commands, because
-    nodes do not report anything yet. When nodes send acks and heartbeats, the
-    Node Router records them through NodeService.record() and the UI shows them
-    without any other change.
     """
 
     ONLINE = "online"
     READY = "ready"
     RECORDING = "recording"
+    UNREACHABLE = "unreachable"
     ERROR = "error"
 
 

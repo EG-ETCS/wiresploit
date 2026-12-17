@@ -18,9 +18,10 @@ Core is the central Wiresploit system. The **Backend** (`core/backend/`,
 FastAPI) holds the rules. The **web application** (`core/frontend/`, React,
 Vite) is what the analyst uses.
 
-- **Session**: the analyst picks or adds a DUT, names the session and confirms.
-  Core sends the session to every Node, starts and stops Capture on all of
-  them, and stores the session in Elasticsearch.
+- **Session**: the analyst picks or adds a DUT, names the session and opens
+  it. Nodes become Ready without starting Capture. Capture can be stopped and
+  restarted while the session stays open; closing the session returns its
+  Nodes to Online.
 - **Live timeline**: events reach the analyst's screen as they are captured,
   in time order, for the session being recorded only.
 - **Nodes**: Core learns its Nodes from their status reports, keeps their
@@ -31,16 +32,18 @@ Vite) is what the analyst uses.
 ```
 1. Nodes appear    agent ──PUT /api/v1/nodes/{id}/status (every 5 s)──▶ Core      (D-37)
 2. Configure       analyst saves each Node's channels and buses (kept in Core)  (C-13)
-3. Confirm         POST /sessions ──▶ every Node: common session config         (C-05, D-36)
+3. Open session    POST /sessions ──▶ every eligible Node: common config       (C-05, D-36)
                    Node state: online → ready
-4. Start           POST /sessions/{id}/start ──▶ every Node: its capture config (C-20)
+4. Start Capture   POST /sessions/{id}/start ──▶ every eligible Node: capture config (C-20)
                    live timeline opens to (session_id, dut_id); state → recording
-                   a Node that failed is tried again every 5 s and joins later
+                   ordinary failed orders retry; a Node that misses status for 15 s
+                   is excluded from this session and returns Online on recovery
 5. Recording       pi5la → sr2es ──▶ Fluent Bit ──┬──▶ Elasticsearch wiresploit-event
                                                    └──▶ Core POST /ingest ──SSE /stream──▶ UI
-6. Stop            POST /sessions/{id}/stop ──▶ every Node: capture/stop, close
+6. Pause Capture   POST /sessions/{id}/capture/stop ──▶ stop Capture; Node stays Ready
+7. Close session   POST /sessions/{id}/close ──▶ stop Capture and close session; Node Online
                    live timeline takes late events for 10 s more         (C-10)
-7. Count           ~12 s after Stop, event_count is saved; corrected on   (C-21)
+8. Count           ~12 s after close, event_count is saved; corrected on  (C-21)
                    late events and every 60 s
 ```
 
@@ -68,7 +71,7 @@ npm test
   agents (`pi-a` on 8701, `pi-b` on 8702) using the fake pi5la. The agents
   start unpaired, reach Core with a fixed `CORE_URL` (no mDNS) and print their
   pairing codes at start. Open the Nodes panel, pair a Node under "Not paired"
-  with its code, configure it, Configure session, Start and Stop. Paired Nodes
+  with its code, configure it, Open session, Start Capture, Pause and Close. Paired Nodes
   are kept in `core/backend/.dev-data/` (gitignored). `--only core` and
   `--only agents` run one half alone, with `--captures <folder>` for the
   agents, to stop and start Core while a capture runs.
@@ -93,7 +96,7 @@ each one.
 | `WIRESPLOIT_API_PORT`, `WIRESPLOIT_EVENTS_PORT` | `8000`, `9880` | The API port and Fluent Bit's HTTP input port, both advertised to Nodes in the mDNS record |
 | `WIRESPLOIT_NODES` | empty | Optional `id=http://<pi-host>:8701,...`, only for a Node that cannot reach Core (D-37) |
 | `NODE_TIMEOUT_S` | `5` | How long Core waits for one Node to answer |
-| `SESSION_SYNC_S` | `5` | How often Core resends the session (and Start, while recording) to Nodes that lack it, stops Nodes still recording an ended session, and counts stopped sessions |
+| `SESSION_SYNC_S` | `5` | How often Core retries ordinary Node orders, observes heartbeat timeouts, stops Nodes still recording an ended session, and counts stopped sessions |
 | `REORDER_DELAY_MS` | `0` | Hold before releasing live events; 0 is "show now, fix later" (C-08) |
 
 `WIRESPLOIT_NODE_TOKEN` and `ES_API_KEY` are credentials, and so is every
@@ -134,13 +137,12 @@ These are load-bearing. Each links to the decision that explains it.
 
 ### Session
 
-1. **A Node's failure is its own.** A Node that fails at Start never stops
-   the others, and the session starts even if every Node failed. The sync
-   loop sends the session and Start again every 5 s to each Node not
-   recording it, outside the session lock, and stops a Node still recording
-   a session that is over. If saving the running session fails, the Nodes
-   that started are stopped: never leave a Node recording a session Core
-   has no record of (C-20).
+1. **A Node's failure is its own.** An ordinary failed order on a Node does
+   not stop the others; the sync loop retries it every 5 s. A Node missing
+   status for 15 s becomes Unreachable, is excluded from that session, and
+   returns Online after its session is closed on recovery. If saving the
+   running session fails, the Nodes that started are stopped: never leave a
+   Node recording a session Core has no record of (C-20).
 2. **One open session at a time.** A new setup cancels a `configured` one and
    is refused while one is `running`. A stopped session never starts again
    (C-04).
@@ -250,7 +252,7 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Session models | `backend/app/models/session.py`, `dut.py` | Records, API bodies, strict mappings, voltage check |
 | Live timeline | `backend/app/live_timeline/` (`router`, `service`, `reorder_buffer`) | `/ingest`, `/stream` (SSE), `/live/stats`, session filter |
 | Event model | `backend/app/models/event.py` | Event fields, `iso_to_ns` |
-| Nodes | `backend/app/node/` (`service`, `client`, `directory`, `status_router`, `configuration_*`) | Node states, orders to agents, announced Nodes, status reports, capture configs |
+| Nodes | `backend/app/node/` (`service`, `client`, `directory`, `status_router`, `configuration_*`) | Node states and heartbeat expiry, orders to agents, announced Nodes, status reports, capture configs |
 | Node models | `backend/app/models/node.py`, `capture.py`, `node_configuration.py` | Node states, the capture config and its rules |
 | Fluent Bit | `backend/tools/fluent-bit/` | Compose file, `fluent-bit.conf`, the ingest pipeline |
 | Tests | `backend/tests/` | `test_session_dut.py`, `test_live_timeline.py`, `test_node_agent.py` |
@@ -295,7 +297,6 @@ Not yet:
 - The event-type filter, the packet limits and "Jump to newest" (C-19) in a
   browser. Unit tests and `vite build` pass, and the hooks were run against
   a fake Backend; scrolling itself is not tested.
-- Unreachable after 15 s without a status report (D-33). Today Core marks a
-  Node unreachable only when the Nodes panel's own check fails.
+- The Nodes details "Retry connection" action for an Unreachable Node (Q-06).
 - Pairing, which replaces the shared token.
 - The open questions Q-01 to Q-08 in the decision log.
