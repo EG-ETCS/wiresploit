@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Monitor mode on one page · Wiresploit Node</title>
+<link rel="stylesheet" href="../../../onboarding/brand/fonts.css">
+<link rel="stylesheet" href="../../../onboarding/brand/colors.css">
+<style>
+/* One A4 page. Tokens from brand/colors.css; design system §2–3. */
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--ws-bg); color: var(--ws-text); }
+body { font: 400 8.1pt/1.4 var(--ws-font-text); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sheet { width: 210mm; height: 297mm; padding: 10mm 14mm 7mm; display: flex; flex-direction: column; gap: 3mm; overflow: hidden; }
+h1, h2 { font-family: var(--ws-font-display); margin: 0; }
+h1 { font-size: 17pt; line-height: 1.1; font-weight: 800; letter-spacing: -.03em; margin: 1mm 0 1.5mm; }
+h2 { font-size: 10.5pt; line-height: 1.2; font-weight: 700; letter-spacing: -.015em; margin-bottom: 2mm; display: flex; gap: 2.2mm; align-items: baseline; }
+h2 .n { font: 500 7pt/1 var(--ws-font-mono); color: var(--ws-text-muted); letter-spacing: .08em; }
+p { margin: 0 0 1.6mm; }
+.eyebrow { font: 500 6.8pt/1.2 var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); }
+code, .mono { font-family: var(--ws-font-mono); font-size: 7.8pt; font-weight: 500; }
+.muted { color: var(--ws-text-muted); }
+.lede { font-size: 9pt; line-height: 1.4; color: var(--ws-text-muted); margin: 0; }
+.cmd { display: inline-block; margin-top: 2mm; font: 500 8pt/1 var(--ws-font-mono); background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 4px; padding: 1.4mm 2.4mm; }
+header.top { border-bottom: 1px solid var(--ws-line); padding-bottom: 3mm; }
+header.top .row { display: flex; justify-content: space-between; align-items: center; }
+header.top img { height: 5.5mm; display: block; }
+table { border-collapse: collapse; width: 100%; font-size: 7.6pt; line-height: 1.32; }
+th, td { text-align: left; vertical-align: top; padding: 1mm 1.8mm; border-bottom: 1px solid var(--ws-line); }
+th { font-weight: 600; color: var(--ws-text-muted); background: var(--ws-panel); font-size: 7.4pt; }
+td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.k { width: 34%; }
+td.k code { white-space: nowrap; }
+td.k .d { display: block; font-size: 6.9pt; line-height: 1.3; color: var(--ws-text-muted); margin-top: .4mm; }
+tr:last-child td { border-bottom: 0; }
+tr.def td { font-weight: 600; }
+.tw { border: 1px solid var(--ws-line); border-radius: 6px; overflow: hidden; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1.4mm 7mm; }
+.steps li { display: grid; grid-template-columns: 5.5mm 1fr; gap: 1.5mm; align-items: start; }
+.steps li .num { font: 600 7.4pt/5mm var(--ws-font-mono); width: 5mm; height: 5mm; text-align: center; border: 1px solid var(--ws-text); border-radius: 999px; }
+.formula { font: 500 8.4pt/1.5 var(--ws-font-mono); background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 6px; padding: 2mm 3mm; margin: 0 0 2mm; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7mm; }
+.note { border-left: 3px solid var(--ws-text); padding: .5mm 0 .5mm 3mm; margin: 0; }
+svg { display: block; width: 100%; height: auto; }
+svg text { font-family: var(--ws-font-text); fill: var(--ws-text); font-size: var(--fs, 11px); }
+svg .mu { fill: var(--ws-text-muted); }
+svg .b { font-weight: 600; }
+svg .m { font-family: var(--ws-font-mono); }
+svg .bx { fill: var(--ws-bg); stroke: var(--ws-line); }
+svg .bxs { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.3; }
+svg .bxp { fill: var(--ws-panel); stroke: var(--ws-line); }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.3; fill: none; }
+svg .ah { fill: var(--ws-text-muted); }
+svg .badge { fill: var(--ws-text); }
+svg .badge-t { fill: var(--ws-bg); font-family: var(--ws-font-mono); font-weight: 700; font-size: 10px; }
+svg .lvl { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .uart-fill { fill: var(--ws-lane-uart); }
+svg .ln-strong { stroke: var(--ws-text); stroke-width: 1.5; }
+svg .split { stroke: var(--ws-text-subtle); stroke-dasharray: 4 3; }
+footer { margin-top: auto; font-size: 7pt; color: var(--ws-text-muted); border-top: 1px solid var(--ws-line); padding-top: 2.2mm; }
+footer b { color: var(--ws-signal); }
+@media screen { html { background: var(--ws-panel); } .sheet { margin: 10mm auto; background: var(--ws-bg); border: 1px solid var(--ws-line); } }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+<header class="top">
+  <div class="row">
+    <span class="eyebrow">Wiresploit · Node · Capture</span>
+    <img src="../../../onboarding/brand/wiresploit-logo.svg" alt="Wiresploit">
+  </div>
+  <h1>Monitor mode: how a bus is captured and timestamped</h1>
+  <p class="lede">Keeps only the moments a bus is active, each with a wall-clock time for Wiresploit's timeline.</p>
+  <span class="cmd">pi5la --rate 2M --monitor &lt;dir&gt;</span>
+  <span class="muted" style="margin-left:3mm">Defaults: 2 MSa/s (one sample every 500 ns), 8 channels, DMA period 4 MiB</span>
+</header>
+
+<!-- 1. the flow -->
+<section>
+  <h2><span class="n">01</span>The flow, step by step</h2>
+  <svg viewBox="0 0 900 104" role="img" aria-label="Monitor mode flow in six steps">
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" class="ah"/></marker></defs>
+    <g>
+      <rect x="2" y="22" width="128" height="58" rx="6" class="bxs"/><text x="66" y="47" text-anchor="middle" class="b">Sample the pins</text><text x="66" y="64" text-anchor="middle" class="mu">PIO, every 500 ns</text>
+      <rect x="156" y="22" width="128" height="58" rx="6" class="bxs"/><text x="220" y="47" text-anchor="middle" class="b">Copy to RAM</text><text x="220" y="64" text-anchor="middle" class="mu">DMA, 4-buffer ring</text>
+      <rect x="310" y="22" width="128" height="58" rx="6" class="bx"/><text x="374" y="47" text-anchor="middle" class="b">Read a full buffer</text><text x="374" y="64" text-anchor="middle" class="mu">every 2.1 s + clock</text>
+      <rect x="464" y="22" width="128" height="58" rx="6" class="bx"/><text x="528" y="47" text-anchor="middle" class="b">Look for activity</text><text x="528" y="64" text-anchor="middle" class="mu">idle is dropped</text>
+      <rect x="618" y="22" width="128" height="58" rx="6" class="bx"/><text x="682" y="47" text-anchor="middle" class="b">Save the burst</text><text x="682" y="64" text-anchor="middle" class="mu">.sr + timestamp</text>
+      <rect x="772" y="22" width="126" height="58" rx="6" class="bx"/><text x="835" y="47" text-anchor="middle" class="b">Decode and send</text><text x="835" y="64" text-anchor="middle" class="mu">to Core, if set</text>
+    </g>
+    <g class="ln"><line x1="130" y1="51" x2="154" y2="51" marker-end="url(#a)"/><line x1="284" y1="51" x2="308" y2="51" marker-end="url(#a)"/><line x1="438" y1="51" x2="462" y2="51" marker-end="url(#a)"/><line x1="592" y1="51" x2="616" y2="51" marker-end="url(#a)"/><line x1="746" y1="51" x2="770" y2="51" marker-end="url(#a)"/></g>
+    <g><circle cx="66" cy="22" r="9" class="badge"/><text x="66" y="26" text-anchor="middle" class="badge-t">1</text>
+       <circle cx="220" cy="22" r="9" class="badge"/><text x="220" y="26" text-anchor="middle" class="badge-t">2</text>
+       <circle cx="374" cy="22" r="9" class="badge"/><text x="374" y="26" text-anchor="middle" class="badge-t">3</text>
+       <circle cx="528" cy="22" r="9" class="badge"/><text x="528" y="26" text-anchor="middle" class="badge-t">4</text>
+       <circle cx="682" cy="22" r="9" class="badge"/><text x="682" y="26" text-anchor="middle" class="badge-t">5</text>
+       <circle cx="835" cy="22" r="9" class="badge"/><text x="835" y="26" text-anchor="middle" class="badge-t">6</text></g>
+    <line x1="297" y1="4" x2="297" y2="100" class="split"/>
+    <text x="148" y="98" text-anchor="middle" class="mu">hardware (RP1 chip): never pauses</text>
+    <text x="600" y="98" text-anchor="middle" class="mu">software (Linux): pi5la, then sr2es.py</text>
+  </svg>
+  <ol class="steps" style="margin-top:2mm">
+    <li><span class="num">1</span><span>A <b>PIO state machine</b> (a tiny processor) reads GPIO 2–9 every 500 ns, 4 readings per 32-bit word, into a small queue.</span></li>
+    <li><span class="num">4</span><span>pi5la scans the buffer. Unchanged data is dropped; the first change <b>opens a burst</b>, keeping 10 ms before it (<code>--pre</code>).</span></li>
+    <li><span class="num">2</span><span><b>DMA</b> hardware copies the queue into a ring of <b>4 × 4 MiB buffers</b> in RAM, looping forever, so sampling never stops.</span></li>
+    <li><span class="num">5</span><span>After <b>100 ms of quiet</b> (<code>--gap</code>) it closes with a 50 ms tail (<code>--post</code>) and is saved as <code>burst-NNNN.sr</code>.</span></li>
+    <li><span class="num">3</span><span>Each buffer holds 2.1 s of samples. When one is full, pi5la copies it and <b>notes the wall-clock time</b>.</span></li>
+    <li><span class="num">6</span><span>If a Fluent Bit URL is set, <code>sr2es.py</code> decodes the burst and sends the events to Core; otherwise it stays on disk.</span></li>
+  </ol>
+</section>
+
+<!-- 2. buffer + settings -->
+<div class="grid">
+  <section>
+    <h2><span class="n">02</span>The buffer ring and its size</h2>
+    <p><code>--dma-buf</code> sets one buffer's size. <b>Delay</b>: a burst is seen only once its buffer is full. <b>Margin</b>: how long pi5la may be busy before unread buffers are overwritten (about 3 buffers).</p>
+    <div class="tw"><table>
+      <thead><tr><th>Buffer size</th><th class="r">Delay</th><th class="r">Margin</th></tr></thead>
+      <tbody>
+        <tr class="def"><td>4 MiB (default)</td><td class="r">2.1 s</td><td class="r">6.3 s</td></tr>
+        <tr><td>1 MiB</td><td class="r">0.52 s</td><td class="r">1.6 s</td></tr>
+        <tr><td>256 KiB (recommended)</td><td class="r">0.13 s</td><td class="r">0.39 s</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted" style="margin-top:1.4mm">At 2 MSa/s, 8 channels. Monitor mode writes little, so 256 KiB is safe and cuts the delay from 2.1 s to 0.13 s; on a ring overflow, raise it.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">03</span>Settings and what they change</h2>
+    <div class="tw"><table>
+      <thead><tr><th>Setting</th><th>Larger</th><th>Smaller</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>--dma-buf</code> 4 MiB<span class="d">Size of one ring buffer</span></td><td>More margin; bursts appear later</td><td>Bursts appear sooner; less margin</td></tr>
+        <tr><td class="k"><code>--pre</code> 10 ms<span class="d">Data kept from before the first change</span></td><td>More context before the traffic</td><td>Smaller files</td></tr>
+        <tr><td class="k"><code>--gap</code> 100 ms<span class="d">Quiet time that ends a burst</span></td><td>A paused message stays in one file</td><td>Closes sooner; a message may split</td></tr>
+        <tr><td class="k"><code>--post</code> 50 ms<span class="d">Data kept after the last change</span></td><td>Late replies stay in the same file</td><td>Bursts ship sooner</td></tr>
+        <tr><td class="k"><code>--rate</code> 2M<span class="d">Samples per second</span></td><td>Finer timing; more data</td><td>Less data; UART needs ≥ 10 per bit</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</div>
+
+<!-- 3. worked example -->
+<section>
+  <h2><span class="n">04</span>Example: one UART message, from wire to timestamp</h2>
+  <p>The Pi's UART (GPIO 14, looped to channel 0) sends <code>OK\r\n</code> at 115200 baud: 4 bytes, 0.35 ms, about 694 samples at 2 MSa/s.</p>
+  <svg viewBox="0 0 900 146" role="img" aria-label="Timeline of one UART message becoming a burst" style="--fs:13px">
+    <line x1="20" y1="44" x2="880" y2="44" class="lvl"/>
+    <text x="90" y="34" text-anchor="middle" class="mu">idle: dropped</text>
+    <text x="846" y="34" text-anchor="middle" class="mu">idle: dropped</text>
+    <rect x="230" y="34" width="32" height="20" rx="3" class="uart-fill"/>
+    <text x="246" y="24" text-anchor="middle" class="b">OK\r\n</text>
+    <line x1="230" y1="58" x2="230" y2="66" class="ln"/>
+    <g class="ln">
+      <path d="M177,70 v6 H230 v-6"/>
+      <path d="M262,70 v6 H527 v-6"/>
+      <path d="M262,92 v6 H792 v-6"/>
+    </g>
+    <text x="203" y="90" text-anchor="middle"><tspan class="m">--pre</tspan> 10 ms</text>
+    <text x="394" y="90" text-anchor="middle"><tspan class="m">--post</tspan> 50 ms</text>
+    <text x="527" y="112" text-anchor="middle"><tspan class="m">--gap</tspan> 100 ms of silence</text>
+    <line x1="792" y1="20" x2="792" y2="100" class="ln-strong"/>
+    <text x="796" y="64" class="b">burst closes,</text><text x="796" y="78" class="b">file written</text>
+    <rect x="177" y="118" width="350" height="18" rx="4" class="bxs"/>
+    <text x="352" y="131" text-anchor="middle" class="b"><tspan class="m">burst-0001.sr</tspan>: 60.4 ms ≈ 120,700 samples</text>
+    <text x="300" y="54" class="mu">← first edge = start bit of <tspan class="m">O</tspan> (0x4F)</text>
+    <text x="880" y="131" text-anchor="end" class="mu">message not drawn to scale</text>
+  </svg>
+  <p style="margin-top:2.5mm"><b>Its timestamp.</b> No program runs at the moment of the edge. When the buffer is full (step 3), pi5la reads the clock, takes that as the time of the buffer's <b>last</b> sample, and counts back to the edge:</p>
+  <svg viewBox="0 0 900 138" role="img" aria-label="How the first edge's timestamp is counted back from the buffer's arrival time" style="--fs:13px">
+    <rect x="40" y="22" width="700" height="24" rx="4" class="bxp"/>
+    <rect x="205" y="16" width="5" height="36" rx="1" class="uart-fill"/>
+    <text x="207" y="12" text-anchor="middle" class="b">first edge: sample 1,000,002</text>
+    <text x="40" y="64" class="mu m">sample 0</text>
+    <text x="740" y="64" text-anchor="end" class="mu m">4,194,304 (one buffer, 2.1 s)</text>
+    <line x1="740" y1="10" x2="740" y2="54" class="ln-strong"/>
+    <text x="750" y="26" class="b">buffer arrives</text>
+    <text x="750" y="44" class="m">21:00:03.200000</text>
+    <path d="M207,72 v8 H740 v-8" class="ln"/>
+    <text x="473" y="97" text-anchor="middle">3,194,302 samples after the edge ÷ 2,000,000 per s = <tspan class="b">1.597151 s</tspan></text>
+    <rect x="40" y="106" width="820" height="30" rx="6" class="bxs"/>
+    <text x="56" y="126" class="m">edge time = 21:00:03.200000 − 1.597151 s = <tspan class="b">21:00:01.602849</tspan></text>
+    <text x="846" y="126" text-anchor="end" class="mu"><tspan class="m">first_edge_time_ns</tspan></text>
+  </svg>
+  <p class="note" style="margin-top:2mm">The file starts 10 ms earlier (<code>--pre</code>): <code>start_time_ns</code> = 21:00:01.592849. <b>Accuracy:</b> about 1 ms while pi5la keeps up; if it falls behind, <b>late by seconds</b>, with no warning. Planned fix: cap each buffer's time at the previous one + 2.1 s.</p>
+</section>
+
+<footer>
+  <b>Hardware safety:</b> Pi 5 GPIO is 3.3 V and not 5 V tolerant; overvoltage destroys the RP1 and the Pi. Connect a target only through a 74LVC245 buffer with series resistors and a shared ground. Details: <span class="mono">docs/03_Documentation/Node/monitor_mode.md</span>.
+</footer>
+
+</div>
+</body>
+</html>
