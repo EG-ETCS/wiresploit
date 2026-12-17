@@ -1,0 +1,50 @@
+:root {
+  --ws-ink: #121416;
+  --ws-grey-700: #3A3F45;
+  --ws-grey-600: #5F6670;
+  --ws-grey-400: #8A9099;
+  --ws-grey-300: #C4C8CD;
+  --ws-grey-200: #E3E5E8;
+  --ws-grey-100: #F3F4F5;
+  --ws-white: #FFFFFF;
+  --ws-signal: #D63A25;
+  --ws-signal-on-dark: #F2614C;
+  --ws-wire: #D3D6DA;
+  --ws-lane-network: #2A78D6;
+  --ws-lane-uart: #C98500;
+  --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #6250D6;
+  --ws-lane-wireless: #D55181;
+  --ws-lane-snapshot: #8A9099;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', monospace;
+
+  /* semantic: use these in UI code */
+  --ws-bg: #FFFFFF;
+  --ws-panel: #F3F4F5;
+  --ws-line: #E3E5E8;
+  --ws-text: #121416;
+  --ws-text-muted: #5F6670;
+  --ws-text-subtle: #8A9099;
+  --ws-on-signal: #FFFFFF;
+}
+
+/* on dark surfaces */
+.ws-dark {
+  --ws-wire: #474C52;
+  --ws-signal: #F2614C;
+  --ws-lane-network: #3987E5;
+  --ws-lane-uart: #C98500;
+  --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #9085E9;
+  --ws-lane-wireless: #D55181;
+  --ws-lane-snapshot: #A9AFB6;
+  --ws-bg: #121416;
+  --ws-panel: #1A1D20;
+  --ws-line: #2A2E33;
+  --ws-text: #F3F4F5;
+  --ws-text-muted: #A9AFB6;
+  --ws-text-subtle: #8A9099;
+  --ws-on-signal: #121416;
+}

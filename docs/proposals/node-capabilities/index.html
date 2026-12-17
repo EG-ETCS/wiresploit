@@ -1,0 +1,436 @@
+<meta charset="utf-8">
+<title>Node capabilities proposal</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: a lab-manual proposal page, same frame as the other Node proposals.
+ * 56 px top bar, one reading column of about 70 characters; diagrams and
+ * comparison tables run wider. Tokens come from brand/colors.css (design
+ * system §2), repeated here so the page renders without it.
+ */
+:root {
+  --ws-wire: #D3D6DA; --ws-signal: #D63A25;
+  --ws-lane-network: #2A78D6; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #6250D6; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #8A9099;
+  --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #FFFFFF;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 56px;
+  --read-w: 46rem;
+  --wide-w: 68rem;
+  --radius: 6px;
+  --card-radius: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-wire: #474C52; --ws-signal: #F2614C;
+    --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+    --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+    --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+    --ws-on-signal: #121416;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ws-wire: #474C52; --ws-signal: #F2614C;
+  --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+  --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+  --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #121416;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body {
+  margin: 0; background: var(--ws-bg); color: var(--ws-text);
+  font: 400 16px/24px var(--ws-font-text); -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 30; background: var(--ws-bg);
+}
+.topbar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg); border-bottom: 1px solid var(--ws-line);
+}
+.topbar img { height: 20px; width: auto; display: block; }
+.logo-dark { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-light { display: none !important; }
+  :root:not([data-theme="light"]) .logo-dark { display: block !important; }
+}
+:root[data-theme="dark"] .logo-light { display: none !important; }
+:root[data-theme="dark"] .logo-dark { display: block !important; }
+.crumb {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line);
+}
+
+main {
+  padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+
+h1, h2, h3 { font-family: var(--ws-font-display); text-wrap: balance; color: var(--ws-text); }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted);
+}
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code {
+  background: var(--ws-panel); border: 1px solid var(--ws-line);
+  border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere;
+}
+pre {
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 14px; overflow-x: auto; line-height: 20px; margin: 0 0 16px;
+}
+pre .c { color: var(--ws-text-muted); }
+.muted { color: var(--ws-text-muted); }
+
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 32px; }
+.meta div { display: flex; flex-direction: column; }
+.meta .v { font-size: 14px; line-height: 20px; }
+
+.contents { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px 24px; margin-bottom: 8px; }
+.contents ol { margin: 8px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 14px; line-height: 22px; }
+.contents li { break-inside: avoid; }
+@media (max-width: 640px) { .contents ol { columns: 1; } }
+
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+section.chapter > .wide { max-width: var(--wide-w); }
+
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th {
+  text-align: left; font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted);
+  padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ws-line); vertical-align: bottom;
+}
+td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--ws-line); vertical-align: top; }
+tr:hover td { background: var(--ws-panel); }
+td.pick { font-weight: 600; }
+td.k { font-weight: 600; white-space: nowrap; }
+
+.note {
+  background: var(--ws-panel); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.note strong { font-weight: 600; }
+.fear {
+  border: 1px solid var(--ws-signal); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.fear .eyebrow { color: var(--ws-signal); display: block; margin-bottom: 4px; }
+.fear p:last-child { margin-bottom: 0; }
+.sugg {
+  border-left: 2px solid var(--ws-text); padding: 2px 0 2px 16px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.sugg .eyebrow { display: block; margin-bottom: 2px; }
+.sugg p:last-child { margin-bottom: 0; }
+
+.figure { overflow-x: auto; margin: 8px auto 24px; border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.figure svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.cap { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 8px; }
+svg .box { fill: var(--ws-bg); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-strong { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; }
+svg .box-new { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; stroke-dasharray: 5 4; }
+svg .group { fill: var(--ws-panel); stroke: none; }
+svg .t { fill: var(--ws-text); font: 600 14px var(--ws-font-text); }
+svg .ts { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-mono); }
+svg .tl { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-text); }
+svg .tx { fill: var(--ws-text); font: 500 12px var(--ws-font-text); }
+svg .tsig { fill: var(--ws-signal); font: 600 12px var(--ws-font-text); }
+svg .ey { fill: var(--ws-text-muted); font: 500 11px var(--ws-font-mono); letter-spacing: .08em; }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .ln-strong { stroke: var(--ws-text); stroke-width: 2; fill: none; }
+svg .ln-dash { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .ln-sig { stroke: var(--ws-signal); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .life { stroke: var(--ws-line); stroke-width: 1.5; stroke-dasharray: 4 4; fill: none; }
+svg .wire { stroke: var(--ws-wire); stroke-width: 2; }
+svg .head { fill: var(--ws-text-muted); }
+svg .head-strong { fill: var(--ws-text); }
+svg .head-sig { fill: var(--ws-signal); }
+svg .note-box { fill: var(--ws-panel); stroke: none; }
+svg .run { fill: var(--ws-text); }
+svg .evt { fill: var(--ws-lane-uart); }
+svg .seg-a { fill: var(--ws-lane-uart); }
+svg .seg-b { fill: var(--ws-lane-spi); }
+svg .seg-c { fill: var(--ws-lane-i2c); }
+svg .seg-d { fill: var(--ws-lane-network); }
+svg .seg-e { fill: var(--ws-lane-wireless); }
+svg .seg-f { fill: var(--ws-lane-snapshot); }
+svg .seg-h { fill: var(--ws-signal); }
+svg .grid { stroke: var(--ws-line); stroke-width: 1; }
+
+.legend { list-style: none; padding: 0; margin: 0 0 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; font-size: 14px; line-height: 20px; }
+@media (max-width: 640px) { .legend { grid-template-columns: minmax(0, 1fr); } }
+.legend li { display: flex; gap: 10px; align-items: baseline; margin: 0; min-width: 0; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; flex: none; display: inline-block; transform: translateY(1px); }
+.legend .r { margin-left: auto; font-family: var(--ws-font-mono); font-size: 12px; color: var(--ws-text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.two > div { min-width: 0; }
+.two pre { font-size: 12px; line-height: 18px; }
+.code-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.code-head b { font: 700 15px/20px var(--ws-font-display); }
+
+.tag {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+  border: 1px solid var(--ws-line); border-radius: 6px; font: 500 12px/16px var(--ws-font-text);
+  color: var(--ws-text-muted); background: var(--ws-bg); white-space: nowrap;
+}
+.tag.yes { color: var(--ws-text); border-color: var(--ws-text); }
+.tag.open { color: var(--ws-signal); border-color: var(--ws-signal); }
+
+.fields { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 860px) { .fields { grid-template-columns: minmax(0, 1fr); } }
+.fields > div { min-width: 0; }
+.fields pre { font-size: 12px; line-height: 18px; margin: 0; }
+.fields dl { margin: 0; font-size: 14px; line-height: 21px; }
+.fields dt { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 600; margin-top: 10px; }
+.fields dt:first-child { margin-top: 0; }
+.fields dd { margin: 2px 0 0; color: var(--ws-text-muted); }
+
+.slot {
+  border: 1.5px dashed var(--ws-wire); border-radius: var(--card-radius); padding: 32px 20px;
+  text-align: center; color: var(--ws-text-muted); font-size: 14px; margin-bottom: 16px;
+}
+
+footer {
+  margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--ws-line);
+  font-size: 13px; line-height: 20px; color: var(--ws-text-muted);
+}
+@media (max-width: 640px) { h1 { font-size: 32px; line-height: 36px; } }
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node · Proposal</span>
+</header>
+
+<main>
+  <div class="eyebrow">Proposal and status report · version 1</div>
+  <h1>Node capabilities</h1>
+  <p class="lede">Each Node now detects the hardware attached to it and reports it to Core as a list of capabilities. Core uses the list to show what each Node can do and to refuse a capture a Node cannot run. It is built and tested on the team's Raspberry Pi 5 but not merged yet, and a few design questions are open for the TAs.</p>
+
+  <div class="meta">
+    <div><span class="eyebrow">Area</span><span class="v">Node agent, Core Backend, web application</span></div>
+    <div><span class="eyebrow">Decision</span><span class="v mono">D-38</span></div>
+    <div><span class="eyebrow">Builds on</span><span class="v mono">D-33 · D-36 · D-37</span></div>
+    <div><span class="eyebrow">Branch</span><span class="v mono">node/capabilities</span></div>
+    <div><span class="eyebrow">Date</span><span class="v mono">2026-12-10</span></div>
+  </div>
+
+  <nav class="contents" aria-label="Contents">
+    <span class="eyebrow">Contents</span>
+    <ol>
+      <li><a href="#why">Why</a></li>
+      <li><a href="#how">How it works</a></li>
+      <li><a href="#detect">What is detected</a></li>
+      <li><a href="#report">How the list reaches Core</a></li>
+      <li><a href="#see">What the analyst sees</a></li>
+      <li><a href="#status">Status and testing</a></li>
+      <li><a href="#questions">Questions for the TAs</a></li>
+      <li><a href="#next">Not done yet</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section class="chapter" id="why">
+    <div class="eyebrow">01</div>
+    <h2>Why</h2>
+    <p>Before this work, Core could not tell what a Node was able to do. The Node agent sent a fixed description of its logic analyzer, so Core could not see a missing <code>/dev/pio0</code>, an extra Wi-Fi adapter, a USB-UART cable or an Ubertooth One. An analyst found out only when a capture failed to start.</p>
+    <p>Core now uses the list in three ways:</p>
+    <ol>
+      <li><strong>Show it.</strong> A Capabilities tab in the Node settings dialog lists what each Node has.</li>
+      <li><strong>Limit the capture setup.</strong> The Capture tab offers only the channel widths the Node's logic analyzer supports, and locks when the Node has no logic analyzer.</li>
+      <li><strong>Block bad starts.</strong> Start is refused with HTTP 409 and a plain reason, for example <code>Node pi-b cannot capture: /dev/pio0 missing</code>, before any Node is told to start.</li>
+    </ol>
+  </section>
+
+  <!-- 02 -->
+  <section class="chapter" id="how">
+    <div class="eyebrow">02</div>
+    <h2>How it works</h2>
+    <p>The Node scans its hardware every 2 s and sends the result with its status. Core keeps the latest list for each Node and uses it in the web application and at Start.</p>
+
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 1000 376" role="img" aria-label="The Node scans /sys and /dev every 2 seconds and sends the list to Core with its status. Core keeps the list and uses it for the Capabilities tab, the Capture tab limits and the Start check.">
+        <defs>
+          <marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <!-- Node -->
+        <rect class="box" x="20" y="30" width="300" height="320" rx="10"/>
+        <text class="ey" x="40" y="56">NODE</text>
+        <rect class="box" x="40" y="76" width="260" height="56" rx="8"/>
+        <text class="t" x="56" y="100">Linux /sys and /dev</text>
+        <text class="tl" x="56" y="120">device classes, USB, /dev/pio0</text>
+        <rect class="box-strong" x="40" y="164" width="260" height="56" rx="8"/>
+        <text class="t" x="56" y="188">Capability scan</text>
+        <text class="tl" x="56" y="208">every 2 s: the list and its rev</text>
+        <rect class="box" x="40" y="252" width="260" height="56" rx="8"/>
+        <text class="t" x="56" y="276">Status reporter</text>
+        <text class="tl" x="56" y="296">every status carries the rev</text>
+        <path class="ln" d="M170 132V162" marker-end="url(#c1)"/>
+        <path class="ln" d="M170 220V250" marker-end="url(#c1)"/>
+
+        <!-- link -->
+        <path class="ln" d="M300 280H330V192H488" marker-end="url(#c1)"/>
+        <text class="tx" x="340" y="226">Every status: rev</text>
+        <text class="tl" x="340" y="244">Full list at start,</text>
+        <text class="tl" x="340" y="262">on a change, or</text>
+        <text class="tl" x="340" y="280">when Core lost it</text>
+
+        <!-- Core -->
+        <rect class="box-strong" x="470" y="30" width="210" height="320" rx="10"/>
+        <text class="ey" x="490" y="56">CORE</text>
+        <rect class="box" x="490" y="164" width="170" height="56" rx="8"/>
+        <text class="t" x="506" y="188">Backend</text>
+        <text class="tl" x="506" y="208">keeps the list in memory</text>
+
+        <!-- uses -->
+        <text class="ey" x="720" y="56">WHAT CORE DOES WITH IT</text>
+        <rect class="box" x="720" y="76" width="260" height="56" rx="8"/>
+        <text class="t" x="736" y="100">Capabilities tab</text>
+        <text class="tl" x="736" y="120">shows the list, grouped by kind</text>
+        <rect class="box" x="720" y="164" width="260" height="56" rx="8"/>
+        <text class="t" x="736" y="188">Capture tab</text>
+        <text class="tl" x="736" y="208">only widths the analyzer supports</text>
+        <rect class="box" x="720" y="252" width="260" height="56" rx="8"/>
+        <text class="t" x="736" y="276">Start check</text>
+        <text class="tl" x="736" y="296">HTTP 409 when a Node cannot capture</text>
+        <path class="ln" d="M660 192H690V104H718" marker-end="url(#c1)"/>
+        <path class="ln" d="M660 192H718" marker-end="url(#c1)"/>
+        <path class="ln" d="M690 192V280H718" marker-end="url(#c1)"/>
+      </svg>
+      <figcaption class="cap">The rev is a 12-character hash of the list. Core echoes the rev it holds in each reply, which is how the Node knows when to send the full list again.</figcaption>
+    </figure>
+  </section>
+
+  <!-- 03 -->
+  <section class="chapter" id="detect">
+    <div class="eyebrow">03</div>
+    <h2>What is detected</h2>
+    <p>Detection is universal: the Node reads the device categories Linux already keeps and has no table of known devices. A new device shows up without a code change.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Where the Node looks</th><th>Kind</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>/sys/class/net</code></td><td class="k">Network</td><td>Every interface except loopback. Wi-Fi is marked, and the interface that reaches Core is tagged "Uplink to Core".</td></tr>
+        <tr><td><code>/sys/class/bluetooth</code></td><td class="k">Bluetooth</td><td>Adapters such as <code>hci0</code>; open connections such as <code>hci0:256</code> are skipped.</td></tr>
+        <tr><td><code>/sys/class/tty</code></td><td class="k">Serial</td><td>Only <code>ttyUSB*</code>, <code>ttyACM*</code> and <code>ttyAMA*</code>; virtual consoles are skipped.</td></tr>
+        <tr><td><code>/sys/class/spi_master</code></td><td class="k">SPI</td><td>SPI controllers, when SPI is turned on.</td></tr>
+        <tr><td><code>/sys/bus/i2c/devices</code></td><td class="k">I2C</td><td>Adapters named <code>i2c-N</code>; chips on a bus are skipped.</td></tr>
+        <tr><td><code>/sys/bus/usb/devices</code></td><td class="k">USB</td><td>Any USB device no other kind claims, shown by the name it reports, for example <code>Ubertooth One</code>. Hubs are skipped.</td></tr>
+        <tr><td><code>bin/pi5la</code> and <code>/dev/pio0</code></td><td class="k">Logic analyzer</td><td>The onboard logic analyzer is available when both exist. It is the only kind that can capture today.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 04 -->
+  <section class="chapter" id="report">
+    <div class="eyebrow">04</div>
+    <h2>How the list reaches Core</h2>
+    <p>The list is not sent with every status, only when Core needs it:</p>
+    <ol>
+      <li>Every status report carries the list's rev.</li>
+      <li>The first report after the Node starts carries the full list.</li>
+      <li>When something is plugged in or out, the next scan changes the rev and the Node sends the full list at once.</li>
+      <li>Each reply from Core echoes the rev Core holds. If it differs from the Node's, for example because Core restarted and forgot the list, the Node sends the full list again.</li>
+    </ol>
+    <div class="note"><strong>Older Nodes are never blocked.</strong> A Node that sends no list, such as an agent without this feature, shows "This Node did not report its capabilities" and can still start a capture.</div>
+  </section>
+
+  <!-- 05 -->
+  <section class="chapter" id="see">
+    <div class="eyebrow">05</div>
+    <h2>What the analyst sees</h2>
+    <p>This is what the team's Raspberry Pi 5 reported on 10 Dec 2026, with a DUT wired to its GPIO pins. The Capabilities tab shows the same rows, grouped by kind.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Kind</th><th>Capability</th><th>Detail</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Logic analyzer</td><td>Onboard logic analyzer</td><td>1, 2, 4 or 8 channels, up to 200 MSa/s</td><td><span class="tag yes">Available</span></td></tr>
+        <tr><td class="k">Network</td><td><code>wlan0</code></td><td>Wi-Fi, driver <code>brcmfmac</code>, up</td><td><span class="tag">Capture not supported yet</span></td></tr>
+        <tr><td class="k">Network</td><td><code>eth0</code></td><td>driver <code>macb</code>, cable down</td><td><span class="tag">Capture not supported yet</span></td></tr>
+        <tr><td class="k">Network</td><td><code>tailscale0</code></td><td>VPN interface, not hardware</td><td><span class="tag">Capture not supported yet</span></td></tr>
+        <tr><td class="k">Bluetooth</td><td><code>hci0</code></td><td>built in, driver <code>hci_uart_bcm</code></td><td><span class="tag">Capture not supported yet</span></td></tr>
+        <tr><td class="k">Serial</td><td><code>ttyAMA0</code>, <code>ttyAMA10</code></td><td>header UART and debug connector</td><td><span class="tag">Capture not supported yet</span></td></tr>
+        <tr><td class="k">I2C</td><td><code>i2c-13</code>, <code>i2c-14</code></td><td>the HDMI ports' I2C buses</td><td><span class="tag">Capture not supported yet</span></td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">The DUT itself does not appear: it is on bare wires, which Linux cannot see. A Node with no <code>/dev/pio0</code> shows its logic analyzer as unavailable with that reason, its Capture tab locks, and Start is refused.</p>
+  </section>
+
+  <!-- 06 -->
+  <section class="chapter" id="status">
+    <div class="eyebrow">06</div>
+    <h2>Status and testing</h2>
+    <p>The feature is complete on the task branch <code>node/capabilities</code> and recorded as decision D-38. It is not merged into <code>node-core-integration-1</code> yet.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Check</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Automated tests</td><td>Node agent 97, Core Backend 155, web application 98. All pass after a trial merge with the latest integration branch.</td></tr>
+        <tr><td class="k">Dev setup</td><td>Two simulated Nodes. A script plugs and unplugs simulated devices, and the rows appear or disappear within 7 s.</td></tr>
+        <tr><td class="k">Team's Pi 5</td><td>The scan ran on the real Pi. The agent reported to Core over an ssh tunnel, and the tab showed the Pi's hardware.</td></tr>
+        <tr><td class="k">Bug found on the Pi</td><td>Pi OS Trixie has no <code>/sys/class/i2c-adapter</code>, so I2C was never found. Fixed to read <code>/sys/bus/i2c/devices</code>.</td></tr>
+        <tr><td class="k">Merge check</td><td>One conflict with a teammate's change to session Start (per-Node failures, C-20). Both changes combine and every test passes.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 07 -->
+  <section class="chapter" id="questions">
+    <div class="eyebrow">07</div>
+    <h2>Questions for the TAs</h2>
+    <ol>
+      <li><strong>Virtual network interfaces.</strong> Should the list hide interfaces that are not hardware, such as <code>tailscale0</code>, Docker bridges and <code>veth</code> pairs? It would be cleaner, but if Core ever reaches a Node over a VPN, that interface is the real link to Core.</li>
+      <li><strong>Internal buses.</strong> The Pi 5's HDMI ports have their own I2C buses (<code>i2c-13</code>, <code>i2c-14</code>) that no DUT can use. Should they be hidden, or kept because the scan reports exactly what Linux sees?</li>
+      <li><strong>No device table.</strong> An Ubertooth One appears only as a USB device by name, not as a Bluetooth sniffer, because Linux does not classify it. Is that enough for now, or should known capture devices be recognised by their USB id?</li>
+      <li><strong>More capture types.</strong> A prototype shows the Capture tab as a hub: pick a capture method from the Node's capabilities, then configure it. Should the next step be this layout, or capture for one second type first, such as network traffic or the Ubertooth?</li>
+      <li><strong>Requirement.</strong> Which business requirement in the BRD should this work be filed under? The team did not want to guess a BR ID.</li>
+    </ol>
+  </section>
+
+  <!-- 08 -->
+  <section class="chapter" id="next">
+    <div class="eyebrow">08</div>
+    <h2>Not done yet</h2>
+    <ul>
+      <li>Hotplug on the real Pi. It needs a USB device plugged in, for example a USB-UART cable or the Ubertooth One.</li>
+      <li>Capture from anything other than the onboard logic analyzer. Bluetooth, network and serial are shown but cannot be captured.</li>
+      <li>The merge into <code>node-core-integration-1</code>, with the conflict resolution from §06.</li>
+    </ul>
+  </section>
+
+  <footer>Wiresploit · Node team · proposal and status report for discussion. Device names and drivers are as reported by the team's Raspberry Pi 5 on 2026-12-10.</footer>
+</main>
