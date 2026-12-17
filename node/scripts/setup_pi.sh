@@ -407,7 +407,7 @@ ask_settings() {
     ask_dut_id_setting DUT_ID "Device under test ID, recorded with every event (letters, digits, . _ : -). Leave empty if not known yet."
     ask_setting WEB_UI_HOST "Capture test page (web_ui) bind address. It has no login: 127.0.0.1 keeps it on this Pi; 0.0.0.0 opens it to the network."
     ask_port_setting WEB_UI_PORT "Capture test page (web_ui) port:"
-    ask_setting FLUENT_BIT_URL "Fluent Bit HTTP input URL on the Core PC. Leave empty to keep bursts local."
+    ask_setting FLUENT_BIT_URL "Fluent Bit HTTP input URL. Leave empty (normal): events go to the Core this Node is paired with."
 }
 
 # read_settings_file <file>: take the documented keys from <file>.

@@ -34,8 +34,10 @@ CAPTURES_DIR=captures
 WEB_UI_HOST=0.0.0.0
 WEB_UI_PORT=9090
 
-# Fluent Bit HTTP input on the Core PC. Leave empty to keep bursts local.
-# Override with FLUENT_BIT_URL in the environment. Example form:
+# Fluent Bit HTTP input on the Core PC. Leave empty (normal): the Node agent
+# sends events to the Fluent Bit of the Core it is paired with, found by mDNS.
+# Set it only to send events somewhere else. Override with FLUENT_BIT_URL in
+# the environment. Example form:
 # http://<core-host>:9880/
 FLUENT_BIT_URL=
 

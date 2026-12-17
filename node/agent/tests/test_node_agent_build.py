@@ -82,6 +82,28 @@ class TestBuild(unittest.TestCase):
         self.assertFalse(os.path.exists(self.environ["PAIRING_FILE"]))
         lost.assert_called_once_with()
 
+    def test_events_follow_the_paired_core_when_fluent_bit_url_is_unset(self):
+        from pairing import Pairing
+
+        _app, agent, reporter, _watcher, _led = self.build(
+            {"CORE_URL": "http://core.example:8000", "FLUENT_BIT_URL": ""}
+        )
+        self.assertEqual(agent.runner.events_url, reporter.events_url)
+        agent.pairing = Pairing("core-1", "t" * 43, "blue", "2026-01-01T00:00:00Z")
+        env = agent.runner.process_env()
+        self.assertEqual(env["FLUENT_BIT_URL"], "http://core.example:9880/")
+
+    def test_hand_set_fluent_bit_url_wins(self):
+        _app, agent, _reporter, _watcher, _led = self.build(
+            {"FLUENT_BIT_URL": "http://198.51.100.20:9880/"}
+        )
+        self.assertIsNone(agent.runner.events_url)
+        self.assertIsNone(agent.runner.process_env())
+
+    def test_unpaired_node_leaves_pi5la_environment_alone(self):
+        _app, agent, _reporter, _watcher, _led = self.build({"FLUENT_BIT_URL": ""})
+        self.assertIsNone(agent.runner.process_env())
+
     def test_revoked_ignores_a_token_that_was_replaced(self):
         from pairing import Pairing
 

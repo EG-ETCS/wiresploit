@@ -747,9 +747,13 @@ say something new: add a new one that replaces it, and mark the old one
       If a recovered report still says Ready or Running, Core closes that
       session before accepting the Node as Online. A 401 from its own Core
       means Core forgot it: the agent deletes `pairing.json` and announces again.
-    - Core's TXT record also carries `events` (Fluent Bit's port) and the agent
-      parses it, but nothing uses it yet: `FLUENT_BIT_URL` is still required
-      for forwarding events. Learning it from mDNS is a follow-up.
+    - Events follow the pairing. Core's TXT record carries `events` (Fluent
+      Bit's port). When `FLUENT_BIT_URL` is empty, the agent starts pi5la with
+      `FLUENT_BIT_URL=http://<core-host>:<events>/` in its environment, taken
+      from the paired Core's record at each Capture start, and sr2es inherits
+      it. A Core given by `CORE_URL` uses its host on port 9880. A
+      `FLUENT_BIT_URL` set in `node.conf` or the environment always wins. An
+      unpaired Node has no events address, so its bursts stay local.
     - A Node with `NODE_TOKEN` set never announces and cannot be paired from
       the web application: clear `NODE_TOKEN` in `node.conf` to pair it.
     - `CORE_URL` stays as an override for networks that block multicast. When
