@@ -1,6 +1,6 @@
 /**
  * Module: Navbar
- * Purpose: Top bar: logo, the File menu, packet count, the session button,
+ * Purpose: Top bar: back button, logo, the File menu, packet count, the session button,
  *          capture status and clock, the capture controls, and a bar under it
  *          for errors.
  * Owner: Full Stack team
@@ -21,7 +21,7 @@ import FileMenu from './FileMenu.jsx'
 import './Navbar.css'
 
 export default function Navbar() {
-  const { capture, session, sessionTabs } = useAppContext()
+  const { capture, session, sessionTabs, navigation } = useAppContext()
   const {
     isCapturing, elapsedMs, packetCount, captureError,
     startCapture, stopCapture, closeSession, clearPackets,
@@ -94,9 +94,19 @@ export default function Navbar() {
   return (
     <>
       <header className="navbar">
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={navigation.showStart}
+          disabled={isCapturing}
+          title={isCapturing ? 'Stop capture to leave this page' : 'Back to the start page'}
+          aria-label="Back to the start page"
+        >
+          ←
+        </button>
+
         <div className="navbar-brand">
           <BrandMark />
-          <span className="navbar-product">bus analyzer</span>
         </div>
 
         <FileMenu onNewSession={openSetup} isNewSessionLocked={isCapturing} onOpenSession={showOpenSession} />

@@ -1,0 +1,88 @@
+/*
+ * Module: start
+ * Purpose: The home page: the menu on the left and the page beside it.
+ * Owner: Full Stack team
+ */
+.home { height: 100vh; display: flex; background: var(--bg); color: var(--text); }
+
+/* Menu on the left; it stays in place on every home page. */
+.home-menu {
+  width: 232px; flex: none; display: flex; flex-direction: column; min-height: 0;
+  background: var(--bg1); border-right: 1px solid var(--border-soft); padding: var(--space-4) var(--space-3);
+}
+.home-logo { background: none; border: 0; padding: var(--space-2) var(--space-2) var(--space-5); align-self: flex-start; }
+.home-menu-list { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; }
+.home-menu-bottom { display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-soft); }
+.home-menu-bottom .home-menu-item { flex: 1; }
+
+.home-menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  background: none; border: 0; border-radius: var(--radius-md);
+  color: var(--text-dim); font-size: var(--text-md); font-weight: 500; text-align: left;
+}
+.home-menu-item:hover { background: var(--bg-hover); color: var(--text); }
+.home-menu-item.is-active { background: var(--bg-selected); color: var(--text); font-weight: 600; }
+.home-icon { flex: none; }
+
+.home-theme-button {
+  flex: none; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;
+  background: none; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text-dim);
+}
+.home-theme-button:hover, .home-theme-button.is-active { background: var(--bg-hover); color: var(--text); }
+.home-menu-bottom { justify-content: flex-start; }
+.home-topbar { flex: none; padding: var(--space-3) 28px 0; }
+/* Analysis engines fill the rest of the page, like on the main page. */
+.home-main > .view { flex: 1; min-height: 0; }
+
+/* The rest of the page */
+.home-main { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; }
+
+.home-welcome { margin: auto; text-align: center; padding: var(--space-4); }
+.home-title { font-family: var(--font-display); font-size: var(--text-number); margin: 0 0 var(--space-2); }
+.home-text { color: var(--text-faint); font-size: var(--text-md); margin: 0 0 40px; }
+.home-actions { display: flex; justify-content: center; gap: 40px; }
+.home-action {
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
+  background: none; border: 0; color: var(--text-dim); font-size: var(--text-md);
+}
+.home-action-icon {
+  width: 72px; height: 72px; display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg2);
+}
+.home-action:hover .home-action-icon, .home-action:focus-visible .home-action-icon {
+  border-color: var(--signal); background: var(--bg-hover);
+}
+
+/* New session and Open session fill the page beside the menu. */
+.embedded-page { width: 100%; max-width: 1100px; padding: var(--space-5) 28px 28px; }
+.embedded-page .open-session-list, .embedded-page .open-session-details { max-height: calc(100vh - 260px); }
+
+/* Nodes, DUTs, Analysis Engines, Plugins, Settings */
+.home-page, .nodes-page { width: 100%; max-width: 900px; padding: var(--space-5) 28px 28px; }
+.home-page-title { margin: 0 0 var(--space-2); font-family: var(--font-display); font-size: var(--text-xl); }
+.nodes-page .nodes-sidebar-head { padding-left: 0; }
+.nodes-page .nodes-sidebar-head h3 { font-family: var(--font-display); font-size: var(--text-xl); letter-spacing: -0.01em; text-transform: none; color: var(--text); }
+.nodes-page .nodes-sidebar-body { padding-left: 0; padding-right: 0; max-width: 460px; }
+.home-cards { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.home-card-title { margin: 0 0 4px; font-size: var(--text-lg); }
+.home-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-4); }
+.home-segment { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.home-segment-button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; background: none; border: 0;
+  color: var(--text-dim); font-weight: 600;
+}
+.home-segment-button.is-on { background: var(--bg-selected); color: var(--text); }
+
+@media (max-width: 760px) {
+  .home-menu { width: 64px; padding-inline: 8px; }
+  .home-menu-item span, .home-logo .brand-wordmark { display: none; }
+  .home-menu-bottom { flex-direction: column; }
+}
+
+.home-setting-group { margin-top: var(--space-3); }
+
+
+
+
+.home-folder-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-3) 0 var(--space-2); }
+.home-folder-name { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 2px; }

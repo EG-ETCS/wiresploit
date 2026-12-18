@@ -1786,3 +1786,28 @@ def test_a_delete_that_fails_part_way_says_so():
     store = ElasticsearchStore("http://es:9200", transport=httpx.MockTransport(es))
     with pytest.raises(StorageUnavailable, match="not all of them"):
         asyncio.run(store.delete_by_query("wiresploit-event", {"match_all": {}}))
+
+
+def test_a_node_that_drops_out_does_not_stop_the_recording(env):
+    client, fake, _ = env
+    sid = setup_session(client)["session_id"]
+    client.post(f"/sessions/{sid}/start")
+    fake.unreachable.add("pi-b")            # Core can no longer reach pi-b
+    fake.requests.clear()
+    sync(client)
+    assert client.get("/sessions/current").json()["session"]["status"] == "running"
+    assert node_states(client)["pi-b"] == "unreachable"
+    assert node_states(client)["pi-a"] == "recording"
+    assert fake.calls("/stop") == []
+
+    # pi-b is back, still recording: Core stops it alone and it is Online.
+    fake.unreachable.clear()
+    client.app.state.session_service._nodes.record_status(
+        "pi-b", {"state": "Running", "session_id": sid, "capture": {"state": "running"}}
+    )
+    fake.requests.clear()
+    sync(client)
+    assert fake.calls("/stop") == ["pi-b"] and fake.calls("/start") == []
+    assert node_states(client)["pi-b"] == "online"
+    assert client.get("/sessions/current").json()["session"]["status"] == "running"
+

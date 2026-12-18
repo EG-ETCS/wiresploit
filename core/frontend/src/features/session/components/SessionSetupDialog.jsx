@@ -49,9 +49,13 @@ const PHASE = { EDITING: 'editing', SENDING: 'sending', SENT: 'sent' }
  * @param {{
  *   session: ReturnType<typeof import('../hooks/useSession.js').useSession>,
  *   onClose: () => void,
+ *   isEmbedded?: boolean,
+ *   onCreated?: () => void,
  * }} props
+ *   isEmbedded: shown in the page instead of a dialog, with "Create session"
+ *   as its button; onCreated is called once the session is saved.
  */
-export default function SessionSetupDialog({ session, onClose }) {
+export default function SessionSetupDialog({ session, onClose, isEmbedded = false, onCreated }) {
   const [form, setForm] = useState(() => initialForm(session.current, session.lastAnalyst))
   const [duts, setDuts] = useState([])
   const [isLoadingDuts, setIsLoadingDuts] = useState(true)
@@ -143,6 +147,7 @@ export default function SessionSetupDialog({ session, onClose }) {
       await session.refresh()
       setSentNote(describeSent(result.nodes))
       setPhase(PHASE.SENT)
+      onCreated?.()
     } catch (error) {
       setFormError(String(error.message || error))
       setPhase(PHASE.EDITING)
@@ -167,27 +172,29 @@ export default function SessionSetupDialog({ session, onClose }) {
 
   const isDone = phase === PHASE.SENT
 
+  const header = (
+    <div className="modal-header">
+      <div>
+        <h2 id="session-dialog-title">Session setup</h2>
+        <p className="hint">Opening the session prepares reachable Nodes in Ready. Capture stays stopped until you start it.</p>
+      </div>
+      {!isEmbedded && (
+        <button type="button" className="btn btn-icon" onClick={onClose} disabled={isSending} aria-label="Close">
+          ×
+        </button>
+      )}
+    </div>
+  )
+
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(event) => event.target === event.currentTarget && !isSending && onClose()}
+    <Frame
+      isEmbedded={isEmbedded}
+      frameRef={dialogRef}
+      labelId="session-dialog-title"
+      onBackdropClick={() => !isSending && onClose()}
     >
-      <div
-        ref={dialogRef}
-        className="modal panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="session-dialog-title"
-      >
-        <div className="modal-header">
-          <div>
-            <h2 id="session-dialog-title">Session setup</h2>
-            <p className="hint">Opening the session prepares reachable Nodes in Ready. Capture stays stopped until you start it.</p>
-          </div>
-          <button type="button" className="btn btn-icon" onClick={onClose} disabled={isSending} aria-label="Close">
-            ×
-          </button>
-        </div>
+      {header}
+      <>
 
         <form onSubmit={submit} noValidate>
           <fieldset className="modal-section" disabled={isSending}>
@@ -300,10 +307,31 @@ export default function SessionSetupDialog({ session, onClose }) {
               </button>
             )}
             <button type="submit" className="btn btn-primary" disabled={isSending}>
-              {submitLabel(phase)}
+              {submitLabel(phase, isEmbedded)}
             </button>
           </div>
         </form>
+      </>
+    </Frame>
+  )
+}
+
+/** A dialog over the page, or (isEmbedded) a panel filling the page. */
+function Frame({ isEmbedded, frameRef, labelId, onBackdropClick, children }) {
+  if (isEmbedded) {
+    return (
+      <section ref={frameRef} className="embedded-page" aria-labelledby={labelId}>
+        {children}
+      </section>
+    )
+  }
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => event.target === event.currentTarget && onBackdropClick()}
+    >
+      <div ref={frameRef} className="modal panel" role="dialog" aria-modal="true" aria-labelledby={labelId}>
+        {children}
       </div>
     </div>
   )
@@ -340,10 +368,10 @@ function initialForm(current, lastAnalyst) {
   }
 }
 
-function submitLabel(phase) {
+function submitLabel(phase, isEmbedded) {
   if (phase === PHASE.SENDING) return 'Saving…'
   if (phase === PHASE.SENT) return 'Done'
-  return 'Open session'
+  return isEmbedded ? 'Create session' : 'Open session'
 }
 
 /** What to tell the analyst once the setup is saved, from each node's answer. */

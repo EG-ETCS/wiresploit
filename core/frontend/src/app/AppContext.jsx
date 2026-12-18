@@ -17,6 +17,8 @@ export const AppContextProvider = AppContext.Provider
  *   session: ReturnType<typeof import('../features/session/hooks/useSession.js').useSession>,
  *   sessionTabs: ReturnType<typeof import('../features/session/hooks/useSessionTabs.js').useSessionTabs>,
  *   setIsLiveScrolledUp: (isScrolledUp: boolean) => void,
+ *   theme: { mode: 'dark' | 'light', toggle: () => void },
+ *   autoSave: { lastSaved: string | null, saveError: string | null, checkNow: () => Promise<void> },
  *   navigation: { activeViewId: string, showView: (viewId: string) => void,
  *                 showPacket: (packetId: string) => void }
  * }}

@@ -18,7 +18,7 @@
 .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* Primary = signal red. Aim for one per view (Brand Manual, "Red means it matters"). */
-.btn-primary { background: var(--signal); border-color: var(--signal); color: #1a0703; }
+.btn-primary { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
 .btn-primary:hover:not(:disabled) { background: var(--signal); border-color: var(--signal); filter: brightness(1.08); }
 
 .btn-ghost { background: transparent; color: var(--text-dim); }
@@ -136,7 +136,7 @@ mark, .is-highlighted { background: var(--highlight-bg); color: var(--highlight-
 
 /* ---------- Severity ---------- */
 .severity { display: inline-block; font-family: var(--mono); font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 4px; letter-spacing: 0.04em; text-transform: uppercase; }
-.severity.is-critical { background: var(--signal); color: #1a0703; }
+.severity.is-critical { background: var(--signal); color: var(--on-signal); }
 .severity.is-high { background: var(--signal-soft); color: var(--signal); }
 .severity.is-medium { background: var(--bg3); color: var(--text-dim); }
 

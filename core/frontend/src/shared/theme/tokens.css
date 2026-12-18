@@ -83,5 +83,40 @@
   --space-5: 20px;
 
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  --on-signal: #1a0703;
+  --logo-wire: #4a4f56;
   --navbar-height: 54px;
+}
+
+/*
+ * Light theme, from Brand Manual v1.0 (Colour): white ground, Ink text, Grey
+ * 100 panels, Grey 200 lines, Signal red. Lane colours come from lanes.js.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --bg1: #f3f4f5;
+  --bg2: #f3f4f5;
+  --bg3: #e3e5e8;
+  --bg-hover: #e3e5e8;
+  --bg-selected: #dcdfe3;
+
+  --border: #c4c8cd;
+  --border-soft: #e3e5e8;
+  --wire: #c4c8cd;
+  --logo-wire: #d3d6da;
+
+  --text: #121416;
+  --text-dim: #3a3f45;
+  --text-faint: #5f6670;
+
+  --signal: #d63a25;
+  --on-signal: #ffffff;
+  --focus-ring: #3a3f45;
+
+  --status-ok: #12805a;
+  --status-warn: #9a6700;
+
+  --shadow: 0 10px 30px rgba(18, 20, 22, 0.14);
 }

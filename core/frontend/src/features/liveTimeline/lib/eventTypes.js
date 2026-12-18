@@ -9,12 +9,11 @@
  */
 import { LANES, NEUTRAL_MARK_COLOR, SIGNAL_COLOR } from '../../../shared/theme/lanes.js'
 
-const ONBOARD_COLOR = LANES.spi.color
-
+// The colour is read on each call, so it follows the theme.
 const EVENT_TYPE_DISPLAY = {
-  onboard: { label: 'onboard', color: ONBOARD_COLOR },
-  network: { label: 'network', color: LANES.network.color },
-  injection: { label: 'action', color: SIGNAL_COLOR },
+  onboard: { label: 'onboard', get color() { return LANES.spi.color } },
+  network: { label: 'network', get color() { return LANES.network.color } },
+  injection: { label: 'action', get color() { return SIGNAL_COLOR } },
 }
 
 /**

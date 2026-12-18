@@ -24,9 +24,9 @@
 .seq-arrow:hover .seq-arrow-label, .seq-arrow.is-selected .seq-arrow-label { fill: var(--text); }
 
 .seq-group { cursor: pointer; }
-.seq-group rect { fill: rgba(243, 244, 245, 0.025); stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 7 6; transition: stroke 0.12s; }
+.seq-group rect { fill: color-mix(in srgb, var(--text) 3%, transparent); stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 7 6; transition: stroke 0.12s; }
 .seq-group:hover rect { stroke: var(--text-faint); }
-.seq-group.is-highlighted rect { fill: rgba(243, 244, 245, 0.06); stroke: var(--text); stroke-width: 2; }
+.seq-group.is-highlighted rect { fill: color-mix(in srgb, var(--text) 7%, transparent); stroke: var(--text); stroke-width: 2; }
 .seq-group-label { font-size: 12px; font-weight: 600; font-family: var(--sans); fill: var(--text-faint); }
 .seq-group.is-highlighted .seq-group-label { fill: var(--text); }
 

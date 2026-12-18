@@ -28,8 +28,10 @@ import '../session.css'
 /**
  * @param {object} props
  * @param {() => void} props.onClose
+ * @param {() => void} [props.onLoaded] Called when a session is loaded.
+ * @param {boolean} [props.isEmbedded] Fill the page instead of a dialog.
  */
-export default function OpenSessionDialog({ onClose }) {
+export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = false }) {
   const { sessionTabs, navigation } = useAppContext()
   // Null while loading
   const [sessions, setSessions] = useState(null)
@@ -97,6 +99,7 @@ export default function OpenSessionDialog({ onClose }) {
   const loadSession = (session) => {
     sessionTabs.open(session)
     navigation.showView(VIEW_IDS.TIMELINE)
+    onLoaded?.()
     onClose()
   }
 
@@ -132,14 +135,8 @@ export default function OpenSessionDialog({ onClose }) {
 
   const selected = sessions?.find((session) => session.session_id === selectedId) ?? null
 
-  return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !pendingDelete) onClose()
-      }}
-    >
-      <div className="modal panel open-session-dialog" role="dialog" aria-modal="true" aria-labelledby="open-session-title">
+  const content = (
+    <>
         <div className="modal-header">
           <div>
             <h2 id="open-session-title">Open session</h2>
@@ -147,9 +144,11 @@ export default function OpenSessionDialog({ onClose }) {
               Completed sessions stored on this Core. A session opens in a tab below the Live timeline, read-only.
             </p>
           </div>
-          <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close">
-            ×
-          </button>
+          {!isEmbedded && (
+            <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          )}
         </div>
 
         <div className="open-session-body">
@@ -178,7 +177,7 @@ export default function OpenSessionDialog({ onClose }) {
             Export
           </button>
           <button type="button" className="btn" onClick={onClose}>
-            Close
+            {isEmbedded ? 'Back' : 'Close'}
           </button>
           <button
             type="button"
@@ -189,17 +188,38 @@ export default function OpenSessionDialog({ onClose }) {
             Load
           </button>
         </div>
-      </div>
+    </>
+  )
 
-      {pendingDelete && (
-        <ConfirmDelete
-          session={pendingDelete}
-          isDeleting={isDeleting}
-          error={deleteError}
-          onCancel={cancelDelete}
-          onConfirm={confirmDelete}
-        />
-      )}
+  const confirm = pendingDelete && (
+    <ConfirmDelete
+      session={pendingDelete}
+      isDeleting={isDeleting}
+      error={deleteError}
+      onCancel={cancelDelete}
+      onConfirm={confirmDelete}
+    />
+  )
+
+  if (isEmbedded) {
+    return (
+      <section className="embedded-page" aria-labelledby="open-session-title">
+        {content}
+        {confirm}
+      </section>
+    )
+  }
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !pendingDelete) onClose()
+      }}
+    >
+      <div className="modal panel open-session-dialog" role="dialog" aria-modal="true" aria-labelledby="open-session-title">
+        {content}
+      </div>
+      {confirm}
     </div>
   )
 }

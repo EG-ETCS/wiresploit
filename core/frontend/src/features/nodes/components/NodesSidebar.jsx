@@ -31,7 +31,11 @@ function readHidden() {
   return window.innerWidth < NARROW_SCREEN_PX
 }
 
-export default function NodesSidebar() {
+/**
+ * @param {object} props
+ * @param {boolean} [props.asPage] Fill the page (home screen) instead of the side panel.
+ */
+export default function NodesSidebar({ asPage = false }) {
   const { nodes, isScanning, error, rescan, saveNode, pairNode, identifyNode, forgetNode } = useNodes()
   const [isHidden, setIsHidden] = useState(readHidden)
   const [selectedId, setSelectedId] = useState(null)
@@ -76,9 +80,26 @@ export default function NodesSidebar() {
   }
   const isSessionRunning = nodes.some((node) => node.status === NODE_STATUS.RUNNING)
 
+  const body = (
+    <div className="nodes-sidebar-body">
+      {error && <p className="hint" role="alert">Could not load nodes: {error}</p>}
+      {!error && isScanning && nodes.length === 0 && <p className="hint">Loading nodes from Core…</p>}
+      <NodeList nodes={nodes} selectedId={selectedId} onSelect={selectNode}
+        onIdentify={identify} onPair={setPairFor} identifyNote={identifyNote} />
+    </div>
+  )
+
   return (
     <>
-      {isHidden ? (
+      {asPage ? (
+        <section className="nodes-page" aria-label="Nodes">
+          <div className="nodes-sidebar-head">
+            <h3>Nodes</h3>
+            <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}>⚙</button>
+          </div>
+          {body}
+        </section>
+      ) : isHidden ? (
         <div className="nodes-rail">
           <button className="btn btn-icon" aria-label="Show nodes panel" title="Show nodes panel" onClick={() => setHidden(false)}>»</button>
           <span className="nodes-rail-label">Nodes · {nodes.length}</span>
@@ -96,12 +117,7 @@ export default function NodesSidebar() {
               <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}>⚙</button>
               <button className="btn btn-icon" aria-label="Hide nodes panel" title="Hide nodes panel" onClick={() => setHidden(true)}>«</button>
             </div>
-            <div className="nodes-sidebar-body">
-              {error && <p className="hint" role="alert">Could not load nodes: {error}</p>}
-              {!error && isScanning && nodes.length === 0 && <p className="hint">Loading nodes from Core…</p>}
-              <NodeList nodes={nodes} selectedId={selectedId} onSelect={selectNode}
-                onIdentify={identify} onPair={setPairFor} identifyNote={identifyNote} />
-            </div>
+            {body}
           </aside>
           <div {...width.handleProps} aria-label="Resize nodes panel" />
         </>
