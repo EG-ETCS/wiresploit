@@ -101,7 +101,7 @@
 .timeline-swimlane-time { margin-top: 2px; }
 .timeline-swimlane-duration { flex: none; font-size: 9px; opacity: .8; }
 .timeline-lanes-empty { flex: 1; display: grid; place-items: center; padding: 24px; color: var(--text-dim); font: 400 var(--text-sm) var(--sans); }
-.malformed-flag { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 3px; background: var(--signal); color: #1a0703; font-weight: 700; font-size: 10px; margin-right: 6px; }
+.malformed-flag { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 3px; background: var(--signal); color: var(--on-signal); font-weight: 700; font-size: 10px; margin-right: 6px; }
 
 /*
  * Arrival highlights. Every appended row lights up and fades, so the analyst

@@ -11,16 +11,43 @@
  * finding or an active injection.
  */
 
+// Brand Manual v1.0, "Lanes": one set of values for dark surfaces, one for light.
+const LANE_COLORS = {
+  dark: {
+    network: '#3987E5', uart: '#C98500', spi: '#199E70',
+    i2c: '#9085E9', wireless: '#D55181', snapshot: '#A9AFB6',
+  },
+  light: {
+    network: '#2A78D6', uart: '#C98500', spi: '#199E70',
+    i2c: '#6250D6', wireless: '#D55181', snapshot: '#8A9099',
+  },
+}
+const SIGNAL_COLORS = { dark: '#F2614C', light: '#D63A25' }
+
+// The colours below are those of the current theme (dark until setLaneTheme
+// says otherwise). Read them when drawing, not once at start-up.
 export const LANES = {
-  network: { id: 'network', label: 'Network', color: '#3987E5' },
-  uart: { id: 'uart', label: 'UART', color: '#C98500' },
-  spi: { id: 'spi', label: 'SPI', color: '#199E70' },
-  i2c: { id: 'i2c', label: 'I2C', color: '#9085E9' },
-  wireless: { id: 'wireless', label: 'Wireless', color: '#D55181' },
-  snapshot: { id: 'snapshot', label: 'Snapshot', color: '#A9AFB6' },
+  network: { id: 'network', label: 'Network', color: LANE_COLORS.dark.network },
+  uart: { id: 'uart', label: 'UART', color: LANE_COLORS.dark.uart },
+  spi: { id: 'spi', label: 'SPI', color: LANE_COLORS.dark.spi },
+  i2c: { id: 'i2c', label: 'I2C', color: LANE_COLORS.dark.i2c },
+  wireless: { id: 'wireless', label: 'Wireless', color: LANE_COLORS.dark.wireless },
+  snapshot: { id: 'snapshot', label: 'Snapshot', color: LANE_COLORS.dark.snapshot },
 }
 
-export const SIGNAL_COLOR = '#F2614C'
+export let SIGNAL_COLOR = SIGNAL_COLORS.dark
+
+/**
+ * Switch the lane and signal colours to a theme's values.
+ * @param {'dark' | 'light'} theme
+ */
+export function setLaneTheme(theme) {
+  const colors = LANE_COLORS[theme] ?? LANE_COLORS.dark
+  Object.values(LANES).forEach((lane) => {
+    lane.color = colors[lane.id]
+  })
+  SIGNAL_COLOR = SIGNAL_COLORS[theme] ?? SIGNAL_COLORS.dark
+}
 export const NEUTRAL_MARK_COLOR = '#8A9099'
 
 // Names that appear in event_type / protocol fields, mapped to their lane.

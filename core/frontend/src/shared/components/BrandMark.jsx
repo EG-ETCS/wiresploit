@@ -1,6 +1,6 @@
 /**
  * Module: BrandMark
- * Purpose: The Wiresploit logo for dark backgrounds: the timeline mark
+ * Purpose: The Wiresploit logo, for dark and light backgrounds: the timeline mark
  *          (four wires, uneven blocks, one aligned column) next to the
  *          lowercase wordmark.
  * Owner: Full Stack team
@@ -11,7 +11,6 @@
  */
 import { LANES } from '../theme/lanes.js'
 
-const WIRE_COLOR = '#4a4f56'
 const BLOCK_HEIGHT = 6
 const BLOCK_RADIUS = 1.6
 
@@ -42,7 +41,7 @@ export default function BrandMark({ hasWordmark = true, markHeightPx = 22 }) {
       >
         {MARK_ROWS.map((row) => (
           <g key={row.y}>
-            <line x1="0" y1={row.y} x2="48" y2={row.y} stroke={WIRE_COLOR} strokeWidth="1.4" />
+            <line x1="0" y1={row.y} x2="48" y2={row.y} style={{ stroke: 'var(--logo-wire)' }} strokeWidth="1.4" />
             {row.blocks.map(([x, width]) => (
               <rect
                 key={x}

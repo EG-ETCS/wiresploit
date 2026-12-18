@@ -6,7 +6,7 @@
  *          through AppContext.
  * Owner: Full Stack team
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Navbar from './app/Navbar.jsx'
 import TabBar from './shared/components/TabBar.jsx'
 import { AppContextProvider } from './app/AppContext.jsx'
@@ -15,12 +15,15 @@ import NodesSidebar from './features/nodes/components/NodesSidebar.jsx'
 import { LIVE_KEEP_BEHIND, LIVE_KEEP_SHOWN, useCapture } from './features/liveTimeline/hooks/useCapture.js'
 import { useSession } from './features/session/hooks/useSession.js'
 import { useSessionTabs } from './features/session/hooks/useSessionTabs.js'
+import { useAutoSave } from './features/session/hooks/useAutoSave.js'
+import HomeScreen from './features/start/HomeScreen.jsx'
 
-export default function App() {
+export default function App({ theme }) {
   const session = useSession()
   // The session tabs along the bottom of the Live timeline: Live, then the
   // stored sessions opened from File > Open session.
   const sessionTabs = useSessionTabs()
+  const autoSave = useAutoSave()
   // The analyst scrolled up on the Live tab: it reads from the database then
   // (LiveTimelineView), so the stream's packets are not on screen.
   const [isLiveScrolledUp, setIsLiveScrolledUp] = useState(false)
@@ -31,6 +34,15 @@ export default function App() {
     keep: sessionTabs.isLiveActive && !isLiveScrolledUp ? LIVE_KEEP_SHOWN : LIVE_KEEP_BEHIND,
   })
   const [activeViewId, setActiveViewId] = useState(DEFAULT_VIEW_ID)
+  // The app opens on the start page. A recording found after a page reload
+  // goes straight to the main page, so it is not hidden.
+  const [isStartShown, setIsStartShown] = useState(true)
+  const isRecording = session.current?.status === 'running'
+  useEffect(() => {
+    if (isRecording) setIsStartShown(false)
+  }, [isRecording])
+  const leaveStart = useCallback(() => setIsStartShown(false), [])
+  const showStart = useCallback(() => setIsStartShown(true), [])
   const { selectPacket } = capture
   const { selectLive } = sessionTabs
 
@@ -51,12 +63,22 @@ export default function App() {
       session,
       sessionTabs,
       setIsLiveScrolledUp,
-      navigation: { activeViewId, showView: setActiveViewId, showPacket },
+      theme,
+      autoSave,
+      navigation: { activeViewId, showView: setActiveViewId, showPacket, showStart },
     }),
-    [capture, session, sessionTabs, activeViewId, showPacket],
+    [capture, session, sessionTabs, activeViewId, showPacket, showStart, theme, autoSave],
   )
 
   const ActiveView = findViewById(activeViewId)?.component
+
+  if (isStartShown) {
+    return (
+      <AppContextProvider value={appState}>
+        <HomeScreen onEnter={leaveStart} />
+      </AppContextProvider>
+    )
+  }
 
   return (
     <AppContextProvider value={appState}>

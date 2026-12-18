@@ -8,10 +8,6 @@
   padding: 0 16px 0 20px; background: var(--bg); border-bottom: 1px solid var(--border-soft); z-index: 40;
 }
 .navbar-brand { display: flex; align-items: center; gap: 12px; }
-.navbar-product {
-  font-family: var(--mono); font-size: 10px; color: var(--text-faint); letter-spacing: 0.12em;
-  text-transform: uppercase; padding-left: 12px; border-left: 1px solid var(--border);
-}
 .navbar-spacer { flex: 1; }
 .navbar-metric { font-size: var(--text-sm); color: var(--text-faint); }
 .navbar-metric b { font-family: var(--mono); color: var(--text); font-weight: 600; }
