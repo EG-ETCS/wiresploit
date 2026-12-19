@@ -10,7 +10,7 @@ import logging
 
 import pytest
 from app.timing import StepTimer, configure_app_logging
-from tests.test_session_dut import build, setup_session
+from tests.session_helpers import build, setup_session
 
 
 def test_step_timer_logs_total_and_each_step(caplog):
