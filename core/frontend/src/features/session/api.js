@@ -64,6 +64,13 @@ async function request(method, path, body) {
 export const listDuts = (limit) =>
   request('GET', limit ? `/duts?limit=${encodeURIComponent(limit)}` : '/duts')
 
+/**
+ * One saved DUT by its ID. Rejects with error.status 404 if there is none.
+ * @param {string} dutId
+ * @returns {Promise<object>}
+ */
+export const readDut = (dutId) => request('GET', `/duts/${encodeURIComponent(dutId)}`)
+
 /** @param {{name: string, model: string|null, voltage_v: number, notes: string|null}} dut */
 export const createDut = (dut) => request('POST', '/duts', dut)
 
@@ -92,7 +99,7 @@ export const stopSession = (sessionId) =>
 export const closeSession = (sessionId) =>
   request('POST', `/sessions/${encodeURIComponent(sessionId)}/close`)
 
-// --- Stored sessions (File > Open session) ---------------------------------
+// --- Stored sessions (the Sessions page) ---------------------------------
 
 /**
  * Completed sessions in the database (stopped, packets counted), newest

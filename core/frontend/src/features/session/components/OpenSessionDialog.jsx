@@ -1,6 +1,6 @@
 /**
  * Module: OpenSessionDialog
- * Purpose: File > Open session. Lists the completed sessions stored on this
+ * Purpose: The Sessions page. Lists the completed sessions stored on this
  *          Core (the whole team's), newest first, with the selected one's
  *          details beside the list. Load opens a session in a tab below the
  *          Live timeline, read-only; Delete removes it and its packets from
@@ -430,7 +430,7 @@ function ConfirmDelete({ session, isDeleting, error, onCancel, onConfirm }) {
         </h2>
         <p id="delete-session-text" className="open-session-confirm-text">
           Delete <b>{session.name}</b> and its {formatCount(session.event_count)} packets? This removes them from
-          the database for good. The DUT is kept.
+          the database for good. The DUT is kept. Core keeps the session's exported folder.
         </p>
         {error && (
           <div className="error-text" role="alert">

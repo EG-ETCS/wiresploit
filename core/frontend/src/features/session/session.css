@@ -93,7 +93,7 @@
 .session-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex: none; }
 .session-tab-dot.is-live { background: var(--signal); }
 
-/* File > Open session: the list on the left, the selected session on the right */
+/* The Sessions page: the list on the left, the selected session on the right */
 .modal.open-session-dialog { max-width: 1080px; }
 .open-session-body {
   display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px;

@@ -5,7 +5,8 @@
  *          switch at the bottom) stays in place while the rest of the page
  *          shows: the welcome buttons, the session setup (New session), the
  *          recorded sessions (Open session), or the menu page chosen. Every
- *          page but the welcome one has a back arrow to the welcome page.
+ *          page but the welcome one has a back arrow: Back goes to the
+ *          previous page (history), or up to the parent page.
  * Owner: Full Stack team
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -18,8 +19,9 @@ import { closeThenSetup, newSessionPrompt } from './openSession.js'
 import SessionSetupDialog from '../session/components/SessionSetupDialog.jsx'
 import OpenSessionDialog from '../session/components/OpenSessionDialog.jsx'
 import NodesSidebar from '../nodes/components/NodesSidebar.jsx'
-import { listDuts, listStoredSessions, readExportFolder } from '../session/api.js'
+import { listDuts, listStoredSessions, readDut, readExportFolder } from '../session/api.js'
 import { summarizeDutSessions, dutUsageLine, dutSpecLine, isListCut } from '../session/lib/dutCards.js'
+import { classifyDutError } from '../session/lib/dutLookup.js'
 import AnalysisView from '../analysis/AnalysisView.jsx'
 import { Icon } from '../../shared/components/Icons.jsx'
 import { useResizable } from '../../shared/hooks/useResizable.js'
@@ -315,16 +317,29 @@ function DutsPage({ onSelect, notice = null }) {
 function DutDetailsRoute({ dutId, onSelect, onOpenSession }) {
   // Null while loading, 'missing' when the Backend has no such DUT.
   const [dut, setDut] = useState(null)
+  const [error, setError] = useState(null)
   useEffect(() => {
     let isCurrent = true
     setDut(null)
-    listDuts(DUT_LIMIT)
-      .then((list) => isCurrent && setDut(list.find((item) => item.dut_id === dutId) ?? 'missing'))
-      .catch(() => isCurrent && setDut('missing'))
+    setError(null)
+    readDut(dutId)
+      .then((found) => isCurrent && setDut(found))
+      .catch((cause) => {
+        if (!isCurrent) return
+        if (classifyDutError(cause) === 'missing') setDut('missing')
+        else setError(String(cause.message || cause))
+      })
     return () => {
       isCurrent = false
     }
   }, [dutId])
+  if (error) {
+    return (
+      <PageFrame title="DUT">
+        <div className="error-text" role="alert">Cannot load the DUT: {error}</div>
+      </PageFrame>
+    )
+  }
   if (dut === null) return <PageFrame title="DUT"><div className="empty-hint">Loading the DUT…</div></PageFrame>
   if (dut === 'missing') return <DutsPage onSelect={onSelect} notice="This DUT was not found." />
   return <DutDetailsPage dut={dut} onOpenSession={onOpenSession} />

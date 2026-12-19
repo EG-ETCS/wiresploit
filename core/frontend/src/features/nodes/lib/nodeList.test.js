@@ -12,7 +12,7 @@ test('every Node is paired unless pairing is none', () => {
   assert.equal(isPaired(n('x', 'online', 'none', { pairing: 'none' })), false)
 })
 
-test('groupNodes puts Nodes not heard from after connected ones', () => {
+test('groupNodes puts unreachable Nodes after connected ones', () => {
   const g = groupNodes(three())
   assert.deepEqual(g.paired.map((x) => x.id), ['pi-a', 'pi-b', 'pi-c'])
   assert.deepEqual(g.notPaired, [])
