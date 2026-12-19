@@ -72,3 +72,13 @@ test('saved tabs that cannot be read give only the Live tab', () => {
   // Its tab is not open
   assert.equal(state.activeId, LIVE_TAB_ID)
 })
+
+test('a stored tab keeps its DUT name and voltage', () => {
+  const state = openStoredTab(initialTabsState(), { session_id: 'S-1', name: 'A', dut: { name: 'DUT 1', voltage_v: 3.3 } })
+  assert.equal(state.tabs[0].dutName, 'DUT 1'); assert.equal(state.tabs[0].dutVoltage, 3.3)
+})
+
+test('an old saved tab without DUT fields parses with null', () => {
+  const state = parseSavedTabs(JSON.stringify({ tabs: [{ id: 'S-1', name: 'A' }], activeId: 'S-1' }))
+  assert.equal(state.tabs[0].dutName, null); assert.equal(state.tabs[0].dutVoltage, null)
+})

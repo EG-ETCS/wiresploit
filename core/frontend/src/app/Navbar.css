@@ -46,3 +46,8 @@
   70% { box-shadow: 0 0 0 7px transparent; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
+
+/* Recorded tab selected: the bar describes that session, read-only. */
+.navbar-recorded-name { font-weight: 600; color: var(--text); font-size: var(--text-sm); }
+.navbar .link-button { background: none; border: 0; padding: 0; color: var(--signal); font: inherit; font-weight: 600; cursor: pointer; }
+.navbar .link-button:hover { text-decoration: underline; }

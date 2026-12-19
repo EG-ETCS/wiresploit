@@ -17,6 +17,7 @@ import SessionSetupDialog from '../features/session/components/SessionSetupDialo
 import { summarizeNodes } from '../features/session/components/NodeStateList.jsx'
 import NoticeBar from './NoticeBar.jsx'
 import { ROUTE } from './homeRoute.js'
+import { canStartCapture, topBarModel } from './topBar.js'
 import './Navbar.css'
 
 export default function Navbar() {
@@ -80,6 +81,9 @@ export default function Navbar() {
   const openSetup = useCallback(() => setIsDialogOpen(true), [])
   const closeDialog = useCallback(() => setIsDialogOpen(false), [])
 
+  const bar = topBarModel({ activeTab: sessionTabs.activeTab, current: session.current })
+  const startCheck = canStartCapture(session.nodes)
+
   const notice = pickNotice({
     captureError,
     loadError: isLoadErrorDismissed ? null : session.loadError,
@@ -107,51 +111,73 @@ export default function Navbar() {
 
         <div className="navbar-spacer" />
 
-        <span className="navbar-metric">
-          <b>{packetCount.toLocaleString()}</b> packets
-        </span>
-
-        <SessionButton
-          current={session.current}
-          nodes={session.nodes}
-          isCapturing={isCapturing}
-          isSetupRequested={isSetupRequested}
-          highlightCount={highlightCount}
-          onClick={openSetup}
-        />
-
-        <div className={'capture-status' + (isCapturing ? ' is-live' : '')}>
-          <span className="capture-dot" />
-          <span>{isCapturing ? 'Capturing' : 'Idle'}</span>
-          <span className="capture-clock">{formatSessionClock(elapsedMs)}</span>
-        </div>
-
-        {isCapturing ? (
-          <button className="btn" onClick={handleStop}>
-            <StopIcon />
-            Stop capture
-          </button>
+        {bar.mode === 'recorded' ? (
+          <>
+            <span className="navbar-recorded-name">{bar.name}</span>
+            <span className="navbar-metric">{bar.dutLabel}</span>
+            <span className="navbar-metric">
+              <b>{bar.packetCount === null ? '—' : bar.packetCount.toLocaleString()}</b> packets
+            </span>
+            <span className="status-badge is-idle">Recorded · read-only</span>
+            {bar.liveLink && (
+              <button type="button" className="link-button" onClick={sessionTabs.selectLive}>
+                Live: {bar.liveLink} ›
+              </button>
+            )}
+          </>
         ) : (
-          <button
-            className="btn btn-primary"
-            onClick={handleStart}
-            disabled={isStarting}
-            title={hasSession ? 'Start recording on every node' : 'Configure the session first'}
-          >
-            <StartIcon />
-            {isStarting ? 'Starting…' : 'Start capture'}
-          </button>
-        )}
+          <>
+            <span className="navbar-metric">
+              <b>{packetCount.toLocaleString()}</b> packets
+            </span>
 
-        {session.current && (
-          <button className="btn btn-ghost" onClick={handleCloseSession} disabled={isStarting}>
-            Close session
-          </button>
-        )}
+            <SessionButton
+              current={session.current}
+              nodes={session.nodes}
+              isCapturing={isCapturing}
+              isSetupRequested={isSetupRequested}
+              highlightCount={highlightCount}
+              onClick={openSetup}
+            />
 
-        <button className="btn btn-ghost" onClick={clearPackets} disabled={packetCount === 0}>
-          Clear
-        </button>
+            <div className={'capture-status' + (isCapturing ? ' is-live' : '')}>
+              <span className="capture-dot" />
+              <span>{isCapturing ? 'Capturing' : 'Idle'}</span>
+              <span className="capture-clock">{formatSessionClock(elapsedMs)}</span>
+            </div>
+
+            {isCapturing ? (
+              <button className="btn" onClick={handleStop}>
+                <StopIcon />
+                Stop capture
+              </button>
+            ) : (
+              <button
+                className="btn btn-primary"
+                onClick={handleStart}
+                disabled={isStarting || !startCheck.ok}
+                title={
+                  !startCheck.ok
+                    ? startCheck.title
+                    : hasSession ? 'Start recording on every node' : 'Configure the session first'
+                }
+              >
+                <StartIcon />
+                {isStarting ? 'Starting…' : 'Start capture'}
+              </button>
+            )}
+
+            {session.current && (
+              <button className="btn btn-ghost" onClick={handleCloseSession} disabled={isStarting}>
+                Close session
+              </button>
+            )}
+
+            <button className="btn btn-ghost" onClick={clearPackets} disabled={packetCount === 0}>
+              Clear
+            </button>
+          </>
+        )}
       </header>
 
       {notice && <NoticeBar {...notice} />}
