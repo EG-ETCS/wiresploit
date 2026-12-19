@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import NodeList from './NodeList.jsx'
+import NodeTiles from './NodeTiles.jsx'
 import NodeSettingsDialog from './NodeSettingsDialog.jsx'
 import PairNodeDialog from './PairNodeDialog.jsx'
 import { useNodes } from '../hooks/useNodes.js'
@@ -92,12 +93,19 @@ export default function NodesSidebar({ asPage = false }) {
   return (
     <>
       {asPage ? (
-        <section className="nodes-page" aria-label="Nodes">
-          <div className="nodes-sidebar-head">
-            <h3>Nodes</h3>
+        <section className="home-page" aria-label="Nodes">
+          <header className="home-page-head">
+            <h2 className="home-page-title">Nodes</h2>
             <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}>⚙</button>
+          </header>
+          <div className="home-page-body">
+            {error && <p className="hint" role="alert">Could not load nodes: {error}</p>}
+            {!error && isScanning && nodes.length === 0 && <p className="hint">Loading nodes from Core…</p>}
+            {!error && (!isScanning || nodes.length > 0) && (
+              <NodeTiles nodes={nodes} onSelect={selectNode} onIdentify={identify} onPair={setPairFor}
+                identifyNote={identifyNote} />
+            )}
           </div>
-          {body}
         </section>
       ) : isHidden ? (
         <div className="nodes-rail">

@@ -1,6 +1,8 @@
 /**
- * Module: icons
- * Purpose: The small line icons of the home page menu.
+ * Module: Icons
+ * Purpose: The small icons of the home page and the session list: line icons,
+ *          and the back arrow from Font Awesome Free 7.3.1 (fontawesome.com,
+ *          icons under CC BY 4.0).
  * Owner: Full Stack team
  */
 const PATHS = {
@@ -13,14 +15,32 @@ const PATHS = {
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   folder: <path d="M3 6h6l2 2h10v11H3z" />,
+  sessions: <><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></>,
+  open: <><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
+  play: <path d="M7 4.5l12 7.5-12 7.5z" />,
+  trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />,
+  export: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
+  chevron: <path d="M9 5l7 7-7 7" />,
+}
+
+/** Solid icons (Font Awesome), drawn in a 640 x 640 box and filled. */
+const SOLID = {
+  back: <path d="M41.4 297.4C28.9 309.9 28.9 330.2 41.4 342.7L169.4 470.7C181.9 483.2 202.2 483.2 214.7 470.7C227.2 458.2 227.2 437.9 214.7 425.4L141.3 352L576 352C593.7 352 608 337.7 608 320C608 302.3 593.7 288 576 288L141.3 288L214.7 214.6C227.2 202.1 227.2 181.8 214.7 169.3C202.2 156.8 181.9 156.8 169.4 169.3L41.4 297.3z" />,
 }
 
 /**
  * @param {object} props
- * @param {keyof typeof PATHS} props.name
+ * @param {keyof typeof PATHS | keyof typeof SOLID} props.name
  * @param {number} [props.size=18]
  */
 export function Icon({ name, size = 18 }) {
+  if (SOLID[name]) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 640 640" fill="currentColor" aria-hidden="true" className="home-icon">
+        {SOLID[name]}
+      </svg>
+    )
+  }
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="home-icon">

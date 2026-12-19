@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAppContext } from './AppContext.jsx'
 import { formatSessionClock } from '../shared/lib/format.js'
 import BrandMark from '../shared/components/BrandMark.jsx'
+import { Icon } from '../shared/components/Icons.jsx'
 import SessionSetupDialog from '../features/session/components/SessionSetupDialog.jsx'
 import OpenSessionDialog from '../features/session/components/OpenSessionDialog.jsx'
 import { summarizeNodes } from '../features/session/components/NodeStateList.jsx'
@@ -102,7 +103,7 @@ export default function Navbar() {
           title={isCapturing ? 'Stop capture to leave this page' : 'Back to the start page'}
           aria-label="Back to the start page"
         >
-          ←
+          <Icon name="back" size={16} />
         </button>
 
         <div className="navbar-brand">

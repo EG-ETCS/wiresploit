@@ -78,7 +78,7 @@ export function validateSessionForm(form) {
 }
 
 /** Problems in the details of a new DUT, by field name. */
-function validateNewDut(form) {
+export function validateNewDut(form) {
   const errors = {}
   const name = form.dutName.trim()
   if (!name) errors.dutName = 'DUT name is required.'

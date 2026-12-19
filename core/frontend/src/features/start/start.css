@@ -7,11 +7,11 @@
 
 /* Menu on the left; it stays in place on every home page. */
 .home-menu {
-  width: 232px; flex: none; display: flex; flex-direction: column; min-height: 0;
+  width: 232px; overflow: hidden; flex: none; display: flex; flex-direction: column; min-height: 0;
   background: var(--bg1); border-right: 1px solid var(--border-soft); padding: var(--space-4) var(--space-3);
 }
 .home-logo { background: none; border: 0; padding: var(--space-2) var(--space-2) var(--space-5); align-self: flex-start; }
-.home-menu-list { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; }
+.home-menu-list { display: flex; flex-direction: column; justify-content: center; gap: 2px; flex: 1; overflow-y: auto; }
 .home-menu-bottom { display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-soft); }
 .home-menu-bottom .home-menu-item { flex: 1; }
 
@@ -53,17 +53,57 @@
   border-color: var(--signal); background: var(--bg-hover);
 }
 
-/* New session and Open session fill the page beside the menu. */
-.embedded-page { width: 100%; max-width: 1100px; padding: var(--space-5) 28px 28px; }
-.embedded-page .open-session-list, .embedded-page .open-session-details { max-height: calc(100vh - 260px); }
+/* New session fills the page beside the menu, centred. */
+.embedded-page { width: 100%; max-width: 1100px; margin-inline: auto; padding: var(--space-5) 28px 28px; }
+/* Sessions fill the whole page and fit the screen: only the list and the details scroll. */
+.embedded-fit { max-width: none; flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: var(--space-2); }
+.embedded-fit .modal-header { align-items: flex-start; }
+.embedded-fit .open-session-body { flex: 1; min-height: 0; }
+.embedded-fit .open-session-list, .embedded-fit .open-session-details { max-height: none; min-height: 0; }
+.open-session-create { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 
-/* Nodes, DUTs, Analysis Engines, Plugins, Settings */
-.home-page, .nodes-page { width: 100%; max-width: 900px; padding: var(--space-5) 28px 28px; }
+/* Nodes, DUTs, DUT details, Plugins, Settings: title at the top, the content centred in the rest. */
+.home-page { width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--space-2) 28px 28px; }
+.home-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex: none; }
 .home-page-title { margin: 0 0 var(--space-2); font-family: var(--font-display); font-size: var(--text-xl); }
-.nodes-page .nodes-sidebar-head { padding-left: 0; }
-.nodes-page .nodes-sidebar-head h3 { font-family: var(--font-display); font-size: var(--text-xl); letter-spacing: -0.01em; text-transform: none; color: var(--text); }
-.nodes-page .nodes-sidebar-body { padding-left: 0; padding-right: 0; max-width: 460px; }
-.home-cards { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.home-page-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: var(--space-3); }
+
+/* Cards: Nodes and DUTs */
+.tile-grid {
+  --tile: 230px; --gap: 20px;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap);
+  max-width: calc(var(--cols) * (var(--tile) + var(--gap)));
+}
+.tile {
+  width: var(--tile); min-height: 150px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px;
+  padding: 18px; text-align: left; font: inherit; color: var(--text);
+  background: var(--bg2); border: 1px solid var(--border-soft); border-radius: var(--radius-lg); cursor: pointer;
+}
+.tile:hover { background: var(--bg3); border-color: var(--border); }
+.tile:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.tile.is-offline { opacity: 0.6; }
+.tile-static { cursor: default; }
+.tile-static:hover { background: var(--bg2); border-color: var(--border-soft); }
+.tile-swatch, .tile .led-dot { width: 22px; height: 22px; }
+.tile-title { max-width: 100%; font-size: var(--text-lg); font-weight: 700; overflow-wrap: anywhere; }
+.tile-actions { display: flex; gap: var(--space-2); }
+.tile-dut { justify-content: flex-start; min-height: 190px; }
+.tile-facts { margin: 0; display: grid; gap: 6px; width: 100%; font-size: var(--text-sm); }
+.tile-facts dt { color: var(--text-faint); }
+.tile-facts dd { margin: 0; color: var(--text-dim); overflow-wrap: anywhere; }
+.tile-more { margin-top: auto; display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--text-faint); }
+.tile-dut:hover .tile-more { color: var(--signal); }
+
+/* One DUT */
+.dut-details { width: 100%; max-width: 640px; }
+.dut-details-rows { margin: 0; }
+.dut-details-row { display: grid; grid-template-columns: 190px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border-soft); }
+.dut-details-row:last-child { border-bottom: none; }
+.dut-details-row dt { color: var(--text-faint); }
+.dut-details-row dd { margin: 0; color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.dut-sessions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.link-button { background: none; border: 0; padding: 0; color: var(--signal); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.link-button:hover { text-decoration: underline; }
 .home-card-title { margin: 0 0 4px; font-size: var(--text-lg); }
 .home-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-4); }
 .home-segment { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
@@ -73,11 +113,6 @@
 }
 .home-segment-button.is-on { background: var(--bg-selected); color: var(--text); }
 
-@media (max-width: 760px) {
-  .home-menu { width: 64px; padding-inline: 8px; }
-  .home-menu-item span, .home-logo .brand-wordmark { display: none; }
-  .home-menu-bottom { flex-direction: column; }
-}
 
 .home-setting-group { margin-top: var(--space-3); }
 
@@ -86,3 +121,24 @@
 
 .home-folder-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-3) 0 var(--space-2); }
 .home-folder-name { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 2px; }
+
+.home-page-body > .panel { width: 100%; max-width: 640px; margin-top: 0; }
+.open-session-footer .btn-icon.btn-primary:not(:disabled) { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
+
+/* The menu with icons only (dragged narrow) */
+.home-menu.is-compact { padding-inline: 8px; }
+.home-menu.is-compact .home-logo { align-self: center; padding-inline: 0; }
+.home-menu.is-compact .home-menu-item { justify-content: center; padding-inline: 0; }
+.home-menu.is-compact .home-menu-item span { display: none; }
+.home-menu.is-compact .home-menu-bottom { flex-direction: column; }
+
+.page-action { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.home-page-body.is-top-left { align-items: flex-start; justify-content: flex-start; overflow-y: auto; }
+.tile-head { display: flex; align-items: center; gap: 12px; max-width: 100%; min-width: 0; }
+.tile-head .tile-title { font-size: var(--text-xl); }
+.tile-actions { width: 100%; justify-content: space-between; }
+.dut-layout { width: 100%; max-width: 1000px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.dut-details { max-width: none; }
+.dut-sessions-panel .dut-sessions { margin-top: var(--space-3); }
+@media (max-width: 860px) { .dut-layout { grid-template-columns: 1fr; } }
+.dut-layout > * { margin: 0; }

@@ -23,6 +23,7 @@ import {
   formatDuration,
   formatRecorded,
 } from '../lib/storedSessions.js'
+import { Icon } from '../../../shared/components/Icons.jsx'
 import '../session.css'
 
 /**
@@ -30,8 +31,9 @@ import '../session.css'
  * @param {() => void} props.onClose
  * @param {() => void} [props.onLoaded] Called when a session is loaded.
  * @param {boolean} [props.isEmbedded] Fill the page instead of a dialog.
+ * @param {() => void} [props.onCreate] Shows a "Create session" button at the top right.
  */
-export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = false }) {
+export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = false, onCreate }) {
   const { sessionTabs, navigation } = useAppContext()
   // Null while loading
   const [sessions, setSessions] = useState(null)
@@ -139,7 +141,7 @@ export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = fals
     <>
         <div className="modal-header">
           <div>
-            <h2 id="open-session-title">Open session</h2>
+            <h2 id="open-session-title">{isEmbedded ? 'Sessions' : 'Open session'}</h2>
             <p className="hint">
               Completed sessions stored on this Core. A session opens in a tab below the Live timeline, read-only.
             </p>
@@ -147,6 +149,12 @@ export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = fals
           {!isEmbedded && (
             <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close">
               ×
+            </button>
+          )}
+          {isEmbedded && onCreate && (
+            <button type="button" className="btn btn-primary open-session-create" onClick={onCreate}>
+              <Icon name="plus" size={15} />
+              Create session
             </button>
           )}
         </div>
@@ -173,19 +181,22 @@ export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = fals
 
         <div className="open-session-footer">
           <span className="hint open-session-totals">{sessions ? describeTotals(sessions) : ''}</span>
-          <button type="button" className="btn" disabled title="Export comes later">
-            Export
+          <button type="button" className="btn btn-icon" disabled title="Export comes later" aria-label="Export">
+            <Icon name="export" />
           </button>
-          <button type="button" className="btn" onClick={onClose}>
-            {isEmbedded ? 'Back' : 'Close'}
+          <button type="button" className="btn btn-icon" onClick={onClose}
+            title={isEmbedded ? 'Back' : 'Close'} aria-label={isEmbedded ? 'Back' : 'Close'}>
+            {isEmbedded ? <Icon name="back" /> : '×'}
           </button>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-icon btn-primary"
             disabled={!selected}
+            title="Load"
+            aria-label="Load"
             onClick={() => selected && loadSession(selected)}
           >
-            Load
+            <Icon name="play" />
           </button>
         </div>
     </>
@@ -203,7 +214,7 @@ export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = fals
 
   if (isEmbedded) {
     return (
-      <section className="embedded-page" aria-labelledby="open-session-title">
+      <section className="embedded-page embedded-fit" aria-labelledby="open-session-title">
         {content}
         {confirm}
       </section>
@@ -282,24 +293,28 @@ function SessionList({ sessions, loadError, selectedId, onSelect, onLoad, onDele
               <td className="open-session-actions">
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-icon"
+                  title="Load"
+                  aria-label={`Load ${session.name}`}
                   onClick={(event) => {
                     event.stopPropagation()
                     onLoad(session)
                   }}
                 >
-                  Load
+                  <Icon name="play" />
                 </button>
                 <button
                   type="button"
-                  className="btn btn-danger"
+                  className="btn btn-icon btn-danger"
+                  title="Delete"
+                  aria-label={`Delete ${session.name}`}
                   onClick={(event) => {
                     event.stopPropagation()
                     onSelect(session.session_id)
                     onDelete(session)
                   }}
                 >
-                  Delete
+                  <Icon name="trash" />
                 </button>
               </td>
             </tr>
