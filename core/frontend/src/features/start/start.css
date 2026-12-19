@@ -92,6 +92,7 @@
 .tile-facts dt { color: var(--text-faint); }
 .tile-facts dd { margin: 0; color: var(--text-dim); overflow-wrap: anywhere; }
 .tile-more { margin-top: auto; display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--text-faint); }
+.tile-line { max-width: 100%; font-size: var(--text-sm); color: var(--text-dim); overflow-wrap: anywhere; }
 .tile-dut:hover .tile-more { color: var(--signal); }
 
 /* One DUT */
@@ -104,6 +105,7 @@
 .dut-sessions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .link-button { background: none; border: 0; padding: 0; color: var(--signal); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .link-button:hover { text-decoration: underline; }
+.link-button.link-plain { color: var(--text); }
 .home-card-title { margin: 0 0 4px; font-size: var(--text-lg); }
 .home-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-4); }
 .home-segment { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
