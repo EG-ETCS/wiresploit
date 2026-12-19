@@ -17,6 +17,7 @@ import { useSession } from './features/session/hooks/useSession.js'
 import { useSessionTabs } from './features/session/hooks/useSessionTabs.js'
 import { useAutoSave } from './features/session/hooks/useAutoSave.js'
 import HomeScreen from './features/start/HomeScreen.jsx'
+import { readPlace, writePlace } from './features/start/lib/place.js'
 
 export default function App({ theme }) {
   const session = useSession()
@@ -35,14 +36,21 @@ export default function App({ theme }) {
   })
   const [activeViewId, setActiveViewId] = useState(DEFAULT_VIEW_ID)
   // The app opens on the start page. A recording found after a page reload
-  // goes straight to the main page, so it is not hidden.
-  const [isStartShown, setIsStartShown] = useState(true)
+  // goes straight to the main page, so it is not hidden. After a refresh the
+  // page the analyst was on comes back.
+  const [isStartShown, setIsStartShown] = useState(() => !readPlace().isMain)
   const isRecording = session.current?.status === 'running'
+  const leaveStart = useCallback(() => {
+    writePlace({ isMain: true })
+    setIsStartShown(false)
+  }, [])
+  const showStart = useCallback(() => {
+    writePlace({ isMain: false })
+    setIsStartShown(true)
+  }, [])
   useEffect(() => {
-    if (isRecording) setIsStartShown(false)
-  }, [isRecording])
-  const leaveStart = useCallback(() => setIsStartShown(false), [])
-  const showStart = useCallback(() => setIsStartShown(true), [])
+    if (isRecording) leaveStart()
+  }, [isRecording, leaveStart])
   const { selectPacket } = capture
   const { selectLive } = sessionTabs
 

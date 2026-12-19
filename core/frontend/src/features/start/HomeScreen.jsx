@@ -21,24 +21,13 @@ import {
   saveSession, readSavedIds,
 } from '../session/lib/saveFolder.js'
 import AnalysisView from '../analysis/AnalysisView.jsx'
+import { SECTION, readPlace, writePlace } from './lib/place.js'
 import { Icon } from '../../shared/components/Icons.jsx'
 import { useResizable } from '../../shared/hooks/useResizable.js'
 import AddDutDialog from '../session/components/AddDutDialog.jsx'
 import TileGrid from '../../shared/components/TileGrid.jsx'
 import { formatRecorded, formatDuration, NO_VALUE } from '../session/lib/storedSessions.js'
 import './start.css'
-
-const SECTION = {
-  WELCOME: 'welcome',
-  NEW_SESSION: 'new-session',
-  SESSIONS: 'sessions',
-  DUT_DETAILS: 'dut-details',
-  NODES: 'nodes',
-  DUTS: 'duts',
-  ENGINES: 'engines',
-  PLUGINS: 'plugins',
-  SETTINGS: 'settings',
-}
 
 const MENU = [
   { id: SECTION.SESSIONS, label: 'Sessions', icon: 'sessions' },
@@ -47,10 +36,6 @@ const MENU = [
   { id: SECTION.ENGINES, label: 'Analysis Engines', icon: 'engine' },
   { id: SECTION.PLUGINS, label: 'Plugins', icon: 'plugin' },
 ]
-
-// The theme switch starts the app afresh (main.jsx); keep the page the
-// analyst was on.
-let rememberedSection = SECTION.WELCOME
 
 // The menu is dragged between icons only and a full menu; narrower than the
 // compact width it shows icons and the logo mark only.
@@ -65,13 +50,15 @@ const MENU_COMPACT_BELOW_PX = 150
  */
 export default function HomeScreen({ onEnter }) {
   const { session, sessionTabs, navigation, theme } = useAppContext()
-  const [section, setSection] = useState(rememberedSection)
+  // Where the analyst was: kept over a refresh and over the dark/light switch.
+  const [place] = useState(() => readPlace())
+  const [section, setSection] = useState(place.section)
   // The DUT whose details page is open.
-  const [selectedDut, setSelectedDut] = useState(null)
+  const [selectedDut, setSelectedDut] = useState(place.dut)
   const menuWidth = useResizable({ axis: 'x', min: MENU_MIN_PX, max: MENU_MAX_PX, storageKey: 'wiresploit.home.menuWidth' })
   const isCompact = (menuWidth.size ?? MENU_DEFAULT_PX) < MENU_COMPACT_BELOW_PX
   const show = useCallback((next) => {
-    rememberedSection = next
+    writePlace({ section: next })
     setSection(next)
   }, [])
   const showWelcome = useCallback(() => show(SECTION.WELCOME), [show])
@@ -146,7 +133,7 @@ export default function HomeScreen({ onEnter }) {
         )}
         {section === SECTION.NODES && <NodesSidebar asPage />}
         {section === SECTION.DUTS && (
-          <DutsPage onSelect={(dut) => { setSelectedDut(dut); show(SECTION.DUT_DETAILS) }} />
+          <DutsPage onSelect={(dut) => { setSelectedDut(dut); writePlace({ dut }); show(SECTION.DUT_DETAILS) }} />
         )}
         {section === SECTION.DUT_DETAILS && selectedDut && <DutDetailsPage dut={selectedDut} onOpenSession={openSession} />}
         {section === SECTION.ENGINES && <AnalysisView />}
