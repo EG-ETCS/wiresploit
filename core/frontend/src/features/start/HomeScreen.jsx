@@ -275,7 +275,7 @@ function DutsPage({ onSelect, notice = null }) {
     </button>
   )
   return (
-    <PageFrame title="DUTs" hint="Devices under test saved on this Core. Click a DUT to see more." action={addButton}>
+    <PageFrame title="DUTs" hint="Devices under test saved on this Core. Click a DUT to see more." action={addButton} isTopLeft>
       {isAdding && (
         <AddDutDialog onClose={() => setIsAdding(false)} onAdded={() => { setIsAdding(false); setReload((count) => count + 1) }} />
       )}
@@ -284,7 +284,7 @@ function DutsPage({ onSelect, notice = null }) {
       {duts === null && <div className="empty-hint">Loading DUTs…</div>}
       {duts?.length === 0 && !error && <div className="empty-hint">No DUTs saved yet. They are saved with a session.</div>}
       {duts?.length > 0 && (
-        <TileGrid count={duts.length}>
+        <TileGrid>
           {duts.map((dut) => (
             <button key={dut.dut_id} type="button" className="tile tile-dut" onClick={() => onSelect(dut)}>
               <span className="tile-title">{dut.name}</span>

@@ -80,13 +80,12 @@ export function groupNodes(nodes) {
   return { paired: [...heard, ...silent], notPaired: nodes.filter((n) => !isPaired(n)) }
 }
 
-/** The state of a Node in words. */
+/** The state of a Node in words: Online, Ready, Running or Unreachable (Not paired before pairing). */
 export function stateLabel(node) {
   if (!isPaired(node)) return 'Not paired'
-  if (node.status === NODE_STATUS.RUNNING) return 'Recording'
-  if (node.status === NODE_STATUS.READY) return 'Ready for session'
+  if (node.status === NODE_STATUS.RUNNING) return 'Running'
+  if (node.status === NODE_STATUS.READY) return 'Ready'
   if (node.status === NODE_STATUS.UNREACHABLE) return 'Unreachable'
-  if (node.role === NODE_ROLES.NONE) return 'No role yet'
   return 'Online'
 }
 

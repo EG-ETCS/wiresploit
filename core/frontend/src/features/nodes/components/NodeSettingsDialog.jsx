@@ -20,7 +20,7 @@ import TabBar from '../../../shared/components/TabBar.jsx'
 import { captureProblems, decoderCatalog, onboardLimits } from '../lib/captureConfig.js'
 import { DESCRIPTION_MAX_CHARS, NODE_ROLES, NODE_STATUS, validateConfig } from '../lib/nodeConfig.js'
 import {
-  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, pickSelected, stateLabel, stateTone,
+  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, groupNodes, isDirty, isPaired, listSummary, nodeColor, pickSelected, stateLabel, stateTone,
 } from '../lib/nodeList.js'
 
 const TABS = [
@@ -46,7 +46,7 @@ function NodeRow({ node, isSelected, onSelect }) {
     <button
       type="button"
       className={'ns-row' + (isSelected ? ' is-selected' : '') + (isGone ? ' is-gone' : '') + (isPaired(node) ? '' : ' is-unpaired')}
-      style={{ '--node-color': node.config.color }}
+      style={{ '--node-color': nodeColor(node) }}
       aria-current={isSelected ? 'true' : undefined}
       onClick={() => onSelect(node.id)}
     >
@@ -310,7 +310,7 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
             <>
               <header className="ns-head">
                 <h3 className="ns-title">
-                  <span className="ns-swatch" style={{ background: paired ? draft.config.color : 'var(--text-faint)' }} aria-hidden="true" />
+                  <span className="ns-swatch" style={{ background: paired ? nodeColor(node) : 'var(--text-faint)' }} aria-hidden="true" />
                   {name}
                 </h3>
                 <div className="ns-head-line">
@@ -405,14 +405,14 @@ export default function NodeSettingsDialog({ nodes, initialId, isScanning, isSes
                   <div className="ns-forget">
                     {forgetStep === false ? (
                       <button type="button" className="btn btn-danger" disabled={isLocked} onClick={() => setForgetStep('confirm')}>
-                        Forget Node
+                        Unpair
                       </button>
                     ) : (
-                      <div className="ns-forget-confirm" role="alertdialog" aria-label={`Forget ${name}`}>
-                        <p>{`Forget ${name}? It goes back to Not paired and needs its sticker code to pair again.`}</p>
+                      <div className="ns-forget-confirm" role="alertdialog" aria-label={`Unpair ${name}`}>
+                        <p>{`Unpair ${name}? It needs its pairing code to pair again.`}</p>
                         <div className="node-actions">
                           <button type="button" className="btn btn-danger" onClick={forget} disabled={forgetStep === 'working'}>
-                            {forgetStep === 'working' ? 'Forgetting…' : 'Forget Node'}
+                            {forgetStep === 'working' ? 'Unpairing…' : 'Unpair'}
                           </button>
                           <button type="button" className="btn btn-ghost" onClick={() => { setForgetStep(false); setForgetError(null) }}
                             disabled={forgetStep === 'working'}>

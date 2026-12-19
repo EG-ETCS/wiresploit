@@ -6,7 +6,7 @@
  * Owner: Full Stack team
  */
 import { NODE_ROLES, NODE_STATUS } from '../lib/nodeConfig.js'
-import { groupNodes, ledHex } from '../lib/nodeList.js'
+import { groupNodes, ledHex, nodeColor } from '../lib/nodeList.js'
 
 const STATUS_LABEL = { online: 'Online', ready: 'Ready', running: 'Running', unreachable: 'Unreachable' }
 const STATUS_BADGE = { online: 'is-ok', ready: 'is-ok', running: 'is-running', unreachable: 'is-err' }
@@ -51,7 +51,7 @@ export default function NodeList({ nodes, selectedId, onSelect, onIdentify, onPa
           <span className="node-card-top">
             {ledHex(node.ledColor)
               ? <LedDot colorName={node.ledColor} />
-              : <span className="node-dot" style={{ background: node.status === NODE_STATUS.UNREACHABLE ? 'transparent' : node.config.color, borderColor: node.config.color }} />}
+              : <span className="node-dot" style={{ background: node.status === NODE_STATUS.UNREACHABLE ? 'transparent' : nodeColor(node), borderColor: nodeColor(node) }} />}
             <span className="node-name">{node.config.name || node.id}</span>
             <span className={`status-badge ${STATUS_BADGE[node.status]}`}>{STATUS_LABEL[node.status]}</span>
           </span>

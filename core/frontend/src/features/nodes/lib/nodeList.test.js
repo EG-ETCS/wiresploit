@@ -29,10 +29,10 @@ test('groupNodes of an empty list', () => {
 })
 
 test('stateLabel wording', () => {
-  assert.equal(stateLabel(n('a', 'running')), 'Recording')
-  assert.equal(stateLabel(n('a', 'ready')), 'Ready for session')
+  assert.equal(stateLabel(n('a', 'running')), 'Running')
+  assert.equal(stateLabel(n('a', 'ready')), 'Ready')
   assert.equal(stateLabel(n('a', 'unreachable')), 'Unreachable')
-  assert.equal(stateLabel(n('a', 'online', 'none')), 'No role yet')
+  assert.equal(stateLabel(n('a', 'online', 'none')), 'Online')
   assert.equal(stateLabel(n('a', 'online', 'capture')), 'Online')
 })
 

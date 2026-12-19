@@ -12,6 +12,7 @@ import NodeTiles from './NodeTiles.jsx'
 import NodeSettingsDialog from './NodeSettingsDialog.jsx'
 import PairNodeDialog from './PairNodeDialog.jsx'
 import { useNodes } from '../hooks/useNodes.js'
+import { Icon } from '../../../shared/components/Icons.jsx'
 import { useResizable } from '../../../shared/hooks/useResizable.js'
 import { NODE_STATUS } from '../lib/nodeConfig.js'
 import { identifyErrorText } from '../lib/pairingCode.js'
@@ -96,13 +97,13 @@ export default function NodesSidebar({ asPage = false }) {
         <section className="home-page" aria-label="Nodes">
           <header className="home-page-head">
             <h2 className="home-page-title">Nodes</h2>
-            <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}>⚙</button>
+            <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}><Icon name="gear" /></button>
           </header>
-          <div className="home-page-body">
+          <div className="home-page-body is-top-left">
             {error && <p className="hint" role="alert">Could not load nodes: {error}</p>}
             {!error && isScanning && nodes.length === 0 && <p className="hint">Loading nodes from Core…</p>}
             {!error && (!isScanning || nodes.length > 0) && (
-              <NodeTiles nodes={nodes} onSelect={selectNode} onIdentify={identify} onPair={setPairFor}
+              <NodeTiles nodes={nodes} onSelect={selectNode} onIdentify={identify} onPair={setPairFor} onUnpair={forgetNode}
                 identifyNote={identifyNote} />
             )}
           </div>
@@ -122,7 +123,7 @@ export default function NodesSidebar({ asPage = false }) {
           >
             <div className="nodes-sidebar-head">
               <h3>Nodes</h3>
-              <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}>⚙</button>
+              <button className="btn btn-icon" aria-label="Node settings" title="Node settings" onClick={() => setDialogFor(null)}><Icon name="gear" /></button>
               <button className="btn btn-icon" aria-label="Hide nodes panel" title="Hide nodes panel" onClick={() => setHidden(true)}>«</button>
             </div>
             {body}
