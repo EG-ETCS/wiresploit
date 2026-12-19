@@ -60,6 +60,7 @@ Settings in `backend/.env` (copy `backend/.env.example`):
 | `WIRESPLOIT_NODES` | Optional. Nodes appear by themselves when they announce (D-39). List here, as `id=http://<pi-host>:8701,...`, only a Node that cannot reach Core |
 | `WIRESPLOIT_NODE_TOKEN` | Legacy: the token of a Node set up by hand, as `NODE_TOKEN` in its `node.conf`. Paired Nodes do not need it |
 | `WIRESPLOIT_DATA_DIR` | Where `core_id` and `paired_nodes.json` are kept (default `/data`; `.env.example` sets `.dev-data` for a run outside Docker) |
+| `WIRESPLOIT_EXPORT_DIR` | Where each counted session is written as `session.json`, `events.ndjson` and `SHA256SUMS` (default `<WIRESPLOIT_DATA_DIR>/sessions`, so it is on the data volume) |
 | `WIRESPLOIT_MDNS_INTERFACES` | Optional, comma separated interface names to advertise; default every interface except loopback and docker, br-, veth and virbr ones |
 | `WIRESPLOIT_MDNS` | `on` (default) or `off`: advertise Core by mDNS |
 | `ES_URL`, `ES_API_KEY` | Elasticsearch for DUTs, sessions and node metadata |

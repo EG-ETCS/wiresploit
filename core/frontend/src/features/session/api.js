@@ -117,3 +117,16 @@ export const readSessionSummary = (sessionId) =>
  */
 export const deleteSession = (sessionId) =>
   request('DELETE', `/sessions/${encodeURIComponent(sessionId)}`)
+
+/**
+ * The folder on Core where each finished session is written.
+ * @returns {Promise<{folder: string}>}
+ */
+export const readExportFolder = () => request('GET', '/sessions/export-folder')
+
+/**
+ * Address of the zip Core builds from one stored session.
+ * @param {string} sessionId
+ * @returns {string}
+ */
+export const sessionExportUrl = (sessionId) => `${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/export`

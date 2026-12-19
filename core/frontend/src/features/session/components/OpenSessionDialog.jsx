@@ -9,12 +9,12 @@
  *
  * Values Core does not have yet (serial, firmware, DUT profile, Blocks,
  * integrity, clock domain, active recon, storage) are not shown as rows; one
- * line under the details names them. Export is shown disabled for the same reason.
+ * line under the details names them. Download gives the zip Core builds from the stored session.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAppContext } from '../../../app/AppContext.jsx'
 import { VIEW_IDS } from '../../../app/viewRegistry.js'
-import { deleteSession, listStoredSessions, readSessionSummary } from '../api.js'
+import { deleteSession, listStoredSessions, readSessionSummary, sessionExportUrl } from '../api.js'
 import {
   NO_VALUE,
   describeBuses,
@@ -183,9 +183,9 @@ export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = fals
 
         <div className="open-session-footer">
           <span className="hint open-session-totals">{sessions ? describeTotals(sessions) : ''}</span>
-          <button type="button" className="btn btn-icon" disabled title="Export comes later" aria-label="Export">
-            <Icon name="export" />
-          </button>
+          {selected && (
+            <a className="btn" href={sessionExportUrl(selected.session_id)} download>Download</a>
+          )}
           <button type="button" className="btn btn-icon" onClick={onClose}
             title={isEmbedded ? 'Back' : 'Close'} aria-label={isEmbedded ? 'Back' : 'Close'}>
             {isEmbedded ? <Icon name="back" /> : '×'}
@@ -305,6 +305,14 @@ function SessionList({ sessions, loadError, selectedId, onSelect, onLoad, onDele
                 >
                   <Icon name="play" />
                 </button>
+                <a
+                  className="btn"
+                  href={sessionExportUrl(session.session_id)}
+                  download
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  Download
+                </a>
                 <button
                   type="button"
                   className="btn btn-icon btn-danger"

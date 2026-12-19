@@ -457,6 +457,24 @@ first appeared.
   the cap stays at 10,000 rather than going higher; it may count bytes later.
 - **Date:** 2026-12-09.
 
+### C-26. Core writes session exports with SHA256SUMS (replaces the browser save folder)
+
+- **Decision:** when the sync loop counts a stopped session (C-21), Core writes
+  it to `WIRESPLOIT_EXPORT_DIR` (default `<WIRESPLOIT_DATA_DIR>/sessions`) as one
+  folder holding `session.json`, `events.ndjson` and `SHA256SUMS`. The folder
+  is written under a temporary name and renamed when complete, so a cancelled
+  export never leaves a half folder. `GET /sessions/export-folder` answers
+  the folder path, and `GET /sessions/{id}/export` answers a zip of the same
+  files. The web application shows the folder under Settings > Session files
+  and gives each stored session a Download button that fetches the zip.
+  `sha256sum -c SHA256SUMS` passes on an unzipped export. The browser save
+  folder (File System Access API, `saveFolder.js`, `useAutoSave.js`) is removed.
+- **Why:** the browser copy only worked in Chrome or Edge, only while the page
+  was open, and wrote files on the analyst's machine, not on Core. Core holds
+  every event, so it can write the same files for every session, whoever has
+  the page open, and the checksums let the analyst check a copy later.
+- **Date:** 2026-12-19.
+
 ---
 
 ## Open questions
