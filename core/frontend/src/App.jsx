@@ -57,6 +57,11 @@ export default function App({ theme }) {
   useEffect(() => {
     if (isRecording) go({ name: ROUTE.SESSION })
   }, [isRecording, go])
+  // Home is unreachable while a recording runs, also with the browser's own
+  // Back button: any other address is replaced with the session screen.
+  useEffect(() => {
+    if (isRecording && route.name !== ROUTE.SESSION) go({ name: ROUTE.SESSION }, { replace: true })
+  }, [isRecording, route.name, go])
   const showStart = useCallback(() => go({ name: ROUTE.WELCOME }), [go])
   const { selectPacket } = capture
   const { selectLive } = sessionTabs
