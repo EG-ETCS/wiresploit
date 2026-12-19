@@ -184,7 +184,10 @@ export default function OpenSessionDialog({ onClose, onLoaded, isEmbedded = fals
         <div className="open-session-footer">
           <span className="hint open-session-totals">{sessions ? describeTotals(sessions) : ''}</span>
           {selected && (
-            <a className="btn" href={sessionExportUrl(selected.session_id)} download>Download</a>
+            <a className="btn btn-icon" href={sessionExportUrl(selected.session_id)} download
+              title="Download" aria-label={`Download ${selected.name}`}>
+              <Icon name="export" />
+            </a>
           )}
           <button type="button" className="btn btn-icon" onClick={onClose}
             title={isEmbedded ? 'Back' : 'Close'} aria-label={isEmbedded ? 'Back' : 'Close'}>
@@ -306,12 +309,14 @@ function SessionList({ sessions, loadError, selectedId, onSelect, onLoad, onDele
                   <Icon name="play" />
                 </button>
                 <a
-                  className="btn"
+                  className="btn btn-icon"
                   href={sessionExportUrl(session.session_id)}
                   download
+                  title="Download"
+                  aria-label={`Download ${session.name}`}
                   onClick={(event) => event.stopPropagation()}
                 >
-                  Download
+                  <Icon name="export" />
                 </a>
                 <button
                   type="button"
