@@ -1,6 +1,7 @@
 """Session export: folder names, the three files, checksums, atomic writes."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 from datetime import timedelta
@@ -264,13 +265,14 @@ def test_export_dir_setting(monkeypatch):
 def test_sync_results_are_not_exported(tmp_path):
     _, service, _, _ = make(tmp_path, [stored_event(0)])
     written = []
+    marker = object()    # stands for a NodeResult: hashable, not a session ID
 
     class Recording:
         async def write(self, session_id):
             written.append(session_id)
 
     async def fake_sync():
-        return [SimpleNamespace(node_id="pi-a")]
+        return [marker]
 
     service.exporter = Recording()
     service.sync = fake_sync
@@ -279,6 +281,8 @@ def test_sync_results_are_not_exported(tmp_path):
         task = asyncio.create_task(service.run_sync(0))
         await asyncio.sleep(0.05)
         task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
     run(one_turn())
-    assert all(isinstance(item, str) for item in written)
+    assert marker not in written
