@@ -142,3 +142,9 @@
 .dut-sessions-panel .dut-sessions { margin-top: var(--space-3); }
 @media (max-width: 860px) { .dut-layout { grid-template-columns: 1fr; } }
 .dut-layout > * { margin: 0; }
+
+/* The open session, above the page content */
+.open-strip { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 8px var(--space-4); background: var(--bg2); border-bottom: 1px solid var(--border-soft); }
+.open-strip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-header h2.close-dialog-title { text-transform: none; letter-spacing: normal; }
+.close-dialog-text { margin: 4px 0 0; text-transform: none; letter-spacing: normal; }

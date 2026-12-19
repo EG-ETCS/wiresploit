@@ -7,7 +7,7 @@
  *          tested without React.
  * Owner: Full Stack team
  *
- * State: { tabs: [{ id, name, startedAt, eventCount }], activeId }. tabs
+ * State: { tabs: [{ id, name, startedAt, eventCount, dutName, dutVoltage }], activeId }. tabs
  * holds only the stored sessions; the Live tab is always there and is not in
  * the list.
  * activeId is LIVE_TAB_ID or the id (session_id) of an open stored tab.
@@ -38,6 +38,8 @@ export function openStoredTab(state, session) {
     name: session.name,
     startedAt: session.started_at ?? null,
     eventCount: session.event_count ?? null,
+    dutName: session.dut?.name ?? null,
+    dutVoltage: session.dut?.voltage_v ?? null,
   }
   return { tabs: [...state.tabs, tab], activeId: tab.id }
 }
@@ -96,6 +98,8 @@ export function parseSavedTabs(text) {
       name: typeof tab.name === 'string' && tab.name ? tab.name : tab.id,
       startedAt: typeof tab.startedAt === 'string' ? tab.startedAt : null,
       eventCount: Number.isInteger(tab.eventCount) && tab.eventCount >= 0 ? tab.eventCount : null,
+      dutName: typeof tab.dutName === 'string' && tab.dutName ? tab.dutName : null,
+      dutVoltage: typeof tab.dutVoltage === 'number' ? tab.dutVoltage : null,
     })
   }
   const activeId = tabs.some((tab) => tab.id === saved.activeId) ? saved.activeId : LIVE_TAB_ID
