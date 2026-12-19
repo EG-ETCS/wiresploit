@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -182,3 +183,79 @@ def test_a_cancel_during_the_swap_leaves_a_complete_folder(tmp_path, monkeypatch
         digest, name = line.split("  ")
         assert digest == hashlib.sha256((folder / name).read_bytes()).hexdigest()
     assert len((folder / "events.ndjson").read_text(encoding="utf-8").splitlines()) == 3
+
+
+def count_and_export(service):
+    """One sync turn's count step and export step."""
+    service._count_after = timedelta(0)
+    run(service._export(run(service.count_stopped_sessions())))
+
+
+def test_a_counted_session_is_exported(tmp_path):
+    _, service, session, exporter = make(tmp_path, [stored_event(0)], counted=False)
+    service.exporter = exporter
+    count_and_export(service)
+    assert exporter.folder_for(session["session_id"]).is_dir()
+
+
+def test_a_recounted_session_is_exported_again(tmp_path):
+    _, service, session, exporter = make(tmp_path, [stored_event(n) for n in range(3)])
+    service.exporter = exporter
+    session_id = session["session_id"]
+    service._events.events[session_id].append(
+        dict(stored_event(3), session_id=session_id, dut_id=session["dut_id"])
+    )
+    service._events.counts[session_id] = 4
+    run(service._export(run(service.recount_sessions())))
+    folder = exporter.folder_for(session_id)
+    assert len((folder / "events.ndjson").read_text(encoding="utf-8").splitlines()) == 4
+
+
+def test_export_failure_does_not_stop_sync(tmp_path, caplog):
+    _, service, session, _ = make(tmp_path, [stored_event(0)], counted=False)
+    calls = []
+
+    class Failing:
+        async def write(self, session_id):
+            calls.append(session_id)
+            raise OSError("disk full")
+
+    service.exporter = Failing()
+    service._count_after = timedelta(0)
+
+    async def one_turn():
+        task = asyncio.create_task(service.run_sync(0))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    with caplog.at_level("WARNING"):
+        run(one_turn())
+    assert calls == [session["session_id"]]
+    assert caplog.text.count("session sync paused") == 1
+    assert "disk full" in caplog.text
+
+
+def test_a_session_being_deleted_is_not_exported(tmp_path):
+    _, service, session, exporter = make(tmp_path, [stored_event(0)])
+    service._deleting.add(session["session_id"])
+    run(service._export([session["session_id"]]))
+    assert exporter.folder_for(session["session_id"]) is None
+
+
+def test_deleting_a_session_keeps_its_export(tmp_path):
+    client, _, session, exporter = make(tmp_path, [stored_event(0)])
+    folder = run(exporter.write(session["session_id"]))
+    assert client.delete(f"/sessions/{session['session_id']}").status_code == 200
+    assert folder.is_dir()
+
+
+def test_export_dir_setting(monkeypatch):
+    from pathlib import Path
+
+    from app.config import load_settings
+
+    monkeypatch.setenv("WIRESPLOIT_DATA_DIR", "/x")
+    monkeypatch.delenv("WIRESPLOIT_EXPORT_DIR", raising=False)
+    assert load_settings().export_dir == Path("/x/sessions")
+    monkeypatch.setenv("WIRESPLOIT_EXPORT_DIR", "/y")
+    assert load_settings().export_dir == Path("/y")

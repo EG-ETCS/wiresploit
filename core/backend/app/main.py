@@ -46,6 +46,7 @@ from app.node.pairing_store import PairingStore
 from app.node.service import NodeService
 from app.node.status_router import router as node_status_router
 from app.node.unpaired import UnpairedNodes
+from app.session.export import SessionExporter
 from app.session.repository import (
     ElasticsearchDutRepository,
     ElasticsearchEventRepository,
@@ -128,6 +129,10 @@ async def lifespan(app: FastAPI):
         # Count a session's events once the last ones are stored (Fluent Bit
         # flushes every 1 s; Elasticsearch makes them searchable ~1 s later).
         count_after_s=STOP_GRACE_S + 2.0,
+    )
+    # Each counted session is written to settings.export_dir (Task 12).
+    app.state.session_service.exporter = SessionExporter(
+        app.state.session_service, settings.export_dir
     )
     # Late events of a stopped session: its event_count is counted again (C-21).
     app.state.live_timeline.on_events_outside_recording = (

@@ -196,6 +196,12 @@ class DutService:
         raise StorageUnavailable("Could not get a unique DUT ID; try again")
 
 
+class SessionExportWriter(Protocol):
+    """What the sync loop needs from the session exporter (app.session.export)."""
+
+    async def write(self, session_id: str): ...
+
+
 class SessionService:
 
     def __init__(
@@ -208,7 +214,11 @@ class SessionService:
         count_after_s: float = DEFAULT_COUNT_AFTER_S,
         recount_interval_s: float = DEFAULT_RECOUNT_INTERVAL_S,
         late_recount_delay_s: float = DEFAULT_LATE_RECOUNT_DELAY_S,
+        exporter: SessionExportWriter | None = None,
     ):
+        # Writes a session's folder each time it is counted or recounted. Set
+        # after construction when it needs this service (main.py).
+        self.exporter = exporter
         self._repository = repository
         self._duts = duts
         self._nodes = nodes
@@ -722,13 +732,39 @@ class SessionService:
         await asyncio.sleep(self._late_recount_delay_s)
         session_ids, self._recount_pending = self._recount_pending, set()
         try:
-            await self.recount_sessions(session_ids)
+            corrected = await self.recount_sessions(session_ids)
         except StorageUnavailable as error:
             log.warning(
                 "late events not counted yet (%s); the regular recount retries", error
             )
+            return
         except Exception:
             log.exception("late events not counted yet; the regular recount retries")
+            return
+        try:
+            await self._export(corrected)
+        except Exception as error:  # noqa: BLE001
+            log.warning("session export failed: %s", error)
+
+    async def _export(self, session_ids: Collection[str]) -> None:
+        """Write the folder of each of these sessions, except one being deleted.
+
+        Does not hold the session lock. Every session is tried; the first
+        failure is raised after the others were written."""
+        if self.exporter is None:
+            return
+        failure: Exception | None = None
+        for session_id in session_ids:
+            if session_id in self._deleting:
+                continue
+            try:
+                await self.exporter.write(session_id)
+            except NotFound:
+                continue    # deleted meanwhile
+            except Exception as error:  # noqa: BLE001
+                failure = failure or error
+        if failure is not None:
+            raise failure
 
     async def _recount_if_due(self) -> list[str]:
         now_s = time.monotonic()
@@ -752,8 +788,8 @@ class SessionService:
             problem: str | None = None
             for step in (self.sync, self.count_stopped_sessions, self._recount_if_due):
                 try:
-                    await step()
-                except (StorageUnavailable, NotFound, Conflict) as error:
+                    await self._export(await step() or [])
+                except (StorageUnavailable, NotFound, Conflict, OSError) as error:
                     problem = problem or str(error)
                 except Exception:
                     if last_problem != "unexpected":
