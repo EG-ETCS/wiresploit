@@ -8,9 +8,10 @@
  *          page but the welcome one has a back arrow to the welcome page.
  * Owner: Full Stack team
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAppContext } from '../../app/AppContext.jsx'
 import { VIEW_IDS } from '../../app/viewRegistry.js'
+import { ROUTE } from '../../app/homeRoute.js'
 import BrandMark from '../../shared/components/BrandMark.jsx'
 import SessionSetupDialog from '../session/components/SessionSetupDialog.jsx'
 import OpenSessionDialog from '../session/components/OpenSessionDialog.jsx'
@@ -28,29 +29,13 @@ import TileGrid from '../../shared/components/TileGrid.jsx'
 import { formatRecorded, formatDuration, NO_VALUE } from '../session/lib/storedSessions.js'
 import './start.css'
 
-const SECTION = {
-  WELCOME: 'welcome',
-  NEW_SESSION: 'new-session',
-  SESSIONS: 'sessions',
-  DUT_DETAILS: 'dut-details',
-  NODES: 'nodes',
-  DUTS: 'duts',
-  ENGINES: 'engines',
-  PLUGINS: 'plugins',
-  SETTINGS: 'settings',
-}
-
 const MENU = [
-  { id: SECTION.SESSIONS, label: 'Sessions', icon: 'sessions' },
-  { id: SECTION.NODES, label: 'Nodes', icon: 'node' },
-  { id: SECTION.DUTS, label: 'DUTs', icon: 'dut' },
-  { id: SECTION.ENGINES, label: 'Analysis Engines', icon: 'engine' },
-  { id: SECTION.PLUGINS, label: 'Plugins', icon: 'plugin' },
+  { id: ROUTE.SESSIONS, label: 'Sessions', icon: 'sessions' },
+  { id: ROUTE.NODES, label: 'Nodes', icon: 'node' },
+  { id: ROUTE.DUTS, label: 'DUTs', icon: 'dut' },
+  { id: ROUTE.ENGINES, label: 'Analysis Engines', icon: 'engine' },
+  { id: ROUTE.PLUGINS, label: 'Plugins', icon: 'plugin' },
 ]
-
-// The theme switch starts the app afresh (main.jsx); keep the page the
-// analyst was on.
-let rememberedSection = SECTION.WELCOME
 
 // The menu is dragged between icons only and a full menu; narrower than the
 // compact width it shows icons and the logo mark only.
@@ -60,23 +45,21 @@ const MENU_DEFAULT_PX = 232
 const MENU_COMPACT_BELOW_PX = 150
 
 /**
- * @param {object} props
- * @param {() => void} props.onEnter Leaves this page for the main page.
+ * The page shown comes from navigation.route (the URL hash), so each page
+ * has its own address and the browser's back button works.
  */
-export default function HomeScreen({ onEnter }) {
+export default function HomeScreen() {
   const { session, sessionTabs, navigation, theme } = useAppContext()
-  const [section, setSection] = useState(rememberedSection)
-  // The DUT whose details page is open.
-  const [selectedDut, setSelectedDut] = useState(null)
+  const { route, go } = navigation
   const menuWidth = useResizable({ axis: 'x', min: MENU_MIN_PX, max: MENU_MAX_PX, storageKey: 'wiresploit.home.menuWidth' })
   const isCompact = (menuWidth.size ?? MENU_DEFAULT_PX) < MENU_COMPACT_BELOW_PX
-  const show = useCallback((next) => {
-    rememberedSection = next
-    setSection(next)
-  }, [])
-  const showWelcome = useCallback(() => show(SECTION.WELCOME), [show])
-  // One step back: from a DUT's details to the DUTs, from anything else to the welcome page.
-  const goBack = () => (section === SECTION.DUT_DETAILS ? show(SECTION.DUTS) : showWelcome())
+  const show = useCallback((name) => go({ name }), [go])
+  const showWelcome = useCallback(() => go({ name: ROUTE.WELCOME }), [go])
+  const goBack = navigation.back
+  // Set when a session is loaded from the Sessions page: its dialog then
+  // calls onClose, which must not take the analyst back from the session screen.
+  const hasEntered = useRef(false)
+  const onEnter = useCallback(() => go({ name: ROUTE.SESSION }), [go])
   // A session was picked from a DUT's list: open it, then go to the main page.
   const openSession = useCallback((stored) => {
     sessionTabs.open(stored)
@@ -101,15 +84,15 @@ export default function HomeScreen({ onEnter }) {
 
         <nav className="home-menu-list">
           {MENU.map((item) => (
-            <MenuButton key={item.id} item={item} isActive={section === item.id} onClick={() => show(item.id)} />
+            <MenuButton key={item.id} item={item} isActive={isMenuItemActive(route.name, item.id)} onClick={() => show(item.id)} />
           ))}
         </nav>
 
         <div className="home-menu-bottom">
           <button
             type="button"
-            className={'home-theme-button' + (section === SECTION.SETTINGS ? ' is-active' : '')}
-            onClick={() => show(SECTION.SETTINGS)}
+            className={'home-theme-button' + (route.name === ROUTE.SETTINGS ? ' is-active' : '')}
+            onClick={() => show(ROUTE.SETTINGS)}
             aria-label="Settings"
             title="Settings"
           >
@@ -129,32 +112,43 @@ export default function HomeScreen({ onEnter }) {
       <div {...menuWidth.handleProps} aria-label="Resize menu" />
 
       <main className="home-main">
-        {section !== SECTION.WELCOME && (
+        {route.name !== ROUTE.WELCOME && (
           <div className="home-topbar">
             <button type="button" className="btn btn-icon" onClick={goBack} aria-label="Back" title="Back">
               <Icon name="back" size={16} />
             </button>
           </div>
         )}
-        {section === SECTION.WELCOME && <Welcome onNew={() => show(SECTION.NEW_SESSION)} onOpen={() => show(SECTION.SESSIONS)} />}
-        {section === SECTION.NEW_SESSION && (
-          <SessionSetupDialog isEmbedded session={session} onClose={showWelcome} onCreated={enterMain} />
+        {route.name === ROUTE.WELCOME && <Welcome onNew={() => show(ROUTE.NEW_SESSION)} onOpen={() => show(ROUTE.SESSIONS)} />}
+        {route.name === ROUTE.NEW_SESSION && (
+          <SessionSetupDialog isEmbedded session={session} onClose={goBack} onCreated={enterMain} />
         )}
-        {section === SECTION.SESSIONS && (
-          <OpenSessionDialog isEmbedded onClose={showWelcome} onLoaded={onEnter}
-            onCreate={() => show(SECTION.NEW_SESSION)} />
+        {route.name === ROUTE.SESSIONS && (
+          <OpenSessionDialog isEmbedded
+            onClose={() => { if (!hasEntered.current) goBack() }}
+            onLoaded={() => { hasEntered.current = true; onEnter() }}
+            onCreate={() => show(ROUTE.NEW_SESSION)} />
         )}
-        {section === SECTION.NODES && <NodesSidebar asPage />}
-        {section === SECTION.DUTS && (
-          <DutsPage onSelect={(dut) => { setSelectedDut(dut); show(SECTION.DUT_DETAILS) }} />
+        {route.name === ROUTE.NODES && <NodesSidebar asPage />}
+        {route.name === ROUTE.DUTS && (
+          <DutsPage onSelect={(dut) => go({ name: ROUTE.DUT_DETAILS, dutId: dut.dut_id })} />
         )}
-        {section === SECTION.DUT_DETAILS && selectedDut && <DutDetailsPage dut={selectedDut} onOpenSession={openSession} />}
-        {section === SECTION.ENGINES && <AnalysisView />}
-        {section === SECTION.PLUGINS && <PluginsPage />}
-        {section === SECTION.SETTINGS && <SettingsPage theme={theme} />}
+        {route.name === ROUTE.DUT_DETAILS && (
+          <DutDetailsRoute dutId={route.dutId} onSelect={(dut) => go({ name: ROUTE.DUT_DETAILS, dutId: dut.dut_id })}
+            onOpenSession={openSession} />
+        )}
+        {route.name === ROUTE.ENGINES && <AnalysisView />}
+        {route.name === ROUTE.PLUGINS && <PluginsPage />}
+        {route.name === ROUTE.SETTINGS && <SettingsPage theme={theme} />}
       </main>
     </div>
   )
+}
+
+/** The DUTs menu item is active on the DUTs page and on a DUT's details. */
+function isMenuItemActive(routeName, itemId) {
+  if (itemId === ROUTE.DUTS) return routeName === ROUTE.DUTS || routeName === ROUTE.DUT_DETAILS
+  return routeName === itemId
 }
 
 function MenuButton({ item, isActive, onClick }) {
@@ -203,7 +197,7 @@ function PageFrame({ title, hint, action, isTopLeft = false, children }) {
 }
 
 /** The saved DUTs as cards, newest first. A DUT is never edited (C-01). */
-function DutsPage({ onSelect }) {
+function DutsPage({ onSelect, notice = null }) {
   // Null while loading
   const [duts, setDuts] = useState(null)
   const [error, setError] = useState(null)
@@ -235,6 +229,7 @@ function DutsPage({ onSelect }) {
       {isAdding && (
         <AddDutDialog onClose={() => setIsAdding(false)} onAdded={() => { setIsAdding(false); setReload((count) => count + 1) }} />
       )}
+      {notice && <div className="error-text" role="alert">{notice}</div>}
       {error && <div className="error-text" role="alert">Cannot load the DUTs: {error}</div>}
       {duts === null && <div className="empty-hint">Loading DUTs…</div>}
       {duts?.length === 0 && !error && <div className="empty-hint">No DUTs saved yet. They are saved with a session.</div>}
@@ -255,6 +250,29 @@ function DutsPage({ onSelect }) {
       )}
     </PageFrame>
   )
+}
+
+/**
+ * The details page for the DUT in the address. The DUT is read from the
+ * Backend by its ID, so the page survives a reload. An unknown ID shows the
+ * DUTs page with a message.
+ */
+function DutDetailsRoute({ dutId, onSelect, onOpenSession }) {
+  // Null while loading, 'missing' when the Backend has no such DUT.
+  const [dut, setDut] = useState(null)
+  useEffect(() => {
+    let isCurrent = true
+    setDut(null)
+    listDuts(100)
+      .then((list) => isCurrent && setDut(list.find((item) => item.dut_id === dutId) ?? 'missing'))
+      .catch(() => isCurrent && setDut('missing'))
+    return () => {
+      isCurrent = false
+    }
+  }, [dutId])
+  if (dut === null) return <PageFrame title="DUT"><div className="empty-hint">Loading the DUT…</div></PageFrame>
+  if (dut === 'missing') return <DutsPage onSelect={onSelect} notice="This DUT was not found." />
+  return <DutDetailsPage dut={dut} onOpenSession={onOpenSession} />
 }
 
 /** One DUT's details and the sessions recorded with it; a click on a session loads it. */

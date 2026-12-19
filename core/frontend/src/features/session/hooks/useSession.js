@@ -39,6 +39,7 @@ function saveLastAnalyst(analyst) {
  *   current: object | null,
  *   nodes: {node_id: string, state: string, session_id: string|null, error: string|null}[],
  *   lastDutId: string | null, lastAnalyst: string | null, loadError: string | null,
+ *   hasLoaded: boolean (true once the first read has finished, with an answer or an error),
  *   refresh: () => Promise<object | null>
  * }}
  */
@@ -48,6 +49,7 @@ export function useSession() {
   const [lastDutId, setLastDutId] = useState(null)
   const [lastAnalyst, setLastAnalyst] = useState(loadLastAnalyst)
   const [loadError, setLoadError] = useState(null)
+  const [hasLoaded, setHasLoaded] = useState(false)
   const latestRead = useRef(0)
 
   /** Re-read from the Backend. Returns {session, nodes}, or null on error. */
@@ -72,6 +74,9 @@ export function useSession() {
     } catch (error) {
       if (read === latestRead.current) setLoadError(String(error.message || error))
       return null
+    } finally {
+      // The first read has settled, either way: the start page can be chosen.
+      setHasLoaded(true)
     }
   }, [])
 
@@ -84,5 +89,5 @@ export function useSession() {
     return () => clearInterval(timer)
   }, [refresh])
 
-  return { current, nodes, lastDutId, lastAnalyst, loadError, refresh }
+  return { current, nodes, lastDutId, lastAnalyst, loadError, hasLoaded, refresh }
 }

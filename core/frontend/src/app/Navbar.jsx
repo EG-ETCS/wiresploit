@@ -1,13 +1,12 @@
 /**
  * Module: Navbar
- * Purpose: Top bar: back button, logo, the File menu, packet count, the session button,
+ * Purpose: Top bar: Home button, logo, packet count, the session button,
  *          capture status and clock, the capture controls, and a bar under it
  *          for errors.
  * Owner: Full Stack team
  *
  * Opening a session configures its Nodes in Ready. Start capture is a separate
  * action; stopping Capture leaves the session open for another start.
- * File > New session opens the same session setup as that button.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { useAppContext } from './AppContext.jsx'
@@ -15,10 +14,9 @@ import { formatSessionClock } from '../shared/lib/format.js'
 import BrandMark from '../shared/components/BrandMark.jsx'
 import { Icon } from '../shared/components/Icons.jsx'
 import SessionSetupDialog from '../features/session/components/SessionSetupDialog.jsx'
-import OpenSessionDialog from '../features/session/components/OpenSessionDialog.jsx'
 import { summarizeNodes } from '../features/session/components/NodeStateList.jsx'
 import NoticeBar from './NoticeBar.jsx'
-import FileMenu from './FileMenu.jsx'
+import { ROUTE } from './homeRoute.js'
 import './Navbar.css'
 
 export default function Navbar() {
@@ -28,7 +26,6 @@ export default function Navbar() {
     startCapture, stopCapture, closeSession, clearPackets,
   } = capture
   const [isDialogOpen, setIsDialogOpen] = useState(false)
-  const [isOpenSessionShown, setIsOpenSessionShown] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
   // Start was pressed with no session: the session button turns red until one
   // is configured. highlightCount replays its glow on each press.
@@ -82,8 +79,6 @@ export default function Navbar() {
 
   const openSetup = useCallback(() => setIsDialogOpen(true), [])
   const closeDialog = useCallback(() => setIsDialogOpen(false), [])
-  const showOpenSession = useCallback(() => setIsOpenSessionShown(true), [])
-  const closeOpenSession = useCallback(() => setIsOpenSessionShown(false), [])
 
   const notice = pickNotice({
     captureError,
@@ -98,19 +93,17 @@ export default function Navbar() {
         <button
           type="button"
           className="btn btn-ghost"
-          onClick={navigation.showStart}
+          onClick={() => navigation.go({ name: ROUTE.WELCOME })}
           disabled={isCapturing}
           title={isCapturing ? 'Stop capture to leave this page' : 'Back to the start page'}
-          aria-label="Back to the start page"
         >
           <Icon name="back" size={16} />
+          Home
         </button>
 
         <div className="navbar-brand">
           <BrandMark />
         </div>
-
-        <FileMenu onNewSession={openSetup} isNewSessionLocked={isCapturing} onOpenSession={showOpenSession} />
 
         <div className="navbar-spacer" />
 
@@ -164,7 +157,6 @@ export default function Navbar() {
       {notice && <NoticeBar {...notice} />}
 
       {isDialogOpen && <SessionSetupDialog session={session} onClose={closeDialog} />}
-      {isOpenSessionShown && <OpenSessionDialog onClose={closeOpenSession} />}
     </>
   )
 }

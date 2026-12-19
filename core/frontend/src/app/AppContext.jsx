@@ -20,7 +20,10 @@ export const AppContextProvider = AppContext.Provider
  *   theme: { mode: 'dark' | 'light', toggle: () => void },
  *   autoSave: { lastSaved: string | null, saveError: string | null, checkNow: () => Promise<void> },
  *   navigation: { activeViewId: string, showView: (viewId: string) => void,
- *                 showPacket: (packetId: string) => void }
+ *                 showPacket: (packetId: string) => void,
+ *                 route: {name: string, dutId: string|null},
+ *                 go: (route: {name: string, dutId?: string|null}) => void,
+ *                 back: () => void, showStart: () => void }
  * }}
  * @throws {Error} If used outside AppContextProvider.
  */
