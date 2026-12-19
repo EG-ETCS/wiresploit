@@ -69,3 +69,36 @@ export function describeBuses(buses) {
     })
     .join(', ')
 }
+
+/**
+ * Split the detail rows into those with a value and the labels without one.
+ * A value is empty when it is null, undefined, '' or NO_VALUE; 0 is a value.
+ * @param {[string, *][]} rows
+ * @returns {{shown: [string, *][], missing: string[]}}
+ */
+export function splitDetails(rows) {
+  const shown = []
+  const missing = []
+  for (const row of rows) {
+    const value = row[1]
+    if (value === null || value === undefined || value === '' || value === NO_VALUE) missing.push(row[0])
+    else shown.push(row)
+  }
+  return { shown, missing }
+}
+
+/**
+ * The one line that names the fields with no value.
+ * @param {string[]} missing Labels from splitDetails.
+ * @returns {string | null} e.g. "Not recorded yet: serial, firmware", or null when none.
+ */
+export function missingLine(missing) {
+  if (missing.length === 0) return null
+  const words = missing.map((label) =>
+    label
+      .split(' ')
+      .map((word) => (word === word.toUpperCase() && /[A-Z]/.test(word) ? word : word.toLowerCase()))
+      .join(' '),
+  )
+  return `Not recorded yet: ${words.join(', ')}`
+}

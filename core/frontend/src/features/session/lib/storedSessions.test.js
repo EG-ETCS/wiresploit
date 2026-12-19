@@ -7,7 +7,9 @@ import {
   describeTotals,
   formatCount,
   formatDuration,
+  missingLine,
   parseIsoMs,
+  splitDetails,
 } from './storedSessions.js'
 
 test('nanosecond times are read to the millisecond', () => {
@@ -44,4 +46,17 @@ test('buses are listed with their protocols', () => {
     { bus_name: 'spare', protocols: [] },
   ]
   assert.equal(describeBuses(buses), 'uart0 · UART, no bus name · I2C/SPI, spare')
+})
+
+test('empty details are named on one line instead of shown as dashes', () => {
+  const { shown, missing } = splitDetails([['Operator', 'elansari'], ['Serial', '—'], ['Firmware', null], ['Clock domain', '']])
+  assert.deepEqual(shown, [['Operator', 'elansari']])
+  assert.equal(missingLine(missing), 'Not recorded yet: serial, firmware, clock domain')
+  assert.equal(missingLine([]), null)
+})
+
+test('zero is a value, and acronyms keep their capitals', () => {
+  const { shown, missing } = splitDetails([['Packets', '0'], ['DUT profile', NO_VALUE], ['Hardware ID', undefined]])
+  assert.deepEqual(shown, [['Packets', '0']])
+  assert.equal(missingLine(missing), 'Not recorded yet: DUT profile, hardware ID')
 })
