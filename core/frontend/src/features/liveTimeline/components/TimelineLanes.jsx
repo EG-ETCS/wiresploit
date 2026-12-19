@@ -28,6 +28,7 @@ export default function TimelineLanes({ rows, selectedPacketId, onSelectPacket, 
   const scrollContainer = useRef(null)
   const { theme } = useAppContext()
 
+  // Lane colours change with the theme, so the layout is rebuilt when it does.
   const layout = useMemo(() => {
     if (rows.length === 0) return { lanes: [], ticks: [], height: 300 }
     const startMs = Math.min(...rows.map(getTimestampMs))

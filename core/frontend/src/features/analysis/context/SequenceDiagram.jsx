@@ -10,6 +10,7 @@
  * cue. Activities are correlation clusters, not buses, so they stay neutral.
  */
 import { useMemo } from 'react'
+import { useAppContext } from '../../../app/AppContext.jsx'
 import { getMarkColorForName } from '../../../shared/theme/lanes.js'
 import { formatRelativeSeconds } from './contextFormat.js'
 import { LAYOUT, fitTextToWidth } from './sequenceLayout.js'
@@ -43,13 +44,15 @@ export default function SequenceDiagram({
   onSelectEvent,
   onSelectActivity,
 }) {
+  const { theme } = useAppContext()
   const { lifelines, rows, groups, widthPx, heightPx, chipWidthPx } = layout
 
   // One arrowhead per colour rather than per event: hundreds of markers is
   // needless work for the renderer when only a handful of colours are used.
+  // Lane colours change with the theme, so the markers are rebuilt when it does.
   const markerColors = useMemo(
     () => [...new Set(rows.map((row) => getMarkColorForName(row.event.protocol)))],
-    [rows],
+    [rows, theme.mode],
   )
 
   return (
