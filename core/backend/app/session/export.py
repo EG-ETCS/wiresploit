@@ -109,11 +109,33 @@ class SessionExporter:
             await asyncio.to_thread(self._start_partial, partial)
             try:
                 await self._write_files(session, partial)
-                await asyncio.to_thread(self._put_in_place, partial, final)
+                await self._swap(partial, final)
             except BaseException:
+                # Safe here: _swap returns only when its thread is finished.
                 await asyncio.to_thread(shutil.rmtree, partial, True)
                 raise
             return final
+
+    async def _swap(self, partial: Path, final: Path) -> None:
+        """Put the partial folder in place; a cancel waits for it to finish.
+
+        The swap runs in a thread that cannot be stopped, so the task waits
+        for it (the lock stays held) and only then passes the cancel on.
+        """
+        swap = asyncio.ensure_future(
+            asyncio.to_thread(self._put_in_place, partial, final)
+        )
+        cancelled = False
+        while not swap.done():
+            try:
+                await asyncio.shield(swap)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            # The swap is done; the partial folder is gone or kept as it was.
+            swap.exception()
+            raise asyncio.CancelledError
+        swap.result()
 
     def _start_partial(self, partial: Path) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)

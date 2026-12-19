@@ -147,3 +147,38 @@ def test_a_session_not_counted_yet_is_not_found(tmp_path):
     _, _, session, exporter = make(tmp_path, [stored_event(0)], counted=False)
     with pytest.raises(NotFound):
         run(exporter.write(session["session_id"]))
+
+
+def test_a_cancel_during_the_swap_leaves_a_complete_folder(tmp_path, monkeypatch):
+    import threading
+
+    _, _, session, exporter = make(tmp_path, [stored_event(n) for n in range(3)])
+    inside, release = threading.Event(), threading.Event()
+    real = exporter._put_in_place
+
+    def slow(partial, final):
+        inside.set()
+        release.wait(10)
+        real(partial, final)
+
+    monkeypatch.setattr(exporter, "_put_in_place", slow)
+
+    async def scenario():
+        task = asyncio.ensure_future(exporter.write(session["session_id"]))
+        while not inside.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert exporter._lock.locked()  # held until the swap is done
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not exporter._lock.locked()
+
+    run(scenario())
+    folder = exporter.folder_for(session["session_id"])
+    assert [p.name for p in tmp_path.iterdir()] == [folder.name]
+    for line in (folder / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+        digest, name = line.split("  ")
+        assert digest == hashlib.sha256((folder / name).read_bytes()).hexdigest()
+    assert len((folder / "events.ndjson").read_text(encoding="utf-8").splitlines()) == 3
