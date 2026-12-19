@@ -27,3 +27,6 @@ core/backend/.dev-data/
 
 # Claude Code subagent worktrees
 .claude/worktrees/
+
+# Brainstorm mockups (local only)
+.superpowers/
