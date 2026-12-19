@@ -63,6 +63,8 @@ There is no `PUT /duts`: a saved DUT is never edited (C-01).
 | Method and path | What it does |
 |---|---|
 | `GET /sessions` | Lists the completed sessions (stopped and counted), newest first, up to 1000, each with its DUT (C-15). `event_count` is the stored count, which Core keeps equal to the events in Elasticsearch (C-21) |
+| `GET /sessions/export-folder` | Answers `{"folder": "<path on Core>"}`, the folder where Core writes each counted session (`WIRESPLOIT_EXPORT_DIR`, C-26). 503 when export is not configured |
+| `GET /sessions/{session_id}/export` | A zip of the session's `session.json`, `events.ndjson` and `SHA256SUMS`, written on demand if missing (C-26). 404 for an unknown session, 409 `Session {id} is not stored yet`, 503 when export is not configured |
 | `GET /sessions/{id}/summary` | The Nodes and buses that recorded the session, and the number of decode errors (`bus_errors`) |
 | `GET /sessions/{id}/event-types` | The event types the session has, with how many events of each (C-18) |
 | `GET /sessions/{id}/events/page` | One page of the session's events, in time order (C-17). Works for the recording session too |
