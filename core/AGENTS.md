@@ -270,7 +270,7 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Fluent Bit | `backend/tools/fluent-bit/` | Compose file, `fluent-bit.conf`, the ingest pipeline |
 | Tests | `backend/tests/` | `test_session_dut.py`, `test_live_timeline.py`, `test_node_agent.py` |
 | Dev tools | `backend/tools/` | `dev_with_agents.py`, `watch_stream.py`, `late_demo.py`, `recording_session.py`; `check_event_counts.py` checks every stored event count (read only) |
-| UI: session | `frontend/src/features/session/`, `frontend/src/app/FileMenu.jsx` | Session dialog (the 5 newest DUTs, C-23), Node state list, session API calls; File menu, Open session dialog, session tabs (`lib/sessionTabs.js`) |
+| UI: session | `frontend/src/features/session/`, `frontend/src/app/homeRoute.js` | Session dialog (the 5 newest DUTs, C-23), Node state list, session API calls; the Sessions page's list and details (`OpenSessionDialog.jsx`), session tabs (`lib/sessionTabs.js`); the Home button, home pages and hash routes (`homeRoute.js`) |
 | UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), event type labels and colours (`lib/eventTypes.js`), details, Lanes and Packets views, PSF column picker |
 | UI: Nodes | `frontend/src/features/nodes/` | Nodes panel, Capture channels, settings |
 

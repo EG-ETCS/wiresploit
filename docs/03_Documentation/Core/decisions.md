@@ -469,6 +469,11 @@ first appeared.
   and gives each stored session a Download button that fetches the zip.
   `sha256sum -c SHA256SUMS` passes on an unzipped export. The browser save
   folder (File System Access API, `saveFolder.js`, `useAutoSave.js`) is removed.
+  Deleting a session keeps its export folder (see Q-09). A failed automatic
+  export is not retried until the next recount or the first download, which
+  writes the folder on demand. `events.ndjson` holds the events the timeline
+  pages return: copies of a resent event are dropped and invalid documents
+  are skipped.
 - **Why:** the browser copy only worked in Chrome or Edge, only while the page
   was open, and wrote files on the analyst's machine, not on Core. Core holds
   every event, so it can write the same files for every session, whoever has
@@ -522,3 +527,7 @@ once answered.
   Node captured got there. Should the Node agent report, for each session,
   how many events it sent, so Core can compare it with `event_count` and
   flag a gap?
+- **Q-09. Exports of deleted sessions.** Deleting a session removes its
+  events and record (C-16) but keeps its export folder (C-26), so a copy of
+  the evidence stays on Core. Should Core keep these folders, or remove a
+  session's folder when the session is deleted?
