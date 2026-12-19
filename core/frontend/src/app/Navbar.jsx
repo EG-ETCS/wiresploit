@@ -82,7 +82,7 @@ export default function Navbar() {
   const closeDialog = useCallback(() => setIsDialogOpen(false), [])
 
   const bar = topBarModel({ activeTab: sessionTabs.activeTab, current: session.current })
-  const startCheck = canStartCapture(session.nodes)
+  const startCheck = canStartCapture(session.nodes, { hasSession })
 
   const notice = pickNotice({
     captureError,
@@ -155,12 +155,8 @@ export default function Navbar() {
               <button
                 className="btn btn-primary"
                 onClick={handleStart}
-                disabled={isStarting || !startCheck.ok}
-                title={
-                  !startCheck.ok
-                    ? startCheck.title
-                    : hasSession ? 'Start recording on every node' : 'Configure the session first'
-                }
+                disabled={isStarting || (session.hasLoaded && !startCheck.ok)}
+                title={startCheck.title || 'Start recording on every node'}
               >
                 <StartIcon />
                 {isStarting ? 'Starting…' : 'Start capture'}

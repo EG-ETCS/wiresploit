@@ -29,11 +29,16 @@ export function topBarModel({ activeTab, current }) {
 }
 
 /**
- * Start capture needs at least one Node that is not Unreachable.
+ * Start capture needs a reachable Node of the open session. Unreachable and
+ * error both count as not reachable (the Nodes panel shows both as
+ * Unreachable). With no session open Start stays enabled: pressing it asks
+ * the analyst to configure the session.
  * @param {{node_id: string, state: string}[]} nodes
+ * @param {{hasSession: boolean}} options
  * @returns {{ok: boolean, title: string}}
  */
-export function canStartCapture(nodes) {
-  const reachable = (nodes ?? []).some((node) => node.state !== 'unreachable')
+export function canStartCapture(nodes, { hasSession }) {
+  if (!hasSession) return { ok: true, title: 'Configure the session first' }
+  const reachable = (nodes ?? []).some((node) => node.state !== 'unreachable' && node.state !== 'error')
   return reachable ? { ok: true, title: '' } : { ok: false, title: NO_NODE }
 }

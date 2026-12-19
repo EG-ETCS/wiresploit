@@ -14,8 +14,13 @@ test('a recorded tab describes that session, read-only', () => {
 test('no live link when no session is open', () => {
   assert.equal(topBarModel({ activeTab: { name: 'A', dutName: null, dutVoltage: null, eventCount: 0 }, current: null }).liveLink, null)
 })
-test('Start capture needs at least one reachable Node', () => {
-  assert.deepEqual(canStartCapture([{ node_id: 'repi', state: 'unreachable' }]), { ok: false, title: 'No Node is reachable' })
-  assert.deepEqual(canStartCapture([]), { ok: false, title: 'No Node is reachable' })
-  assert.equal(canStartCapture([{ node_id: 'a', state: 'ready' }, { node_id: 'b', state: 'unreachable' }]).ok, true)
+test('Start capture needs at least one reachable Node of the open session', () => {
+  const open = { hasSession: true }
+  assert.deepEqual(canStartCapture([{ node_id: 'repi', state: 'unreachable' }], open), { ok: false, title: 'No Node is reachable' })
+  assert.deepEqual(canStartCapture([], open), { ok: false, title: 'No Node is reachable' })
+  assert.equal(canStartCapture([{ node_id: 'a', state: 'error' }], open).ok, false)
+  assert.equal(canStartCapture([{ node_id: 'a', state: 'ready' }, { node_id: 'b', state: 'unreachable' }], open).ok, true)
+})
+test('with no session open Start stays enabled and asks to configure', () => {
+  assert.deepEqual(canStartCapture([], { hasSession: false }), { ok: true, title: 'Configure the session first' })
 })
