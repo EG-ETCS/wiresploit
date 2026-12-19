@@ -1,0 +1,665 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Node pairing proposal</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: a lab-manual proposal page, same frame as the other Node proposals.
+ * 56 px top bar, one reading column of about 70 characters; diagrams and
+ * comparison tables run wider. Tokens come from brand/colors.css (design
+ * system §2), repeated here so the page renders without it.
+ */
+:root {
+  --ws-wire: #D3D6DA; --ws-signal: #D63A25;
+  --ws-lane-network: #2A78D6; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #6250D6; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #8A9099;
+  --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #FFFFFF;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 56px;
+  --read-w: 46rem;
+  --wide-w: 68rem;
+  --radius: 6px;
+  --card-radius: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-wire: #474C52; --ws-signal: #F2614C;
+    --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+    --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+    --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+    --ws-on-signal: #121416;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ws-wire: #474C52; --ws-signal: #F2614C;
+  --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+  --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+  --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #121416;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body {
+  margin: 0; background: var(--ws-bg); color: var(--ws-text);
+  font: 400 16px/24px var(--ws-font-text); -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 30; background: var(--ws-bg);
+}
+.topbar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg); border-bottom: 1px solid var(--ws-line);
+}
+.topbar img { height: 20px; width: auto; display: block; }
+.logo-dark { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-light { display: none !important; }
+  :root:not([data-theme="light"]) .logo-dark { display: block !important; }
+}
+:root[data-theme="dark"] .logo-light { display: none !important; }
+:root[data-theme="dark"] .logo-dark { display: block !important; }
+.crumb {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line);
+}
+
+main {
+  padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+
+h1, h2, h3 { font-family: var(--ws-font-display); text-wrap: balance; color: var(--ws-text); }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted);
+}
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code {
+  background: var(--ws-panel); border: 1px solid var(--ws-line);
+  border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere;
+}
+pre {
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 14px; overflow-x: auto; line-height: 20px; margin: 0 0 16px;
+}
+pre .c { color: var(--ws-text-muted); }
+.muted { color: var(--ws-text-muted); }
+
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 32px; }
+.meta div { display: flex; flex-direction: column; }
+.meta .v { font-size: 14px; line-height: 20px; }
+
+.contents { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px 24px; margin-bottom: 8px; }
+.contents ol { margin: 8px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 14px; line-height: 22px; }
+.contents li { break-inside: avoid; }
+@media (max-width: 640px) { .contents ol { columns: 1; } }
+
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+section.chapter > .wide { max-width: var(--wide-w); }
+
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th {
+  text-align: left; font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted);
+  padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ws-line); vertical-align: bottom;
+}
+td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--ws-line); vertical-align: top; }
+tr:hover td { background: var(--ws-panel); }
+td.pick { font-weight: 600; }
+td.k { font-weight: 600; white-space: nowrap; }
+
+.note {
+  background: var(--ws-panel); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.note strong { font-weight: 600; }
+.fear {
+  border: 1px solid var(--ws-signal); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.fear .eyebrow { color: var(--ws-signal); display: block; margin-bottom: 4px; }
+.fear p:last-child { margin-bottom: 0; }
+.sugg {
+  border-left: 2px solid var(--ws-text); padding: 2px 0 2px 16px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.sugg .eyebrow { display: block; margin-bottom: 2px; }
+.sugg p:last-child { margin-bottom: 0; }
+
+.figure { overflow-x: auto; margin: 8px auto 24px; border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.figure svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.cap { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 8px; }
+svg .box { fill: var(--ws-bg); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-strong { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; }
+svg .box-new { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; stroke-dasharray: 5 4; }
+svg .group { fill: var(--ws-panel); stroke: none; }
+svg .t { fill: var(--ws-text); font: 600 14px var(--ws-font-text); }
+svg .ts { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-mono); }
+svg .tl { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-text); }
+svg .tx { fill: var(--ws-text); font: 500 12px var(--ws-font-text); }
+svg .tsig { fill: var(--ws-signal); font: 600 12px var(--ws-font-text); }
+svg .ey { fill: var(--ws-text-muted); font: 500 11px var(--ws-font-mono); letter-spacing: .08em; }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .ln-strong { stroke: var(--ws-text); stroke-width: 2; fill: none; }
+svg .ln-dash { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .ln-sig { stroke: var(--ws-signal); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .life { stroke: var(--ws-line); stroke-width: 1.5; stroke-dasharray: 4 4; fill: none; }
+svg .wire { stroke: var(--ws-wire); stroke-width: 2; }
+svg .head { fill: var(--ws-text-muted); }
+svg .head-strong { fill: var(--ws-text); }
+svg .head-sig { fill: var(--ws-signal); }
+svg .note-box { fill: var(--ws-panel); stroke: none; }
+svg .run { fill: var(--ws-text); }
+svg .evt { fill: var(--ws-lane-uart); }
+svg .seg-a { fill: var(--ws-lane-uart); }
+svg .seg-b { fill: var(--ws-lane-spi); }
+svg .seg-c { fill: var(--ws-lane-i2c); }
+svg .seg-d { fill: var(--ws-lane-network); }
+svg .seg-e { fill: var(--ws-lane-wireless); }
+svg .seg-f { fill: var(--ws-lane-snapshot); }
+svg .seg-h { fill: var(--ws-signal); }
+svg .grid { stroke: var(--ws-line); stroke-width: 1; }
+
+.legend { list-style: none; padding: 0; margin: 0 0 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; font-size: 14px; line-height: 20px; }
+@media (max-width: 640px) { .legend { grid-template-columns: minmax(0, 1fr); } }
+.legend li { display: flex; gap: 10px; align-items: baseline; margin: 0; min-width: 0; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; flex: none; display: inline-block; transform: translateY(1px); }
+.legend .r { margin-left: auto; font-family: var(--ws-font-mono); font-size: 12px; color: var(--ws-text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.two > div { min-width: 0; }
+.two pre { font-size: 12px; line-height: 18px; }
+.code-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.code-head b { font: 700 15px/20px var(--ws-font-display); }
+
+.tag {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+  border: 1px solid var(--ws-line); border-radius: 6px; font: 500 12px/16px var(--ws-font-text);
+  color: var(--ws-text-muted); background: var(--ws-bg); white-space: nowrap;
+}
+.tag.yes { color: var(--ws-text); border-color: var(--ws-text); }
+.tag.open { color: var(--ws-signal); border-color: var(--ws-signal); }
+
+.fields { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 860px) { .fields { grid-template-columns: minmax(0, 1fr); } }
+.fields > div { min-width: 0; }
+.fields pre { font-size: 12px; line-height: 18px; margin: 0; }
+.fields dl { margin: 0; font-size: 14px; line-height: 21px; }
+.fields dt { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 600; margin-top: 10px; }
+.fields dt:first-child { margin-top: 0; }
+.fields dd { margin: 2px 0 0; color: var(--ws-text-muted); }
+
+.slot {
+  border: 1.5px dashed var(--ws-wire); border-radius: var(--card-radius); padding: 32px 20px;
+  text-align: center; color: var(--ws-text-muted); font-size: 14px; margin-bottom: 16px;
+}
+
+footer {
+  margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--ws-line);
+  font-size: 13px; line-height: 20px; color: var(--ws-text-muted);
+}
+@media (max-width: 640px) { h1 { font-size: 32px; line-height: 36px; } }
+</style>
+
+<style>
+.embed { width: 100%; height: 900px; border: 1px solid var(--ws-line); border-radius: var(--card-radius); display: block; background: var(--ws-bg); }
+@media (max-width: 760px) { .embed { height: 1180px; } }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; margin-right: 6px; border: 1px solid var(--ws-line); }
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node · Core · Proposal</span>
+</header>
+
+<main>
+  <div class="eyebrow">Proposal · version 2, as built</div>
+  <h1>Node pairing without IP addresses</h1>
+  <p class="lede">A Node finds Core on the network by itself, the analyst pairs it with the code on its sticker, and an RGB LED shows which Node is which. Nobody types an IP address into <code>node.conf</code> or into Core.</p>
+
+  <div class="meta">
+    <div><span class="eyebrow">Area</span><span class="v">Node agent, Core Backend, web application</span></div>
+    <div><span class="eyebrow">Requirements</span><span class="v mono">BR-SEC-04 (authenticated, not encrypted) · BR-ENV-02</span></div>
+    <div><span class="eyebrow">Replaces</span><span class="v mono">D-37 (registration part)</span></div>
+    <div><span class="eyebrow">New decisions</span><span class="v mono">D-39 · C-24</span></div>
+    <div><span class="eyebrow">Date</span><span class="v mono">2026-12-16 · updated 2026-12-17</span></div>
+  </div>
+
+  <nav class="contents" aria-label="Contents">
+    <span class="eyebrow">Contents</span>
+    <ol>
+      <li><a href="#problem">The problem</a></li>
+      <li><a href="#why-mdns">Why mDNS, not UDP broadcast</a></li>
+      <li><a href="#overview">How it works</a></li>
+      <li><a href="#identity">Identity and the sticker</a></li>
+      <li><a href="#pairing">Pairing, step by step</a></li>
+      <li><a href="#after">After pairing</a></li>
+      <li><a href="#unpair">Unpairing</a></li>
+      <li><a href="#led">The RGB LED</a></li>
+      <li><a href="#network">Docker and networks</a></li>
+      <li><a href="#api">Routes and messages</a></li>
+      <li><a href="#risk">Accepted risk</a></li>
+      <li><a href="#decisions">Decisions</a></li>
+      <li><a href="#build">What gets built</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section class="chapter" id="problem">
+    <div class="eyebrow">01</div>
+    <h2>The problem</h2>
+    <p>Today every Node needs <code>CORE_URL</code> (or <code>FLUENT_BIT_URL</code>) and a shared <code>NODE_TOKEN</code> written into its <code>node.conf</code>. Each time the lab network hands out new addresses, someone edits files on every Pi. Core shows a "Not paired" group, but nothing can ever appear in it.</p>
+    <p>The goal: a Node and Core on the same network find each other with no IP addresses typed anywhere, and an analyst pairs a new Node from Core's web application.</p>
+  </section>
+
+  <!-- 02 -->
+  <section class="chapter" id="why-mdns">
+    <div class="eyebrow">02</div>
+    <h2>Why mDNS, not UDP broadcast</h2>
+    <p>The team considered both. mDNS with DNS-SD service discovery is the standard way devices such as printers announce themselves on a local network.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>mDNS and DNS-SD</th><th>Custom UDP broadcast</th></tr></thead>
+      <tbody>
+        <tr><td class="k">What we build</td><td>Advertise one service, browse for it</td><td>A packet format, a port, retries, timeouts, a cache and leave messages</td></tr>
+        <tr><td class="k">Libraries</td><td>Python <code>zeroconf</code> on both sides; avahi ships with Pi OS</td><td>Our own code</td></tr>
+        <tr><td class="k">Debugging</td><td><code>avahi-browse -rt _wiresploit-core._tcp</code></td><td>tcpdump</td></tr>
+        <tr><td class="k">Address changes</td><td>Re-resolve the service name</td><td>Our own code</td></tr>
+        <tr><td class="k">Reach</td><td>One network segment</td><td>One network segment</td></tr>
+        <tr><td class="k">Internet needed</td><td>No, works air-gapped (BR-ENV-02)</td><td>No</td></tr>
+      </tbody>
+    </table></div>
+    <p>A broadcast scheme done properly ends up as a weaker copy of mDNS, so the decision is <strong>mDNS</strong>.</p>
+  </section>
+
+  <!-- 03 -->
+  <section class="chapter" id="overview">
+    <div class="eyebrow">03</div>
+    <h2>How it works</h2>
+    <p>Only Core advertises. The Node browses for Core, then talks to it over plain HTTP: it announces itself while not paired and sends its status once paired. Core never has to search for Nodes.</p>
+
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 1000 330" role="img" aria-label="Core advertises its service by mDNS. The Node browses, finds Core, announces itself while not paired, and sends status with its own token once paired. Core answers with the LED colour.">
+        <defs>
+          <marker id="o1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="o1s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-strong" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <rect class="box-strong" x="20" y="30" width="300" height="270" rx="10"/>
+        <text class="ey" x="40" y="58">CORE PC · DOCKER + AVAHI</text>
+        <rect class="box-new" x="40" y="74" width="260" height="62" rx="8"/>
+        <text class="t" x="56" y="100">avahi on the PC</text>
+        <text class="ts" x="56" y="120">_wiresploit-core._tcp :8000</text>
+        <rect class="box" x="40" y="150" width="260" height="62" rx="8"/>
+        <text class="t" x="56" y="176">Backend</text>
+        <text class="ts" x="56" y="196">announce · status · pair</text>
+        <rect class="box-new" x="40" y="226" width="260" height="56" rx="8"/>
+        <text class="t" x="56" y="250">/data volume</text>
+        <text class="ts" x="56" y="270">core_id · paired_nodes.json</text>
+
+        <rect class="group" x="660" y="30" width="320" height="270" rx="10"/>
+        <text class="ey" x="680" y="58">NODE · PI 5</text>
+        <rect class="box-new" x="680" y="74" width="280" height="62" rx="8"/>
+        <text class="t" x="696" y="100">Core finder</text>
+        <text class="ts" x="696" y="120">browses, filters by core_id</text>
+        <rect class="box-new" x="680" y="150" width="280" height="62" rx="8"/>
+        <text class="t" x="696" y="176">Status reporter</text>
+        <text class="ts" x="696" y="196">announce or status, every 5 s</text>
+        <rect class="box-new" x="680" y="226" width="280" height="56" rx="8"/>
+        <text class="t" x="696" y="250">RGB LED</text>
+        <text class="ts" x="696" y="270">GPIO 13 · 19 · 26</text>
+
+        <path class="ln-dash" d="M300 105 H678" marker-end="url(#o1)"/>
+        <text class="tl" x="360" y="96">1 · mDNS: where Core is, its core_id, events port</text>
+        <path class="ln-strong" d="M680 172 H302" marker-end="url(#o1s)"/>
+        <text class="tx" x="360" y="164">2 · POST announce (not paired) or PUT status (paired)</text>
+        <path class="ln" d="M302 196 H678" marker-end="url(#o1)"/>
+        <text class="tl" x="360" y="214">3 · reply: led_color</text>
+        <path class="ln-strong" d="M302 236 C 480 236, 520 250, 678 250" marker-end="url(#o1s)"/>
+        <text class="tx" x="360" y="262">4 · pair, identify, sessions, capture</text>
+      </svg>
+      <figcaption class="cap">Dashed boxes are new. Events still go from the Node to Fluent Bit on the Core PC; the Node now learns Fluent Bit's port from the mDNS record instead of <code>FLUENT_BIT_URL</code>.</figcaption>
+    </figure>
+
+    <h3>What Core advertises</h3>
+<pre>service   _wiresploit-core._tcp.local.
+instance  Wiresploit Core 3f9a1c2e
+port      8000
+TXT       core_id=3f9a1c2e-5b7d-4c1a-9e0f-2a6b8c4d1e7f
+          api=v1
+          events=&lt;Fluent Bit HTTP input port&gt;</pre>
+    <p><code>core_id</code> is a random UUID Core creates on its first start and keeps in <code>/data/core_id</code> on its Docker volume. It never changes while that volume exists.</p>
+  </section>
+
+  <!-- 04 -->
+  <section class="chapter" id="identity">
+    <div class="eyebrow">04</div>
+    <h2>Identity and the sticker</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Item</th><th>Where it comes from</th><th>Where it lives</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>node_id</code></td><td>The Pi's serial number, <code>/sys/firmware/devicetree/base/serial-number</code></td><td>Read at start; never changes, survives a reinstall</td></tr>
+        <tr><td class="k"><code>NODE_NAME</code></td><td>Asked by <code>setup_pi.sh</code></td><td><code>node.conf</code>; a label the analyst sees, not the identity</td></tr>
+        <tr><td class="k"><code>PAIRING_CODE</code></td><td>Random, made by <code>setup_pi.sh</code>, 10 characters of base32 shown as <code>XXXXX-XXXXX</code></td><td><code>node.conf</code> (mode 600) and printed on the sticker</td></tr>
+        <tr><td class="k">Pairing record</td><td>Written by the Node agent when Core pairs it</td><td><code>&lt;install_dir&gt;/pairing.json</code> (mode 600): <code>core_id</code>, token, LED colour</td></tr>
+      </tbody>
+    </table></div>
+    <p>The pairing code is random and not taken from the serial number, so knowing the serial does not reveal the code.</p>
+  </section>
+
+  <!-- 05 -->
+  <section class="chapter" id="pairing">
+    <div class="eyebrow">05</div>
+    <h2>Pairing, step by step</h2>
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 940 470" role="img" aria-label="Pairing sequence between the analyst, Core and the Node.">
+        <defs>
+          <marker id="p1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-strong" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="p1m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <rect class="box-strong" x="40" y="20" width="160" height="40" rx="6"/><text class="t" x="70" y="45">Analyst, browser</text>
+        <rect class="box-strong" x="390" y="20" width="160" height="40" rx="6"/><text class="t" x="425" y="45">Core Backend</text>
+        <rect class="box-new" x="740" y="20" width="160" height="40" rx="6"/><text class="t" x="780" y="45">Node agent</text>
+        <path class="life" d="M120 60 V455"/><path class="life" d="M470 60 V455"/><path class="life" d="M820 60 V455"/>
+
+        <path class="ln-dash" d="M470 90 H818" marker-end="url(#p1m)"/>
+        <text class="tl" x="560" y="82">mDNS: _wiresploit-core._tcp</text>
+        <rect class="note-box" x="830" y="98" width="100" height="24" rx="4"/><text class="tl" x="838" y="115">LED: white blink</text>
+
+        <path class="ln-strong" d="M820 140 H472" marker-end="url(#p1)"/>
+        <text class="tx" x="520" y="132">POST /api/v1/nodes/announce, every 5 s</text>
+        <text class="ts" x="520" y="156">node_id, name, address</text>
+        <path class="ln" d="M470 180 H122" marker-end="url(#p1m)"/>
+        <text class="tl" x="180" y="172">"Not paired": pi-bench-2</text>
+
+        <path class="ln-strong" d="M120 220 H468" marker-end="url(#p1)"/>
+        <text class="tx" x="150" y="212">Identify</text>
+        <path class="ln-strong" d="M470 236 H818" marker-end="url(#p1)"/>
+        <text class="tx" x="520" y="228">POST /api/v1/identify  color, 5 s</text>
+
+        <path class="ln-strong" d="M120 280 H468" marker-end="url(#p1)"/>
+        <text class="tx" x="150" y="272">Pair, code XXXXX-XXXXX</text>
+        <path class="ln-strong" d="M470 300 H818" marker-end="url(#p1)"/>
+        <text class="tx" x="520" y="292">POST /api/v1/pair</text>
+        <text class="ts" x="520" y="316">code, token, core_id, led_color</text>
+        <rect class="note-box" x="680" y="326" width="250" height="24" rx="4"/><text class="tl" x="690" y="343">checks the code, writes pairing.json</text>
+        <path class="ln-dash" d="M818 370 H472" marker-end="url(#p1m)"/>
+        <text class="tl" x="560" y="362">200 paired</text>
+
+        <path class="ln-strong" d="M820 410 H472" marker-end="url(#p1)"/>
+        <text class="tx" x="520" y="402">PUT /api/v1/nodes/{node_id}/status, Bearer token</text>
+        <path class="ln" d="M470 440 H818" marker-end="url(#p1m)"/>
+        <text class="tl" x="560" y="456">reply: led_color · LED: steady colour</text>
+      </svg>
+      <figcaption class="cap">The token travels once, in <code>POST /pair</code>. Core makes one token per Node, so forgetting one Node does not affect the others.</figcaption>
+    </figure>
+    <ol>
+      <li>A Node that is not paired announces itself to <strong>every</strong> Core it finds. Several teammates may run their own Core on the lab network, and whoever pairs the Node first wins.</li>
+      <li>Core lists it under "Not paired". An entry that has not announced for 30 s disappears.</li>
+      <li>The analyst can press <strong>Identify</strong> to find the board: the LED flashes this Core's colour for 5 s.</li>
+      <li>The analyst presses <strong>Pair</strong> and types the sticker code. Core makes a token and a colour and sends them with its <code>core_id</code>. A wrong code gets 403. A Node already paired to another Core gets 409.</li>
+      <li>The Node stops announcing to other Cores. Their "Not paired" entries expire after 30 s.</li>
+    </ol>
+  </section>
+
+  <!-- 06 -->
+  <section class="chapter" id="after">
+    <div class="eyebrow">06</div>
+    <h2>After pairing</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rule</th><th>Value</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Heartbeat</td><td>The Node sends <code>PUT …/status</code> every 5 s, and at once on every state change</td></tr>
+        <tr><td class="k">Unreachable</td><td>Core marks the Node Unreachable after 15 s without a heartbeat</td></tr>
+        <tr><td class="k">Refuse other Cores</td><td>A paired Node only talks to the Core whose <code>core_id</code> is in its <code>pairing.json</code>. It ignores every other Core, and never falls back to one.</td></tr>
+        <tr><td class="k">Core moves</td><td>The Node re-resolves its Core by mDNS and keeps the same pairing</td></tr>
+        <tr><td class="k">Core lost</td><td>After 3 failed heartbeats in a row (15 s), the Node stops the capture, closes the session folder, and goes back to looking for its Core</td></tr>
+        <tr><td class="k">Events</td><td>With <code>FLUENT_BIT_URL</code> empty, Capture sends events to the Fluent Bit of the paired Core, at its address from mDNS and the <code>events</code> port. A hand-set <code>FLUENT_BIT_URL</code> still wins. <code>pi5la.log</code> says where events go.</td></tr>
+        <tr><td class="k">Override</td><td><code>CORE_URL</code> in <code>node.conf</code> still works, for networks that block multicast. Pairing works the same way, with no <code>core_id</code> check, and events go to the same host on port 9880.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note"><strong>Why stop the capture?</strong> Captured events go to Fluent Bit on the Core PC. If Core is gone, the analyst cannot see them, stop the capture or confirm anything, so the Node ends the session cleanly instead of recording unattended.</div>
+  </section>
+
+  <!-- 07 -->
+  <section class="chapter" id="unpair">
+    <div class="eyebrow">07</div>
+    <h2>Unpairing</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>From</th><th>How</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Core</td><td>Forget Node in the Node settings dialog. Core sends <code>DELETE /api/v1/pairing</code> to the Node and deletes its record and token.</td><td>The Node deletes <code>pairing.json</code> and goes back to "Not paired". If the Node was off at the time, its next status gets 401 from its Core, and it unpairs then.</td></tr>
+        <tr><td class="pick">Node</td><td>A long press on a reset button, or <code>node/scripts/unpair.sh</code> on the Pi.</td><td>The Node deletes <code>pairing.json</code> and announces itself again. Use this when its Core is gone for good.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="fear">
+      <span class="eyebrow">Keep the Core volume</span>
+      <p>The <code>core_id</code> and every Node's token live on Core's <code>/data</code> volume. If the volume is deleted, the new Core gets a new <code>core_id</code> and every Node refuses it until each one is reset on the Node side and paired again.</p>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section class="chapter" id="led">
+    <div class="eyebrow">08</div>
+    <h2>The RGB LED</h2>
+    <p>The colour says which Node it is; the pattern says what it is doing. The analyst sees the same colour as a dot next to the Node's name in Core.</p>
+    <iframe class="embed wide" style="margin-left:auto;margin-right:auto" src="led.html" title="Animated RGB LED behaviour"></iframe>
+    <p class="cap">Open the animation on its own: <a href="led.html">led.html</a>.</p>
+    <script>
+    addEventListener('message', (e) => {
+      const h = e.data && e.data.ledHeight;
+      const f = document.querySelector('iframe.embed');
+      if (f && e.source === f.contentWindow && h > 0) f.style.height = (h + 2) + 'px';
+    });
+    </script>
+
+    <h3>Patterns</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>LED</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td class="k">White, breathing (3 s)</td><td>Looking for Core, or Core lost</td></tr>
+        <tr><td class="k">White, slow blink (0.5 s on, 1.5 s off)</td><td>Not paired yet</td></tr>
+        <tr><td class="k">Core's colour, fast blink, 5 s</td><td>Identify, before pairing</td></tr>
+        <tr><td class="k">Assigned colour, steady</td><td>Ready</td></tr>
+        <tr><td class="k">Assigned colour, pulsing (1.2 s)</td><td>Running: Capture is active</td></tr>
+        <tr><td class="k">Assigned colour, fast blink (0.15 s), 5 s</td><td>Identify, after pairing</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>Palette</h3>
+    <p>Core gives a colour <strong>at pairing</strong>, from 8 colours that look clearly different on a cheap LED. White is never assigned, so white always means "no Core". Before pairing the LED stays white, because two Cores on one network would otherwise give the same Node two colours.</p>
+    <ul class="legend">
+      <li><i class="sw" style="background:#FF2A2A"></i>red<span class="r">255 42 42</span></li>
+      <li><i class="sw" style="background:#22E05A"></i>green<span class="r">34 224 90</span></li>
+      <li><i class="sw" style="background:#2F6BFF"></i>blue<span class="r">47 107 255</span></li>
+      <li><i class="sw" style="background:#FFD21F"></i>yellow<span class="r">255 210 31</span></li>
+      <li><i class="sw" style="background:#1FE0E0"></i>cyan<span class="r">31 224 224</span></li>
+      <li><i class="sw" style="background:#FF2FD0"></i>magenta<span class="r">255 47 208</span></li>
+      <li><i class="sw" style="background:#FF7A1A"></i>orange<span class="r">255 122 26</span></li>
+      <li><i class="sw" style="background:#9B4DFF"></i>purple<span class="r">155 77 255</span></li>
+    </ul>
+    <p>Core takes the first colour no paired Node holds. With all 8 taken, it reuses the colour of the paired Node that has been offline longest. The LED values above are starting points; the team tunes them on the real LED, because LED colours differ from screen colours.</p>
+
+    <h3>Wiring</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>LED leg</th><th>Pi pin</th><th>Through</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Red</td><td>GPIO 13, header pin 33</td><td>330 Ω resistor</td></tr>
+        <tr><td class="k">Green</td><td>GPIO 19, header pin 35</td><td>330 Ω resistor</td></tr>
+        <tr><td class="k">Blue</td><td>GPIO 26, header pin 37</td><td>330 Ω resistor</td></tr>
+        <tr><td class="k">Common cathode</td><td>GND, header pin 39</td><td>Direct</td></tr>
+      </tbody>
+    </table></div>
+    <p>The three pins sit next to each other at the bottom of the header, with GND on pin 39 beside them. They stay clear of Capture (GPIO 2–9), UART (GPIO 14 and 15) and the loopback test pin (GPIO 20). GPIO 19 is also SPI1's MISO line, so the Node must not enable the <code>spi1</code> overlay while the LED is fitted. Each resistor keeps the pin's current to a few mA. The pins are set in <code>node.conf</code> as <code>LED_PINS=13,19,26</code> (red, green, blue); leaving it empty turns the LED off.</p>
+    <div class="note"><strong>Testing with three single-colour LEDs.</strong> Until the RGB LED arrives, the test bench has a separate red, green and blue LED on these pins, each with its own 330 Ω resistor and its cathode on GND. Patterns and timing can be checked this way. Mixed colours such as yellow or cyan cannot: they show as two or three separate lights, not one blended colour. Blue and green LEDs need about 3 V, so at 3.3 V they look dimmer than red. That is expected; do not lower the resistor below 150 Ω to make them brighter.</div>
+    <div class="fear">
+      <span class="eyebrow">Hardware safety</span>
+      <p>Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant. Overvoltage destroys the RP1 chip, which is soldered to the board, so the Pi is lost. Connect the LED only between these GPIO pins and GND through the resistors. Never connect it to pin 2 or 4 (5 V). An addressable LED such as a WS2812 runs on 5 V and needs a level shifter on its data line; do not drive it straight from the Pi.</p>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section class="chapter" id="network">
+    <div class="eyebrow">09</div>
+    <h2>Docker and networks</h2>
+    <p>mDNS sends multicast packets to everyone on the local network. A Docker container on the default bridge network sits on a private network inside the PC, so its announcements never leave it. Core's Backend therefore stays on the Compose network with its own mDNS off (<code>WIRESPLOIT_MDNS=off</code>), and the PC announces Core instead, with the API port 8000 and Fluent Bit's 9880 published on the host.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Case</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Core in Docker, any OS (chosen)</td><td>Run <code>python core/backend/tools/advertise_core.py</code> once on the PC while the stack is up. It reads <code>core_id</code> from the running Backend and has the PC announce Core with its own address. It survives restarts, rebuilds and reboots; run it again only after the <code>core-data</code> volume is deleted. <code>--remove</code> stops it, <code>--status</code> checks it. <code>advertise_core.sh</code> still works and calls it.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;on Linux</td><td>Writes <code>/etc/avahi/services/wiresploit-core.service</code> for the PC's avahi-daemon. Needs avahi and sudo.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;on a Mac</td><td>Writes a launchd agent (<code>~/Library/LaunchAgents/org.wiresploit.core-advertiser.plist</code>) that runs the built-in <code>dns-sd -R</code> at every login. No sudo. Allow Docker through the macOS firewall, so Nodes reach ports 8000 and 9880.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;on Windows</td><td>Windows has no command to register a service, so the script advertises itself with Python zeroconf (<code>pip install zeroconf ifaddr</code>). It adds a Startup-folder entry that runs it windowless at every login and starts it now. No administrator rights. Allow Python on private networks (UDP 5353) and Docker on 8000 and 9880.</td></tr>
+        <tr><td class="pick">&nbsp;&nbsp;anything else</td><td><code>advertise_core.py --run</code> advertises from that terminal with zeroconf until Ctrl+C.</td></tr>
+        <tr><td class="pick">Host networking</td><td>Tried and dropped: with <code>network_mode: host</code>, nginx and Fluent Bit can no longer reach the Backend by its service name, and it works on Linux only.</td></tr>
+        <tr><td class="pick">WSL2</td><td>With Docker Desktop, run the script on Windows, not inside WSL. For Core run inside WSL itself, multicast fails under the default NAT mode: Set <code>networkingMode=mirrored</code> in <code>.wslconfig</code>.</td></tr>
+        <tr><td class="pick">University or office Wi-Fi</td><td>Often blocks multicast or isolates clients. Use the lab's own router or switch, or <code>CORE_URL</code>.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 10 -->
+  <section class="chapter" id="api">
+    <div class="eyebrow">10</div>
+    <h2>Routes and messages</h2>
+    <h3>On Core</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Route</th><th>Called by</th><th>Auth</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>POST /api/v1/nodes/announce</code></td><td>Node</td><td>None</td><td>Lists the Node under "Not paired" for 30 s. If this Core had it paired, it drops that pairing: the Node says it has none.</td></tr>
+        <tr><td class="k"><code>PUT /api/v1/nodes/{node_id}/status</code></td><td>Node</td><td>That Node's token</td><td>Heartbeat and state. Replies with <code>led_color</code>. A wrong or unknown token gets 401.</td></tr>
+        <tr><td class="k"><code>POST /nodes/{node_id}/pair</code></td><td>Web application</td><td>Analyst session</td><td>Body <code>{"code"}</code>. Makes the token and colour, calls the Node's <code>/pair</code>, saves the record.</td></tr>
+        <tr><td class="k"><code>POST /nodes/{node_id}/identify</code></td><td>Web application</td><td>Analyst session</td><td>Calls the Node's <code>/identify</code> for 5 s.</td></tr>
+        <tr><td class="k"><code>DELETE /nodes/{node_id}/pairing</code></td><td>Web application</td><td>Analyst session</td><td>Forget Node: calls the Node's <code>DELETE /pairing</code> if it can, then deletes the record either way.</td></tr>
+        <tr><td class="k"><code>GET /nodes/unpaired</code></td><td>Web application</td><td>Analyst session</td><td>The Nodes under "Not paired", polled every 5 s.</td></tr>
+      </tbody>
+    </table></div>
+<pre><span class="c"># announce body</span>
+{"node_id": "&lt;pi-serial&gt;", "name": "pi-bench-2", "address": "http://&lt;pi-host&gt;:8701"}
+<span class="c"># status reply</span>
+{"node_id": "&lt;pi-serial&gt;", "state": "Ready", "capabilities_rev": "…", "led_color": "cyan"}</pre>
+
+    <h3>On the Node agent</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Route</th><th>Auth</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>POST /api/v1/pair</code></td><td>The pairing code in the body</td><td>Body <code>{"code", "token", "core_id", "led_color"}</code>. 403 on a wrong code, 409 if already paired.</td></tr>
+        <tr><td class="k"><code>DELETE /api/v1/pairing</code></td><td>Token</td><td>Deletes <code>pairing.json</code>, goes back to "Not paired".</td></tr>
+        <tr><td class="k"><code>POST /api/v1/identify</code></td><td>None while not paired; token once paired</td><td>Body <code>{"color", "seconds"}</code>. Flashes the LED.</td></tr>
+        <tr><td class="k"><code>GET /api/v1/node</code></td><td>As today</td><td>Adds <code>node_id</code> and <code>paired</code>.</td></tr>
+      </tbody>
+    </table></div>
+    <p>The web application calls <code>/api/nodes/...</code>; nginx and Vite strip <code>/api</code>, so the Backend serves its routes at <code>/nodes/...</code>. Nodes call <code>/api/v1/...</code> directly. Nodes set up by hand keep working: <code>NODE_TOKEN</code> in <code>node.conf</code> and <code>WIRESPLOIT_NODE_TOKEN</code> on Core still match. Such a Node never announces, so clear <code>NODE_TOKEN</code> to pair it.</p>
+  </section>
+
+  <!-- 11 -->
+  <section class="chapter" id="risk">
+    <div class="eyebrow">11</div>
+    <h2>Accepted risk</h2>
+    <div class="fear">
+      <span class="eyebrow">Plain HTTP on the lab network</span>
+      <p>Nothing is encrypted. Anyone on the same network can read a Node's token in <code>POST /pair</code> or in a status report, and anyone can advertise a fake <code>core_id</code>. The team accepts this for a lab network it controls. BR-SEC-04 (a "Could") is therefore only partly met: Nodes are authenticated by token, but traffic is not encrypted.</p>
+    </div>
+  </section>
+
+  <!-- 12 -->
+  <section class="chapter" id="decisions">
+    <div class="eyebrow">12</div>
+    <h2>Decisions</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Topic</th><th>Decision</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Discovery</td><td>mDNS and DNS-SD; only Core advertises</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Who sends state</td><td>The Node pushes: announce, then status every 5 s</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Identity</td><td><code>node_id</code> is the Pi serial; <code>NODE_NAME</code> is a label</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Pairing</td><td>Sticker code; Core sends a per-Node token in <code>POST /pair</code></td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Other Cores</td><td>A paired Node refuses them</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Unpairing</td><td>Forget Node in Core, or a reset on the Node</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Core lost</td><td>Stop the capture, close the session, look for Core</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">LED</td><td>Colour from an 8-colour palette at pairing; reuse the longest-offline Node's colour</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Encryption</td><td>None; plain HTTP accepted</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Advertising in Docker</td><td>The PC announces Core through <code>advertise_core.py</code>: avahi on Linux, <code>dns-sd</code> on a Mac, zeroconf on Windows; the container's own mDNS stays off</td><td><span class="tag yes">Built</span></td></tr>
+        <tr><td class="pick">Where events go</td><td>The paired Core's Fluent Bit, found by mDNS; <code>FLUENT_BIT_URL</code> only to override</td><td><span class="tag yes">Built</span></td></tr>
+        <tr><td class="pick">LED pins</td><td>GPIO 13, 19, 26 (red, green, blue)</td><td><span class="tag yes">Built</span></td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>Draft D-39 for the Node decisions</h3>
+<pre>### D-39. Nodes find Core by mDNS and are paired with a sticker code
+
+- Decision: a Node finds Core by browsing _wiresploit-core._tcp (mDNS,
+  DNS-SD). Not paired, it announces itself to every Core it finds; the
+  analyst pairs it with the code on its sticker, and Core sends it its own
+  token, its core_id and an LED colour. Paired, it sends status every 5 s
+  to that Core only and refuses every other Core. After 15 s without Core
+  it stops the capture and closes the session. Replaces the registration
+  part of D-37.
+- node_id is the Pi serial; NODE_NAME is a label. PAIRING_CODE is in
+  node.conf; the pairing is in &lt;install_dir&gt;/pairing.json (mode 600).
+- CORE_URL stays as an override for networks that block multicast.
+- Events go to the paired Core's Fluent Bit (its mDNS events port) when
+  FLUENT_BIT_URL is empty; a hand-set FLUENT_BIT_URL wins.
+- Plain HTTP is accepted on the lab network.</pre>
+
+    <h3>Draft C-24 for the Core decisions</h3>
+<pre>### C-24. Core advertises itself by mDNS and pairs Nodes
+
+- Decision: Core advertises _wiresploit-core._tcp with its core_id, kept in
+  /data/core_id. Nodes that announce appear under "Not paired" for 30 s.
+  Pairing makes one token and one LED colour per Node and keeps them in
+  /data/paired_nodes.json, not in the shared Elasticsearch. In Docker the
+  Backend stays on the Compose network with its own mDNS off; the PC
+  announces Core (tools/advertise_core.py): avahi on Linux, dns-sd on a
+  Mac, zeroconf on Windows.
+- A status with an unknown or wrong token gets 401, which unpairs the Node.</pre>
+  </section>
+
+  <!-- 13 -->
+  <section class="chapter" id="build">
+    <div class="eyebrow">13</div>
+    <h2>What gets built</h2>
+    <p><strong>Status:</strong> built and merged into <code>node-core-integration-1</code>; tested on laptops, and pairing and mDNS seen working with a real Pi. The work was split into 11 tasks for coding agents, each with its own tests: <a href="plan.md"><code>plan.md</code></a> in this folder. It goes on <code>feature/node/BR-SEC-04-node-pairing</code>, with one task branch per task.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Side</th><th>Parts</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Core Backend</td><td>Identity, mDNS advertiser and <code>advertise_core.py</code>, pairing store and colours, announce and status routes, pair, identify and forget routes</td></tr>
+        <tr><td class="k">Web application</td><td>"Not paired" group, Pair dialog, Identify, Forget Node, colour dot</td></tr>
+        <tr><td class="k">Node agent</td><td>Identity and pairing code, Core finder, pairing routes, status reporter, LED, events to the paired Core</td></tr>
+        <tr><td class="k">Docs</td><td>D-39, C-24, both <code>AGENTS.md</code> files, Docker and mDNS</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <footer>Wiresploit · Node and Core teams · proposal. LED colour values are starting points until they are tuned on the real LED.</footer>
+</main>

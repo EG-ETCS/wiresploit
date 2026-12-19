@@ -1,11 +1,11 @@
 docs/private/
 serve.bat
-site/
 # Build output
 build*/
 site/
 
-# Python
+# Python and secrets
+.env
 __pycache__/
 *.pyc
 .venv/
@@ -23,6 +23,10 @@ CLAUDE.local.md
 node/node.conf
 node/.deploy.conf
 node/captures/
+core/backend/.dev-data/
 
 # Claude Code subagent worktrees
 .claude/worktrees/
+
+# Brainstorm mockups (local only)
+.superpowers/

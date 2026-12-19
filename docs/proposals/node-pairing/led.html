@@ -1,0 +1,300 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Node RGB LED behaviour</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: one stage. Left, a top-down Node board with the RGB LED and its
+ * glow. Right, Core's Nodes panel row for the same Node, so the analyst sees
+ * the colour in both places. Below, the state buttons and a lifecycle strip
+ * that plays the states in order. Tokens repeat brand/colors.css.
+ */
+:root {
+  --ws-signal: #D63A25; --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099; --ws-wire: #D3D6DA;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --board: #1E5B3A; --board-edge: #174A2F;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ws-signal: #F2614C; --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099; --ws-wire: #474C52;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ws-bg); color: var(--ws-text); font: 400 15px/22px var(--ws-font-text); -webkit-font-smoothing: antialiased; }
+.topbar { height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--ws-line); }
+.topbar img { height: 20px; display: block; }
+.logo-dark { display: none; }
+@media (prefers-color-scheme: dark) { .logo-light { display: none; } .logo-dark { display: block; } }
+.crumb { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line); }
+.embedded .topbar { display: none; }
+.embedded main { padding-top: 16px; }
+main { max-width: 60rem; margin: 0 auto; padding: 32px 16px 48px; }
+.eyebrow { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); }
+h1 { font: 800 28px/32px var(--ws-font-display); letter-spacing: -.02em; margin: 6px 0 8px; }
+.lede { color: var(--ws-text-muted); margin: 0 0 20px; }
+
+.stage { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 760px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.card { border: 1px solid var(--ws-line); border-radius: 10px; padding: 16px; min-width: 0; }
+.card .eyebrow { display: block; margin-bottom: 10px; }
+
+.board-wrap { background: #0D0F11; border-radius: 8px; display: grid; place-items: center; padding: 12px; }
+.board-wrap svg { width: 100%; max-width: 420px; height: auto; display: block; }
+
+.state-name { font: 700 20px/26px var(--ws-font-display); margin: 4px 0 2px; }
+.state-desc { color: var(--ws-text-muted); font-size: 14px; line-height: 20px; min-height: 40px; margin: 0 0 14px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--ws-line); border-radius: 8px; background: var(--ws-bg); }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; border: 1px solid var(--ws-line); }
+.row .nm { font-weight: 600; }
+.row .st { margin-left: auto; font: 500 12px/16px var(--ws-font-mono); color: var(--ws-text-muted); }
+.group-h { font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted); margin: 14px 0 6px; }
+.btn { font: 500 13px/18px var(--ws-font-text); height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--ws-line); background: var(--ws-bg); color: var(--ws-text); cursor: pointer; }
+.btn:hover { border-color: var(--ws-text-subtle); }
+.btn[aria-pressed="true"] { border-color: var(--ws-text); font-weight: 600; }
+.btn.primary { background: var(--ws-text); color: var(--ws-bg); border-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; }
+
+.controls { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.controls .sep { width: 1px; height: 22px; background: var(--ws-line); margin: 0 4px; }
+
+.strip { margin-top: 16px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+@media (max-width: 760px) { .strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.step { border-top: 3px solid var(--ws-line); padding-top: 6px; font-size: 12px; line-height: 16px; color: var(--ws-text-muted); }
+.step b { display: block; color: var(--ws-text); font-weight: 600; }
+.step.on { border-top-color: var(--ws-text); }
+.step.on b { color: var(--ws-text); }
+
+.palette { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.sw { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.sw[aria-pressed="true"] { border-color: var(--ws-text); }
+.note { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 12px; }
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node · LED behaviour</span>
+</header>
+
+<main>
+  <div class="eyebrow">Node pairing · RGB LED</div>
+  <h1>What the Node's LED shows</h1>
+  <p class="lede">The colour says which Node it is. The pattern says what it is doing. Press Play to walk through one Node's life, or pick a state.</p>
+
+  <div class="stage">
+    <div class="card">
+      <span class="eyebrow">On the bench</span>
+      <div class="board-wrap">
+        <svg viewBox="0 0 420 260" role="img" aria-label="Top view of a Raspberry Pi 5 Node with an RGB LED near the corner">
+          <defs>
+            <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+              <stop id="g0" offset="0%" stop-color="#fff" stop-opacity="0.9"/>
+              <stop id="g1" offset="45%" stop-color="#fff" stop-opacity="0.35"/>
+              <stop offset="100%" stop-color="#fff" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <!-- board -->
+          <rect x="20" y="30" width="330" height="210" rx="14" fill="#1E5B3A" stroke="#174A2F" stroke-width="3"/>
+          <!-- header pins -->
+          <g id="pins"></g>
+          <!-- SoC and RP1 -->
+          <rect x="120" y="100" width="70" height="70" rx="4" fill="#2B2F33"/>
+          <text x="155" y="140" text-anchor="middle" fill="#8A9099" font-family="monospace" font-size="11">BCM2712</text>
+          <rect x="215" y="120" width="46" height="46" rx="3" fill="#2B2F33"/>
+          <text x="238" y="147" text-anchor="middle" fill="#8A9099" font-family="monospace" font-size="10">RP1</text>
+          <!-- ports -->
+          <rect x="330" y="60" width="40" height="40" rx="3" fill="#A9AFB6"/>
+          <rect x="330" y="120" width="40" height="40" rx="3" fill="#A9AFB6"/>
+          <rect x="330" y="180" width="40" height="44" rx="3" fill="#A9AFB6"/>
+          <text x="40" y="226" fill="#9FC9AE" font-family="monospace" font-size="11">pi5la · Node</text>
+          <!-- wires from GPIO 13, 19, 26 and GND to the LED -->
+          <!-- header pin n sits in column ceil(n/2): x = 63 + (col-1)*12; odd pins on the top row -->
+          <path d="M255 44 C 255 84, 60 80, 60 118" stroke="#E5484D" stroke-width="2" fill="none"/>
+          <path d="M267 44 C 267 90, 66 86, 66 118" stroke="#30A46C" stroke-width="2" fill="none"/>
+          <path d="M279 44 C 279 96, 72 92, 72 118" stroke="#3E63DD" stroke-width="2" fill="none"/>
+          <path d="M291 44 C 300 104, 90 110, 78 128" stroke="#8A9099" stroke-width="2" fill="none" stroke-dasharray="3 3"/>
+          <!-- glow and LED -->
+          <circle id="halo" cx="66" cy="140" r="70" fill="url(#glow)" opacity="0"/>
+          <circle cx="66" cy="140" r="15" fill="#2B2F33"/>
+          <circle id="led" cx="66" cy="140" r="11" fill="#3A3F45"/>
+          <circle cx="62" cy="136" r="3.5" fill="#fff" opacity=".45"/>
+          <text x="66" y="176" text-anchor="middle" fill="#9FC9AE" font-family="monospace" font-size="10">RGB LED</text>
+        </svg>
+      </div>
+      <p class="note">GPIO 13, 19 and 26 (header pins 33, 35, 37) drive red, green and blue, each through a 330 Ω resistor, with the common cathode on GND (pin 39).</p>
+    </div>
+
+    <div class="card">
+      <span class="eyebrow">Now</span>
+      <div class="state-name" id="stateName">Looking for Core</div>
+      <p class="state-desc" id="stateDesc"></p>
+
+      <span class="eyebrow">In Core · Nodes panel</span>
+      <div class="group-h" id="groupH">Not paired</div>
+      <div class="row">
+        <span class="dot" id="dot"></span>
+        <span class="nm">pi-bench-2</span>
+        <span class="st" id="rowState">not found yet</span>
+      </div>
+
+      <div class="group-h">Colour Core assigns at pairing</div>
+      <div class="palette" id="palette" role="group" aria-label="Assigned colour"></div>
+    </div>
+  </div>
+
+  <div class="controls" role="group" aria-label="States">
+    <button class="btn primary" id="play" type="button">Play lifecycle</button>
+    <span class="sep"></span>
+  </div>
+  <div class="strip" id="strip" aria-hidden="true"></div>
+</main>
+
+<script>
+if (window.self !== window.top) {
+  document.documentElement.classList.add('embedded');
+  // Tell the proposal page how tall this page is, so its frame never scrolls.
+  const report = () => parent.postMessage({ ledHeight: document.body.scrollHeight }, '*');
+  new ResizeObserver(report).observe(document.body);
+  addEventListener('load', report);
+}
+
+const PALETTE = [
+  ['red', '#FF2A2A'], ['green', '#22E05A'], ['blue', '#2F6BFF'], ['yellow', '#FFD21F'],
+  ['cyan', '#1FE0E0'], ['magenta', '#FF2FD0'], ['orange', '#FF7A1A'], ['purple', '#9B4DFF'],
+];
+const WHITE = '#FFFFFF';
+let assigned = 4; // cyan
+
+// pattern(t) returns brightness 0..1; t in seconds since the state began.
+const wave = (t, period) => 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / period);
+const blink = (t, on, off) => ((t % (on + off)) < on ? 1 : 0);
+
+const STATES = [
+  { id: 'looking', name: 'Looking for Core', short: 'Looking', color: () => WHITE,
+    pattern: (t) => 0.12 + 0.88 * wave(t, 3),
+    desc: 'White, breathing. The Node is browsing for _wiresploit-core._tcp by mDNS.',
+    group: 'Not paired', row: 'not found yet', dot: null, dur: 6 },
+  { id: 'unpaired', name: 'Not paired yet', short: 'Not paired', color: () => WHITE,
+    pattern: (t) => blink(t, 0.5, 1.5),
+    desc: 'White, slow blink. The Node found Core and announces itself every 5 s.',
+    group: 'Not paired', row: 'waiting for code', dot: null, dur: 6 },
+  { id: 'identify0', name: 'Identify, before pairing', short: 'Identify', color: () => PALETTE[assigned][1],
+    pattern: (t) => (t < 5 ? blink(t, 0.25, 0.25) : blink(t, 0.5, 1.5)),
+    desc: 'The analyst pressed Identify. The LED flashes this Core\'s colour for 5 s, then goes back to white.',
+    group: 'Not paired', row: 'identify', dot: 'live', dur: 5, colorAfter: 5 },
+  { id: 'ready', name: 'Ready', short: 'Ready', color: () => PALETTE[assigned][1],
+    pattern: () => 1,
+    desc: 'Paired. Steady in the colour Core assigned. Heartbeat every 5 s.',
+    group: 'Paired', row: 'Ready', dot: 'live', dur: 5 },
+  { id: 'running', name: 'Running', short: 'Running', color: () => PALETTE[assigned][1],
+    pattern: (t) => 0.35 + 0.65 * wave(t, 1.2),
+    desc: 'Capture is active. The colour pulses.',
+    group: 'Paired', row: 'Running', dot: 'live', dur: 6 },
+  { id: 'identify1', name: 'Identify, after pairing', short: 'Identify', color: () => PALETTE[assigned][1],
+    pattern: (t) => blink(t, 0.15, 0.15),
+    desc: 'Fast blink in the assigned colour for 5 s, so the analyst finds this board on the bench.',
+    group: 'Paired', row: 'identify', dot: 'live', dur: 5 },
+  { id: 'lost', name: 'Core lost', short: 'Core lost', color: () => WHITE,
+    pattern: (t) => 0.12 + 0.88 * wave(t, 3),
+    desc: 'No heartbeat answered for 15 s. The Node stops the capture, closes the session folder and looks for its Core again.',
+    group: 'Paired', row: 'Unreachable', dot: 'dim', dur: 6 },
+];
+
+const led = document.getElementById('led');
+const halo = document.getElementById('halo');
+const g0 = document.getElementById('g0');
+const g1 = document.getElementById('g1');
+const dot = document.getElementById('dot');
+const $ = (id) => document.getElementById(id);
+
+// header pins: 2 rows of 20
+(() => {
+  const g = $('pins'); let s = '';
+  for (let i = 0; i < 20; i++) for (let r = 0; r < 2; r++)
+    s += `<rect x="${60 + i * 12}" y="${38 + r * 10}" width="6" height="6" fill="#C9A227"/>`;
+  g.innerHTML = s;
+})();
+
+// controls
+const controls = document.querySelector('.controls');
+const strip = $('strip');
+STATES.forEach((st, i) => {
+  const b = document.createElement('button');
+  b.className = 'btn'; b.type = 'button'; b.textContent = st.name; b.dataset.i = i;
+  b.addEventListener('click', () => { playing = false; updatePlay(); setState(i); });
+  controls.appendChild(b);
+  const s = document.createElement('div');
+  s.className = 'step'; s.innerHTML = `<b>${i + 1} · ${st.short}</b>${st.dur} s`;
+  strip.appendChild(s);
+});
+const pal = $('palette');
+PALETTE.forEach(([name, hex], i) => {
+  const b = document.createElement('button');
+  b.className = 'sw'; b.type = 'button'; b.style.background = hex;
+  b.setAttribute('aria-label', name); b.title = name;
+  b.addEventListener('click', () => { assigned = i; markPalette(); });
+  pal.appendChild(b);
+});
+function markPalette() {
+  [...pal.children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === assigned)));
+}
+markPalette();
+
+let current = 0, started = performance.now(), playing = true;
+function setState(i) {
+  current = i; started = performance.now();
+  const st = STATES[i];
+  $('stateName').textContent = st.name;
+  $('stateDesc').textContent = st.desc;
+  $('groupH').textContent = st.group;
+  $('rowState').textContent = st.row;
+  [...controls.querySelectorAll('.btn[data-i]')].forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.i === i)));
+  [...strip.children].forEach((s, k) => s.classList.toggle('on', k === i));
+}
+function updatePlay() { $('play').textContent = playing ? 'Pause' : 'Play lifecycle'; }
+$('play').addEventListener('click', () => {
+  playing = !playing;
+  if (playing && current === STATES.length - 1) setState(0);
+  updatePlay();
+});
+
+const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function frame(now) {
+  const st = STATES[current];
+  const t = (now - started) / 1000;
+  let color = st.color();
+  if (st.colorAfter !== undefined && t >= st.colorAfter) color = WHITE;
+  let b = st.pattern(t);
+  if (reduce) b = b > 0.05 ? 1 : 0.3;
+  led.setAttribute('fill', b > 0.04 ? mix('#3A3F45', color, b) : '#3A3F45');
+  g0.setAttribute('stop-color', color); g1.setAttribute('stop-color', color);
+  halo.setAttribute('opacity', (b * 0.9).toFixed(3));
+
+  // the dot in Core shows the assigned colour once Core has given one
+  if (st.dot === 'live') { dot.style.background = PALETTE[assigned][1]; dot.style.opacity = 1; }
+  else if (st.dot === 'dim') { dot.style.background = PALETTE[assigned][1]; dot.style.opacity = 0.35; }
+  else { dot.style.background = 'transparent'; dot.style.opacity = 1; }
+
+  if (playing && t >= st.dur) setState((current + 1) % STATES.length);
+  requestAnimationFrame(frame);
+}
+function mix(a, b, k) {
+  const pa = hex(a), pb = hex(b);
+  const c = pa.map((v, i) => Math.round(v + (pb[i] - v) * k));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+
+setState(0); updatePlay();
+requestAnimationFrame(frame);
+</script>

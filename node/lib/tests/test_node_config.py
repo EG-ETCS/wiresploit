@@ -70,6 +70,13 @@ class TestPrecedence(unittest.TestCase):
         config = node_config.load_config(self.root, environ={})
         self.assertEqual(config.get("WEB_UI_PORT"), "9090")
 
+    def test_pairing_defaults(self):
+        config = node_config.load_config(self.root, environ={})
+        self.assertEqual(config.get("PAIRING_CODE"), "")
+        self.assertEqual(config.get("LED_PINS"), "")
+        self.assertEqual(config.get_path("PAIRING_FILE"),
+                         os.path.join(self.root, "pairing.json"))
+
 
 class TestPaths(unittest.TestCase):
     def setUp(self):

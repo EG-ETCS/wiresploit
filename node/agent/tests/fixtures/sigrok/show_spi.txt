@@ -1,0 +1,52 @@
+ID: spi
+Name: SPI
+Long name: Serial Peripheral Interface
+Description: Full-duplex, synchronous, serial bus.
+License: gplv2+
+Possible decoder input IDs:
+- logic
+Possible decoder output IDs:
+- spi
+Decoder tags:
+Annotation classes:
+- miso-data: MISO data
+- mosi-data: MOSI data
+- miso-bits: MISO bits
+- mosi-bits: MOSI bits
+- warnings: Human-readable warnings
+- miso-transfer: MISO transfer
+- mosi-transfer: MOSI transfer
+Annotation rows:
+- miso-bits (MISO bits): miso-bits
+- miso-data (MISO data): miso-data
+- miso-transfer (MISO transfer): miso-transfer
+- mosi-bits (MOSI bits): mosi-bits
+- mosi-data (MOSI data): mosi-data
+- mosi-transfer (MOSI transfer): mosi-transfer
+- other (Other): warnings
+Binary classes:
+- miso: MISO
+- mosi: MOSI
+Required channels:
+- clk (CLK): Clock
+Optional channels:
+- miso (MISO): Master in, slave out
+- mosi (MOSI): Master out, slave in
+- cs (CS#): Chip-select
+Options:
+- cs_polarity: CS# polarity ('active-low', 'active-high', default 'active-low')
+- cpol: Clock polarity (0, 1, default 0)
+- cpha: Clock phase (0, 1, default 0)
+- bitorder: Bit order ('msb-first', 'lsb-first', default 'msb-first')
+- wordsize: Word size (default 8)
+Documentation:
+The SPI (Serial Peripheral Interface) protocol decoder supports synchronous
+SPI(-like) protocols with a clock line, a MISO and MOSI line for data
+transfer in two directions, and an optional CS# pin.
+
+Either MISO or MOSI (but not both) can be optional.
+
+If CS# is supplied, data is only decoded when CS# is asserted (clock
+transitions where CS# is not asserted are ignored). If CS# is not supplied,
+data is decoded on every clock transition (depending on SPI mode).
+

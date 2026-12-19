@@ -1,0 +1,50 @@
+ID: eeprom24xx
+Name: 24xx EEPROM
+Long name: 24xx I²C EEPROM
+Description: 24xx series I²C EEPROM protocol.
+License: gplv2+
+Possible decoder input IDs:
+- i2c
+Possible decoder output IDs:
+None.
+Decoder tags:
+Annotation classes:
+- warnings: Warnings
+- control-code: Control code
+- address-pin: Address pin (A0/A1/A2)
+- rw-bit: Read/write bit
+- word-addr-byte: Word address byte
+- data-byte: Data byte
+- control-word: Control word
+- word-addr: Word address
+- data: Data
+- byte-write: Byte write
+- page-write: Page write
+- cur-addr-read: Current address read
+- random-read: Random read
+- seq-random-read: Sequential random read
+- seq-cur-addr-read: Sequential current address read
+- ack-polling: Acknowledge polling
+- set-bank-addr: Set bank address
+- read-bank-addr: Read bank address
+- set-wp: Set write protection
+- clear-all-wp: Clear all write protection
+- read-wp: Read write protection status
+Annotation rows:
+- bits-bytes (Bits/bytes): control-code, address-pin, rw-bit, word-addr-byte, data-byte
+- fields (Fields): control-word, word-addr, data
+- ops (Operations): byte-write, page-write, cur-addr-read, random-read, seq-random-read, seq-cur-addr-read, ack-polling, set-bank-addr, read-bank-addr, set-wp, clear-all-wp, read-wp
+- warnings (Warnings): warnings
+Binary classes:
+- binary: Binary
+Required channels:
+None.
+Optional channels:
+None.
+Options:
+- chip: Chip ('generic', 'microchip_24aa65', 'microchip_24lc65', 'microchip_24c65', 'microchip_24aa64', 'microchip_24lc64', 'microchip_24aa02uid', 'microchip_24aa025uid', 'microchip_24aa025uid_sot23', 'onsemi_cat24c256', 'onsemi_cat24m01', 'siemens_slx_24c01', 'siemens_slx_24c02', 'st_m24c01', 'st_m24c02', 'xicor_x24c02', default 'generic')
+- addr_counter: Initial address counter value (default 0)
+Documentation:
+This decoder stacks on top of the 'i2c' PD and decodes the
+industry standard 24xx series serial EEPROM protocol.
+

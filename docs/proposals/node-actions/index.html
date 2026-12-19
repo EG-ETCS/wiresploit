@@ -1,0 +1,870 @@
+<meta charset="utf-8">
+<title>Node Actions proposal</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: a lab-manual proposal page, same frame as the other Node proposals.
+ * 56 px top bar, one reading column of about 70 characters; diagrams and
+ * comparison tables run wider. Tokens come from brand/colors.css (design
+ * system §2), repeated here so the page renders without it.
+ */
+:root {
+  --ws-wire: #D3D6DA; --ws-signal: #D63A25;
+  --ws-lane-network: #2A78D6; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #6250D6; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #8A9099;
+  --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #FFFFFF;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 56px;
+  --read-w: 46rem;
+  --wide-w: 68rem;
+  --radius: 6px;
+  --card-radius: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-wire: #474C52; --ws-signal: #F2614C;
+    --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+    --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+    --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+    --ws-on-signal: #121416;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ws-wire: #474C52; --ws-signal: #F2614C;
+  --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+  --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+  --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #121416;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body {
+  margin: 0; background: var(--ws-bg); color: var(--ws-text);
+  font: 400 16px/24px var(--ws-font-text); -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 30; background: var(--ws-bg);
+}
+.topbar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg); border-bottom: 1px solid var(--ws-line);
+}
+.topbar img { height: 20px; width: auto; display: block; }
+.logo-dark { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-light { display: none !important; }
+  :root:not([data-theme="light"]) .logo-dark { display: block !important; }
+}
+:root[data-theme="dark"] .logo-light { display: none !important; }
+:root[data-theme="dark"] .logo-dark { display: block !important; }
+.crumb {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line);
+}
+
+main {
+  padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+
+h1, h2, h3 { font-family: var(--ws-font-display); text-wrap: balance; color: var(--ws-text); }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted);
+}
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code {
+  background: var(--ws-panel); border: 1px solid var(--ws-line);
+  border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere;
+}
+pre {
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 14px; overflow-x: auto; line-height: 20px; margin: 0 0 16px;
+}
+pre .c { color: var(--ws-text-muted); }
+.muted { color: var(--ws-text-muted); }
+
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 32px; }
+.meta div { display: flex; flex-direction: column; }
+.meta .v { font-size: 14px; line-height: 20px; }
+
+.contents { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px 24px; margin-bottom: 8px; }
+.contents ol { margin: 8px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 14px; line-height: 22px; }
+.contents li { break-inside: avoid; }
+@media (max-width: 640px) { .contents ol { columns: 1; } }
+
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+section.chapter > .wide { max-width: var(--wide-w); }
+
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th {
+  text-align: left; font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted);
+  padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ws-line); vertical-align: bottom;
+}
+td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--ws-line); vertical-align: top; }
+tr:hover td { background: var(--ws-panel); }
+td.pick { font-weight: 600; }
+td.k { font-weight: 600; white-space: nowrap; }
+
+.note {
+  background: var(--ws-panel); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.note strong { font-weight: 600; }
+.fear {
+  border: 1px solid var(--ws-signal); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.fear .eyebrow { color: var(--ws-signal); display: block; margin-bottom: 4px; }
+.fear p:last-child { margin-bottom: 0; }
+.sugg {
+  border-left: 2px solid var(--ws-text); padding: 2px 0 2px 16px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.sugg .eyebrow { display: block; margin-bottom: 2px; }
+.sugg p:last-child { margin-bottom: 0; }
+
+.figure { overflow-x: auto; margin: 8px auto 24px; border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.figure svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.cap { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 8px; }
+svg .box { fill: var(--ws-bg); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-strong { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; }
+svg .box-new { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; stroke-dasharray: 5 4; }
+svg .group { fill: var(--ws-panel); stroke: none; }
+svg .t { fill: var(--ws-text); font: 600 14px var(--ws-font-text); }
+svg .ts { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-mono); }
+svg .tl { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-text); }
+svg .tx { fill: var(--ws-text); font: 500 12px var(--ws-font-text); }
+svg .tsig { fill: var(--ws-signal); font: 600 12px var(--ws-font-text); }
+svg .ey { fill: var(--ws-text-muted); font: 500 11px var(--ws-font-mono); letter-spacing: .08em; }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .ln-strong { stroke: var(--ws-text); stroke-width: 2; fill: none; }
+svg .ln-dash { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .ln-sig { stroke: var(--ws-signal); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .life { stroke: var(--ws-line); stroke-width: 1.5; stroke-dasharray: 4 4; fill: none; }
+svg .wire { stroke: var(--ws-wire); stroke-width: 2; }
+svg .head { fill: var(--ws-text-muted); }
+svg .head-strong { fill: var(--ws-text); }
+svg .head-sig { fill: var(--ws-signal); }
+svg .note-box { fill: var(--ws-panel); stroke: none; }
+svg .run { fill: var(--ws-text); }
+svg .evt { fill: var(--ws-lane-uart); }
+svg .seg-a { fill: var(--ws-lane-uart); }
+svg .seg-b { fill: var(--ws-lane-spi); }
+svg .seg-c { fill: var(--ws-lane-i2c); }
+svg .seg-d { fill: var(--ws-lane-network); }
+svg .seg-e { fill: var(--ws-lane-wireless); }
+svg .seg-f { fill: var(--ws-lane-snapshot); }
+svg .seg-h { fill: var(--ws-signal); }
+svg .grid { stroke: var(--ws-line); stroke-width: 1; }
+
+.legend { list-style: none; padding: 0; margin: 0 0 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; font-size: 14px; line-height: 20px; }
+@media (max-width: 640px) { .legend { grid-template-columns: minmax(0, 1fr); } }
+.legend li { display: flex; gap: 10px; align-items: baseline; margin: 0; min-width: 0; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; flex: none; display: inline-block; transform: translateY(1px); }
+.legend .r { margin-left: auto; font-family: var(--ws-font-mono); font-size: 12px; color: var(--ws-text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.two > div { min-width: 0; }
+.two pre { font-size: 12px; line-height: 18px; }
+.code-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.code-head b { font: 700 15px/20px var(--ws-font-display); }
+
+.tag {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+  border: 1px solid var(--ws-line); border-radius: 6px; font: 500 12px/16px var(--ws-font-text);
+  color: var(--ws-text-muted); background: var(--ws-bg); white-space: nowrap;
+}
+.tag.yes { color: var(--ws-text); border-color: var(--ws-text); }
+.tag.open { color: var(--ws-signal); border-color: var(--ws-signal); }
+
+.fields { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 860px) { .fields { grid-template-columns: minmax(0, 1fr); } }
+.fields > div { min-width: 0; }
+.fields pre { font-size: 12px; line-height: 18px; margin: 0; }
+.fields dl { margin: 0; font-size: 14px; line-height: 21px; }
+.fields dt { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 600; margin-top: 10px; }
+.fields dt:first-child { margin-top: 0; }
+.fields dd { margin: 2px 0 0; color: var(--ws-text-muted); }
+
+.slot {
+  border: 1.5px dashed var(--ws-wire); border-radius: var(--card-radius); padding: 32px 20px;
+  text-align: center; color: var(--ws-text-muted); font-size: 14px; margin-bottom: 16px;
+}
+
+footer {
+  margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--ws-line);
+  font-size: 13px; line-height: 20px; color: var(--ws-text-muted);
+}
+@media (max-width: 640px) { h1 { font-size: 32px; line-height: 36px; } }
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node · Proposal</span>
+</header>
+
+<main>
+  <div class="eyebrow">Proposal for discussion · version 1</div>
+  <h1>The Node's Actions function</h1>
+  <p class="lede">Capture works. This page sets out how the team plans to build the Node's second function, Actions: Core sends a config, the Node runs scripts on the DUT, and every run is timestamped and shown on the timeline. It also lists what the team is not sure about yet, so the TAs can weigh in before the PoC is built.</p>
+
+  <div class="meta">
+    <div><span class="eyebrow">Area</span><span class="v">Node Actions, Node agent</span></div>
+    <div><span class="eyebrow">Requirements</span><span class="v mono">BR-ACT-01 · BR-ACT-02 · BR-ACT-03 · BR-ENV-01</span></div>
+    <div><span class="eyebrow">Builds on</span><span class="v mono">D-33 · D-34 · D-36</span></div>
+    <div><span class="eyebrow">Date</span><span class="v mono">2026-12-10</span></div>
+  </div>
+
+  <nav class="contents" aria-label="Contents">
+    <span class="eyebrow">Contents</span>
+    <ol>
+      <li><a href="#idea">The idea</a></li>
+      <li><a href="#run">One action, end to end</a></li>
+      <li><a href="#types">Three action types</a></li>
+      <li><a href="#scripts">Scripts now, SDK later</a></li>
+      <li><a href="#config">The config Core sends</a></li>
+      <li><a href="#message">The message to Fluent Bit</a></li>
+      <li><a href="#delay">Concern: trigger delay</a></li>
+      <li><a href="#nodes">Concern: one Node or two</a></li>
+      <li><a href="#other">Other concerns</a></li>
+      <li><a href="#decisions">Decisions so far</a></li>
+      <li><a href="#questions">Questions for the TAs</a></li>
+      <li><a href="#build">What the PoC builds</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section class="chapter" id="idea">
+    <div class="eyebrow">01</div>
+    <h2>The idea</h2>
+    <p>The team's idea, from the brainstorm:</p>
+    <ol>
+      <li>Core sends a configuration to a Node, and the Node then works as an Action Node.</li>
+      <li>The configuration is like the capture config we already have: one JSON from Core to the Node (D-34, D-36).</li>
+      <li>Each action is a script, and the Node runs it.</li>
+      <li>The Node timestamps when the action was received and when it started.</li>
+      <li>The Node sends a message to Fluent Bit saying an action was made, with the timestamps and the action's details. Core shows it on the timeline next to the captured traffic, so the analyst sees what the DUT did in response.</li>
+    </ol>
+    <p>For the PoC the team uses two Nodes: one for Capture and one for Actions (see <a href="#nodes">§08</a>).</p>
+
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 1000 400" role="img" aria-label="Architecture: Core sends the config to the Action Node, which runs a script that drives the DUT. The Capture Node records the DUT. Both Nodes send to Fluent Bit, which feeds Core's timeline.">
+        <defs>
+          <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a1s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-strong" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a1r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-sig" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <!-- Core -->
+        <rect class="box-strong" x="20" y="30" width="170" height="340" rx="8"/>
+        <text class="ey" x="36" y="56">CORE</text>
+        <text class="t" x="36" y="84">Web application</text>
+        <text class="tl" x="36" y="104">Actions tab</text>
+        <text class="tl" x="36" y="122">Confirm and arm</text>
+        <text class="tl" x="36" y="140">Start, Stop</text>
+        <text class="t" x="36" y="184">Backend</text>
+        <text class="tl" x="36" y="204">Node client</text>
+        <text class="t" x="36" y="264">Timeline</text>
+        <text class="tl" x="36" y="284">Actions and captured</text>
+        <text class="tl" x="36" y="302">events on one clock</text>
+
+        <!-- Fluent Bit -->
+        <rect class="box" x="230" y="170" width="130" height="80" rx="8"/>
+        <text class="t" x="246" y="200">Fluent Bit</text>
+        <text class="tl" x="246" y="220">then Elasticsearch</text>
+
+        <!-- Action Node -->
+        <rect class="group" x="400" y="30" width="380" height="150" rx="10"/>
+        <text class="ey" x="416" y="54">ACTION NODE · PI 5</text>
+        <rect class="box-new" x="420" y="72" width="160" height="86" rx="8"/>
+        <text class="t" x="436" y="100">Node agent</text>
+        <text class="ts" x="436" y="120">:8701</text>
+        <text class="tl" x="436" y="140">timestamps each run</text>
+        <rect class="box-new" x="600" y="72" width="160" height="86" rx="8"/>
+        <text class="t" x="616" y="100">Script</text>
+        <text class="tl" x="616" y="120">uploaded by Core</text>
+        <text class="tl" x="616" y="140">drives GPIO pins</text>
+
+        <!-- Capture Node -->
+        <rect class="group" x="400" y="220" width="380" height="150" rx="10"/>
+        <text class="ey" x="416" y="244">CAPTURE NODE · PI 5 · EXISTS</text>
+        <rect class="box" x="420" y="262" width="160" height="86" rx="8"/>
+        <text class="t" x="436" y="290">sr2es</text>
+        <text class="tl" x="436" y="310">decodes bursts</text>
+        <rect class="box" x="600" y="262" width="160" height="86" rx="8"/>
+        <text class="t" x="616" y="290">pi5la</text>
+        <text class="tl" x="616" y="310">records the buses</text>
+
+        <!-- DUT -->
+        <rect class="box-strong" x="830" y="150" width="150" height="110" rx="8"/>
+        <text class="ey" x="846" y="176">DUT</text>
+        <text class="t" x="846" y="204">Device under test</text>
+        <text class="tl" x="846" y="226">UART, SPI, I2C,</text>
+        <text class="tl" x="846" y="244">reset line</text>
+
+        <!-- arrows -->
+        <path class="ln-strong" d="M190 100 H418" marker-end="url(#a1s)"/>
+        <text class="tx" x="204" y="90">1 · config JSON: arm, fire, stop</text>
+        <path class="ln" d="M580 115 H598" marker-end="url(#a1)"/>
+        <path class="ln-strong" d="M760 115 H800 V180 H828" marker-end="url(#a1s)"/>
+        <text class="tx" x="786" y="104">GPIO out</text>
+        <path class="ln" d="M830 230 H800 V305 H762" marker-end="url(#a1)"/>
+        <text class="tl" x="786" y="324">bus wires</text>
+        <path class="ln" d="M600 305 H582" marker-end="url(#a1)"/>
+        <path class="ln-strong" d="M420 140 H385 V190 H362" marker-end="url(#a1s)"/>
+        <text class="tx" x="250" y="152">2 · action message</text>
+        <path class="ln" d="M420 320 H385 V232 H362" marker-end="url(#a1)"/>
+        <text class="tl" x="250" y="272">decoded events</text>
+        <path class="ln-strong" d="M230 210 H192" marker-end="url(#a1s)"/>
+        <text class="tx" x="196" y="236">3</text>
+        <!-- later: trigger -->
+        <path class="ln-sig" d="M500 262 V160" marker-end="url(#a1r)"/>
+        <text class="tsig" x="510" y="205">later: trigger?</text>
+      </svg>
+      <figcaption class="cap">Dashed boxes are new. The Action Node also sends its status to Core every 5 s, as the Capture Node already does (D-33). The red dashed arrow is the trigger path the team has not settled yet (<a href="#delay">§07</a>).</figcaption>
+    </figure>
+
+    <div class="slot">The team's own architecture drawing goes here once it is shared.</div>
+  </section>
+
+  <!-- 02 -->
+  <section class="chapter" id="run">
+    <div class="eyebrow">02</div>
+    <h2>One action, end to end</h2>
+    <p>The analyst arms the actions once, and that is the confirmation. After that, a manual action runs when the analyst presses Start, and a scheduled action runs when its timer fires. Each run records four times.</p>
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 940 500" role="img" aria-label="Sequence of one action run between Core, the Node agent, the script, the DUT and Fluent Bit.">
+        <defs>
+          <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-strong" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a2m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <rect class="box-strong" x="20" y="20" width="140" height="40" rx="6"/><text class="t" x="44" y="45">Analyst, Core</text>
+        <rect class="box-new" x="220" y="20" width="140" height="40" rx="6"/><text class="t" x="248" y="45">Node agent</text>
+        <rect class="box-new" x="410" y="20" width="140" height="40" rx="6"/><text class="t" x="458" y="45">Script</text>
+        <rect class="box-strong" x="590" y="20" width="140" height="40" rx="6"/><text class="t" x="645" y="45">DUT</text>
+        <rect class="box" x="780" y="20" width="140" height="40" rx="6"/><text class="t" x="814" y="45">Fluent Bit</text>
+        <path class="life" d="M90 60 V485"/><path class="life" d="M290 60 V485"/><path class="life" d="M480 60 V485"/><path class="life" d="M660 60 V485"/><path class="life" d="M850 60 V485"/>
+
+        <path class="ln-strong" d="M90 100 H288" marker-end="url(#a2)"/>
+        <text class="tx" x="100" y="92">actions/start: config</text>
+        <text class="ts" x="100" y="116">confirmed_by, scripts</text>
+        <rect class="note-box" x="298" y="122" width="170" height="30" rx="4"/>
+        <text class="tl" x="308" y="142">checks, saves scripts, arms</text>
+
+        <path class="ln-strong" d="M90 185 H288" marker-end="url(#a2)"/>
+        <text class="tx" x="100" y="177">actions/reset_dut/fire</text>
+        <text class="tl" x="100" y="201">or the schedule's timer fires</text>
+        <text class="ts" x="298" y="189">t_received</text>
+
+        <path class="ln-strong" d="M290 240 H478" marker-end="url(#a2)"/>
+        <text class="tx" x="300" y="232">start script, args on stdin</text>
+        <text class="ts" x="300" y="256">t_started</text>
+
+        <path class="ln-strong" d="M480 295 H658" marker-end="url(#a2)"/>
+        <text class="tx" x="490" y="287">pin 17 low for 100 ms</text>
+        <text class="ts" x="490" y="311">t_effect (script prints it)</text>
+
+        <path class="ln-dash" d="M480 350 H292" marker-end="url(#a2m)"/>
+        <text class="tl" x="380" y="342">exit 0</text>
+        <text class="ts" x="300" y="366">t_ended</text>
+
+        <path class="ln-strong" d="M290 400 H848" marker-end="url(#a2)"/>
+        <text class="tx" x="500" y="392">action message with the four times</text>
+
+        <path class="ln-strong" d="M850 435 H92" marker-end="url(#a2)"/>
+        <text class="tx" x="380" y="427">shown on the timeline</text>
+
+        <path class="ln" d="M90 470 H288" marker-end="url(#a2m)"/>
+        <text class="tl" x="100" y="462">actions/stop: disarm</text>
+      </svg>
+      <figcaption class="cap">Only the script knows the exact moment the pin moved, so it prints <code>t_effect</code> itself. Starting Python on a Pi takes roughly 30 to 80 ms, so <code>t_started</code> and <code>t_effect</code> can differ by that much.</figcaption>
+    </figure>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>Time</th><th>Recorded by</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>t_received</code></td><td>Node agent</td><td>The fire order arrived, or the schedule's timer fired</td></tr>
+        <tr><td class="k"><code>t_started</code></td><td>Node agent</td><td>The script process was started</td></tr>
+        <tr><td class="k"><code>t_effect</code></td><td>Script</td><td>The script touched the DUT, for example the pin changed</td></tr>
+        <tr><td class="k"><code>t_ended</code></td><td>Node agent</td><td>The script exited, or was killed after its time limit</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 03 -->
+  <section class="chapter" id="types">
+    <div class="eyebrow">03</div>
+    <h2>Three action types</h2>
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 960 280" role="img" aria-label="The three action types on a 30 second time axis.">
+        <defs>
+          <marker id="a3r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="head-sig" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <!-- grid and axis: x = 160 + t * 25 -->
+        <path class="grid" d="M285 40 V240 M410 40 V240 M535 40 V240 M660 40 V240 M785 40 V240 M910 40 V240"/>
+        <path class="ln" d="M160 240 H910"/>
+        <text class="ts" x="154" y="260">0 s</text><text class="ts" x="279" y="260">5 s</text><text class="ts" x="400" y="260">10 s</text>
+        <text class="ts" x="525" y="260">15 s</text><text class="ts" x="650" y="260">20 s</text><text class="ts" x="775" y="260">25 s</text><text class="ts" x="900" y="260">30 s</text>
+        <path class="ln-dash" d="M160 30 V240"/>
+        <text class="tx" x="168" y="30">armed and confirmed</text>
+
+        <!-- manual -->
+        <text class="t" x="20" y="76">1 · Manual</text>
+        <path class="wire" d="M160 72 H910"/>
+        <rect class="run" x="335" y="63" width="10" height="18" rx="2"/>
+        <text class="tl" x="352" y="76">analyst presses Start at 7 s</text>
+
+        <!-- scheduled -->
+        <text class="t" x="20" y="141">2 · Scheduled</text>
+        <path class="wire" d="M160 137 H910"/>
+        <rect class="run" x="285" y="128" width="10" height="18" rx="2"/>
+        <rect class="run" x="410" y="128" width="10" height="18" rx="2"/>
+        <rect class="run" x="535" y="128" width="10" height="18" rx="2"/>
+        <rect class="run" x="660" y="128" width="10" height="18" rx="2"/>
+        <text class="ts" x="164" y="166">after_ms 5000 · every_ms 5000 · count 4</text>
+
+        <!-- trigger -->
+        <text class="t" x="20" y="206">3 · Trigger</text>
+        <text class="tsig" x="20" y="224">later</text>
+        <path class="wire" d="M160 202 H910"/>
+        <rect class="evt" x="460" y="193" width="24" height="18" rx="2"/>
+        <text class="tl" x="380" y="190">"U-Boot" on UART</text>
+        <path class="ln-sig" d="M486 202 H520" marker-end="url(#a3r)"/>
+        <rect class="run" x="522" y="193" width="10" height="18" rx="2"/>
+        <text class="tsig" x="540" y="206">delay: how long? (§07)</text>
+      </svg>
+      <figcaption class="cap">Black marks are action runs. The amber mark is a captured bus event. The scheduled row shows the first run 5 s after arming, then every 5 s, 4 runs in all.</figcaption>
+    </figure>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>Type</th><th>When it runs</th><th>Where the timing happens</th><th>In the PoC</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">1 · Manual</td><td>When the analyst presses Start action</td><td>Core sends <code>fire</code>; the Node runs it on arrival</td><td><span class="tag yes">Yes</span></td></tr>
+        <tr><td class="pick">2 · Scheduled</td><td>After a delay (after 5 s), or repeating (every 5 s), optionally a set number of times</td><td>On the Node, so network delays do not move the runs</td><td><span class="tag yes">Yes</span></td></tr>
+        <tr><td class="pick">3 · Trigger</td><td>When the Node sees what it is waiting for</td><td>Not settled, see <a href="#delay">§07</a></td><td><span class="tag open">Later</span></td></tr>
+      </tbody>
+    </table></div>
+    <p>More trigger kinds will come, but the team does not know which ones yet. The config's <code>trigger</code> field has a <code>type</code>, so a new kind is a new value, not a new config.</p>
+  </section>
+
+  <!-- 04 -->
+  <section class="chapter" id="scripts">
+    <div class="eyebrow">04</div>
+    <h2>Scripts now, SDK later</h2>
+    <p>Each action is a script that Core uploads to the Node. The team wants an SDK for writing actions, but that comes later. The PoC uses plain scripts. Here is the same action, a 100 ms reset pulse, written both ways.</p>
+
+    <div class="two wide" style="margin-left:auto;margin-right:auto">
+      <div>
+        <div class="code-head"><b>Plain script</b><span class="tag yes">PoC</span></div>
+<pre><span class="c"># gpio_pulse.py: Core uploads this file</span>
+import json, sys, time, gpiod
+from gpiod.line import Direction, Value
+
+args = json.load(sys.stdin)["args"]
+<span class="c"># {"gpio": 17, "level": "low", "width_ms": 100}</span>
+pin = args["gpio"]
+
+with gpiod.request_lines(
+        "/dev/gpiochip0", consumer="wiresploit-action",
+        config={pin: gpiod.LineSettings(
+            direction=Direction.OUTPUT,
+            output_value=Value.ACTIVE)}) as line:
+    line.set_value(pin, Value.INACTIVE)
+    print(json.dumps({"mark": "effect",
+                      "t_ns": time.time_ns()}), flush=True)
+    time.sleep(args["width_ms"] / 1000)
+    line.set_value(pin, Value.ACTIVE)</pre>
+      </div>
+      <div>
+        <div class="code-head"><b>Same action with the SDK</b><span class="tag">Later</span></div>
+<pre><span class="c"># gpio_pulse.py, written with the SDK</span>
+from wiresploit_actions import action, Param
+
+@action(
+    name="gpio_pulse",
+    description="Pull a pin low, then release it",
+    params={
+        "gpio": Param.gpio(),
+        "level": Param.choice(["low", "high"],
+                              default="low"),
+        "width_ms": Param.number(min=1, max=10_000,
+                                 default=100, unit="ms"),
+    },
+)
+def run(ctx):
+    pin = ctx.output(ctx.args.gpio)
+    with ctx.effect():          <span class="c"># records t_effect</span>
+        pin.set(ctx.args.level)
+    ctx.sleep_ms(ctx.args.width_ms)
+    pin.release()</pre>
+      </div>
+    </div>
+
+    <div class="table-wrap wide" style="margin-left:auto;margin-right:auto"><table>
+      <thead><tr><th>Concern</th><th>Plain script (PoC)</th><th>With the SDK (later)</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Reading the arguments</td><td>Read JSON from stdin by hand</td><td><code>ctx.args.gpio</code>, already checked against <code>params</code></td></tr>
+        <tr><td class="pick">Driving pins</td><td>Call libgpiod directly</td><td><code>ctx.output(17)</code>, <code>pin.set("low")</code></td></tr>
+        <tr><td class="pick">Recording <code>t_effect</code></td><td>Print the effect line yourself</td><td><code>with ctx.effect():</code> does it</td></tr>
+        <tr><td class="pick">Protecting Capture's pins</td><td>Nothing stops a script using GPIO 2–9</td><td><code>ctx.output()</code> refuses GPIO 2–9 and pins another action holds</td></tr>
+        <tr><td class="pick">Form in Core</td><td>The analyst types the args as JSON</td><td>Core reads <code>params</code> and draws a form: number box, dropdown</td></tr>
+        <tr><td class="pick">Logs</td><td><code>print</code></td><td><code>ctx.log()</code>, saved with timestamps</td></tr>
+        <tr><td class="pick">More helpers</td><td>Write them each time</td><td><code>ctx.uart(...).send()</code>, <code>ctx.relay(...).power_cycle()</code></td></tr>
+        <tr><td class="pick">Effort</td><td>None beyond the script</td><td>A small library to write, test and keep on the Node</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note"><strong>Why the PoC does not block the SDK.</strong> Both versions use the same contract with the Node: arguments in as JSON on stdin, an effect line out on stdout, and the exit code. The Node runs both the same way, so the SDK can be added later without changing the Node agent.</div>
+  </section>
+
+  <!-- 05 -->
+  <section class="chapter" id="config">
+    <div class="eyebrow">05</div>
+    <h2>The config Core sends</h2>
+    <p>The analyst sets up the actions in Core and presses Arm. Core asks for confirmation, then sends this JSON to the Action Node with <code>POST /api/v1/sessions/{id}/actions/start</code>. It follows the same style as the capture config: strict fields, and an error that names the field at fault.</p>
+
+    <div class="fields wide" style="margin-left:auto;margin-right:auto">
+      <div>
+<pre>{
+  "version": 1,
+  "confirmation": {
+    "confirmed_by": "analyst1",
+    "confirmed_at": "2026-12-10T01:30:00.000Z"
+  },
+  "scripts": [
+    {
+      "name": "gpio_pulse",
+      "interpreter": "python3",
+      "sha256": "9f2c…",
+      "body": "import json, sys, time, gpiod\n…"
+    }
+  ],
+  "actions": [
+    {
+      "action_id": "reset_dut",
+      "name": "Reset DUT",
+      "script": "gpio_pulse",
+      "args": {"gpio": 17, "level": "low", "width_ms": 100},
+      "timeout_s": 10,
+      "trigger": {"type": "manual"}
+    },
+    {
+      "action_id": "reset_loop",
+      "name": "Reset every 5 s",
+      "script": "gpio_pulse",
+      "args": {"gpio": 17, "level": "low", "width_ms": 100},
+      "timeout_s": 10,
+      "trigger": {
+        "type": "schedule",
+        "after_ms": 5000,
+        "every_ms": 5000,
+        "count": 10
+      }
+    }
+  ]
+}</pre>
+      </div>
+      <div>
+        <dl>
+          <dt>confirmation</dt>
+          <dd>Who confirmed, and when. The analyst confirms once, when arming (BR-ACT-01). Without it the Node refuses to arm.</dd>
+          <dt>scripts[]</dt>
+          <dd>The scripts Core uploads. <code>body</code> is the script text, <code>sha256</code> lets the Node check it arrived complete, and <code>interpreter</code> says how to run it: <code>python3</code> or <code>bash</code>.</dd>
+          <dt>actions[].script</dt>
+          <dd>Which uploaded script to run. Several actions can share one script with different args.</dd>
+          <dt>actions[].args</dt>
+          <dd>Any JSON. The Node passes it to the script unread. The GPIO pin goes here.</dd>
+          <dt>actions[].timeout_s</dt>
+          <dd>The Node kills the script if it runs longer than this.</dd>
+          <dt>trigger.type: manual</dt>
+          <dd>Runs on <code>POST …/actions/{action_id}/fire</code>.</dd>
+          <dt>trigger.type: schedule</dt>
+          <dd><code>after_ms</code>: first run after arming. <code>every_ms</code>: repeat period; leave it out for a single run. <code>count</code>: number of runs; leave it out to repeat until Stop.</dd>
+          <dt>trigger.type: event, signal …</dt>
+          <dd>Refused in the PoC with "not supported yet". New trigger kinds will be new <code>type</code> values.</dd>
+        </dl>
+      </div>
+    </div>
+
+    <h3>Routes on the Node agent</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Route</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>POST …/actions/start</code></td><td>Checks the config, saves the scripts in the session folder, starts the schedules. Sending the same body again gives the same answer.</td></tr>
+        <tr><td class="k"><code>POST …/actions/{action_id}/fire</code></td><td>Runs a manual action now.</td></tr>
+        <tr><td class="k"><code>POST …/actions/stop</code></td><td>Cancels the schedules, stops running scripts, disarms. Closing the session does this too.</td></tr>
+        <tr><td class="k"><code>GET …/actions</code></td><td>Armed actions, their next run times and the last run of each.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 06 -->
+  <section class="chapter" id="message">
+    <div class="eyebrow">06</div>
+    <h2>The message to Fluent Bit</h2>
+    <p>After each run, the Node writes one message to <code>actions.jsonl</code> in the session folder, then sends it to Fluent Bit, the same way captured events go today. Its timestamp is <code>t_effect</code>, so the action sits on the timeline where it actually touched the DUT.</p>
+<pre>{
+  "event_kind": "action",
+  "session_id": "S1", "dut_id": "router-01", "node": "&lt;action-node&gt;",
+  "action_id": "reset_loop", "action_name": "Reset every 5 s", "run_index": 3,
+  "script": "gpio_pulse", "script_sha256": "9f2c…",
+  "args": {"gpio": 17, "level": "low", "width_ms": 100},
+  "trigger_type": "schedule",
+  "t_received": "2026-12-10T01:30:20.000Z",
+  "t_started":  "2026-12-10T01:30:20.002Z",
+  "t_effect":   "2026-12-10T01:30:20.061Z",
+  "t_ended":    "2026-12-10T01:30:20.163Z",
+  "exit_code": 0, "outcome": "success",
+  "confirmed_by": "analyst1"
+}</pre>
+    <p class="muted">Exact field names will follow the layout sr2es already uses for captured events.</p>
+  </section>
+
+  <!-- 07 -->
+  <section class="chapter" id="delay">
+    <div class="eyebrow">07</div>
+    <h2>Concern: the delay before a trigger-based action</h2>
+    <div class="fear">
+      <span class="eyebrow">What the team is worried about</span>
+      <p>We don't know how to handle the delay between three moments: the thing the Node is waiting for happens, the Node decodes it, and the signal to do the action is sent. By the time the action runs, the DUT may have moved on.</p>
+    </div>
+    <p>The delay depends on what the trigger is waiting for. The chart compares three cases. The numbers are rough estimates from how the pipeline works today, not measurements.</p>
+
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 960 250" role="img" aria-label="Estimated delay from trigger to action: about 50 ms for a pin edge, about 0.6 s for a decoded event sent directly between Nodes, about 3 s through Core.">
+        <!-- x = 200 + ms * 0.24 -->
+        <path class="grid" d="M200 30 V200 M320 30 V200 M440 30 V200 M560 30 V200 M680 30 V200 M800 30 V200 M920 30 V200"/>
+        <text class="ts" x="196" y="220">0</text><text class="ts" x="304" y="220">0.5 s</text><text class="ts" x="430" y="220">1 s</text>
+        <text class="ts" x="544" y="220">1.5 s</text><text class="ts" x="670" y="220">2 s</text><text class="ts" x="784" y="220">2.5 s</text><text class="ts" x="910" y="220">3 s</text>
+        <text class="tl" x="200" y="242">time from the trigger to the action touching the DUT</text>
+
+        <!-- row 1: pin edge -->
+        <text class="t" x="20" y="56">Pin edge</text>
+        <text class="tl" x="20" y="74">on the Action Node · ≈ 50 ms</text>
+        <rect class="seg-h" x="200" y="46" width="12" height="22"/>
+
+        <!-- row 2: decoded, direct -->
+        <text class="t" x="20" y="112">Decoded event</text>
+        <text class="tl" x="20" y="130">Node to Node · ≈ 0.6 s</text>
+        <rect class="seg-a" x="200" y="102" width="12" height="22"/>
+        <rect class="seg-b" x="212" y="102" width="24" height="22"/>
+        <rect class="seg-c" x="236" y="102" width="96" height="22"/>
+        <rect class="seg-f" x="332" y="102" width="2" height="22"/>
+        <rect class="seg-h" x="334" y="102" width="12" height="22"/>
+
+        <!-- row 3: through Core -->
+        <text class="t" x="20" y="168">Decoded event</text>
+        <text class="tl" x="20" y="186">through Core · ≈ 3 s</text>
+        <rect class="seg-a" x="200" y="158" width="12" height="22"/>
+        <rect class="seg-b" x="212" y="158" width="24" height="22"/>
+        <rect class="seg-c" x="236" y="158" width="96" height="22"/>
+        <rect class="seg-d" x="332" y="158" width="240" height="22"/>
+        <rect class="seg-e" x="572" y="158" width="240" height="22"/>
+        <rect class="seg-f" x="812" y="158" width="96" height="22"/>
+        <rect class="seg-h" x="908" y="158" width="12" height="22"/>
+      </svg>
+      <figcaption class="cap">Bars use typical values. The range for each part is in the list below.</figcaption>
+    </figure>
+    <ul class="legend wide" style="margin-left:auto;margin-right:auto">
+      <li><i style="background:var(--ws-lane-uart)"></i>Activity stops, the burst closes<span class="r">10–100 ms</span></li>
+      <li><i style="background:var(--ws-lane-spi)"></i>Burst file written, sr2es picks it up<span class="r">10–200 ms</span></li>
+      <li><i style="background:var(--ws-lane-i2c)"></i>sigrok decodes the burst<span class="r">100–1000 ms</span></li>
+      <li><i style="background:var(--ws-lane-network)"></i>Fluent Bit sends its batch<span class="r">≈ 1 s</span></li>
+      <li><i style="background:var(--ws-lane-wireless)"></i>Elasticsearch makes it searchable<span class="r">≈ 1 s</span></li>
+      <li><i style="background:var(--ws-lane-snapshot)"></i>The Action Node is told (direct: LAN; via Core: Core notices and sends fire)<span class="r">1–10 ms · 0.1–1 s</span></li>
+      <li><i style="background:var(--ws-signal)"></i>Script starts and acts (pin edge itself: 0.1–1 ms)<span class="r">30–80 ms</span></li>
+    </ul>
+
+    <h3>Where the trigger could be checked</h3>
+    <div class="table-wrap wide" style="margin-left:auto;margin-right:auto"><table>
+      <thead><tr><th>Option</th><th>How it works</th><th>Delay</th><th>Good</th><th>Bad</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">A · Pin edge on the Action Node</td><td>The Action Node watches one of its own input pins. The kernel timestamps the edge.</td><td>≈ 50 ms, mostly script start</td><td>Fast; no decoding; one Node</td><td>Only for simple signals, not bus messages</td></tr>
+        <tr><td class="pick">B · Capture Node tells the Action Node</td><td>sr2es checks the rule after decoding and calls the Action Node's <code>fire</code>.</td><td>≈ 0.2–2 s</td><td>Works with any decoded message</td><td>The Nodes talk to each other directly; the rule lives on the Capture Node</td></tr>
+        <tr><td class="pick">C · Core decides</td><td>Core watches incoming events and calls <code>fire</code>.</td><td>≈ 2–4 s</td><td>All logic stays in Core</td><td>Slowest; depends on Fluent Bit and Elasticsearch timing</td></tr>
+        <tr><td class="pick">D · Match in hardware</td><td>A PIO program on the Capture Node matches a byte pattern as it is recorded.</td><td>Microseconds</td><td>Fastest possible</td><td>Hard; needs both functions on one Pi; far beyond the PoC</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="sugg">
+      <span class="eyebrow">Suggestion</span>
+      <p>Don't try to hide the delay; measure it and show it. Each action message would carry the time of the event that triggered it next to <code>t_effect</code>, so the timeline shows the trigger, the action and the gap between them. The gap then becomes a number the team reports, like the end-to-end latency in BR-MON-03.</p>
+    </div>
+    <p><strong>Status:</strong> trigger-based actions are left out of the PoC until the team agrees on an option.</p>
+  </section>
+
+  <!-- 08 -->
+  <section class="chapter" id="nodes">
+    <div class="eyebrow">08</div>
+    <h2>Concern: one Node for both functions, or two Nodes</h2>
+    <div class="fear">
+      <span class="eyebrow">What the team is worried about</span>
+      <p>If one Node does both Capture and Actions, will Actions delay or disturb Capture, or the other way round? We don't know yet.</p>
+    </div>
+
+    <figure class="figure wide" style="margin-left:auto;margin-right:auto">
+      <svg viewBox="0 0 960 260" role="img" aria-label="Left: one Pi running Capture and Actions, sharing CPU, RP1 and one clock. Right: two Pis, one for each function, with clocks synced over the network to about 1 ms.">
+        <defs>
+          <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a4r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-sig" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <text class="ey" x="40" y="22">ONE PI · LATER, MAYBE</text>
+        <rect class="group" x="40" y="36" width="280" height="196" rx="10"/>
+        <text class="t" x="56" y="60">Pi 5</text>
+        <rect class="box" x="56" y="72" width="248" height="48" rx="6"/>
+        <text class="t" x="70" y="101">Capture</text><text class="ts" x="140" y="101">pi5la, sr2es</text>
+        <rect class="box-new" x="56" y="130" width="248" height="48" rx="6"/>
+        <text class="t" x="70" y="159">Actions</text><text class="ts" x="140" y="159">scripts</text>
+        <text class="tsig" x="56" y="204">share CPU cores, RP1 and GPIO</text>
+        <text class="tl" x="56" y="222">one clock for action and response</text>
+        <rect class="box-strong" x="380" y="96" width="80" height="80" rx="6"/>
+        <text class="t" x="403" y="141">DUT</text>
+        <path class="ln" d="M380 108 H306" marker-end="url(#a4)"/>
+        <path class="ln" d="M304 160 H378" marker-end="url(#a4)"/>
+
+        <path class="grid" d="M500 20 V240"/>
+
+        <text class="ey" x="540" y="22">TWO PIS · POC</text>
+        <rect class="group" x="540" y="36" width="220" height="80" rx="10"/>
+        <text class="t" x="556" y="66">Capture Node</text><text class="ts" x="556" y="88">pi5la, sr2es</text>
+        <rect class="group" x="540" y="152" width="220" height="80" rx="10"/>
+        <text class="t" x="556" y="182">Action Node</text><text class="ts" x="556" y="204">agent, scripts</text>
+        <path class="ln-dash" d="M600 116 V152"/>
+        <text class="tl" x="610" y="138">clocks synced by NTP, ≈ 1 ms</text>
+        <rect class="box-strong" x="850" y="96" width="90" height="80" rx="6"/>
+        <text class="t" x="877" y="141">DUT</text>
+        <path class="ln" d="M850 110 H800 V76 H762" marker-end="url(#a4)"/>
+        <path class="ln" d="M760 192 H800 V160 H848" marker-end="url(#a4)"/>
+        <path class="ln-sig" d="M540 210 H520 V60 H538" marker-end="url(#a4r)"/>
+        <text class="tsig" x="776" y="232">red: marker wire, suggestion</text>
+      </svg>
+      <figcaption class="cap">The red dashed wire is a suggestion for two Pis: also wire the action output, through the buffer, into a spare capture channel, so the action shows as an edge on the Capture Node's own clock.</figcaption>
+    </figure>
+
+    <div class="table-wrap wide" style="margin-left:auto;margin-right:auto"><table>
+      <thead><tr><th>Question</th><th>One Pi, both functions</th><th>Two Pis (PoC choice)</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Can Actions disturb Capture?</td><td>Possibly. PIO and DMA record on their own, but pi5la's reader and sigrok need the CPU. A busy script could make Capture drop bursts.</td><td>No. Each Pi has its own CPU.</td></tr>
+        <tr><td class="pick">Can Capture delay Actions?</td><td>Possibly. While sigrok decodes a large burst, a script may start later than planned.</td><td>No.</td></tr>
+        <tr><td class="pick">Pins</td><td>Capture holds GPIO 2–9, so actions must use other pins. Something must stop a script from touching Capture's pins.</td><td>All pins on the Action Node are free.</td></tr>
+        <tr><td class="pick">Electrical</td><td>Outputs to the DUT and capture inputs share one board and one ground.</td><td>Separate boards; both still share the DUT's ground.</td></tr>
+        <tr><td class="pick">Timing between action and response</td><td>One clock, accurate to about a microsecond.</td><td>Two clocks, about 1 ms apart with NTP, unless the marker wire is used.</td></tr>
+        <tr><td class="pick">Fast triggers later</td><td>Possible: the Node sees the bus and drives the pin itself.</td><td>Every decoded trigger crosses the network (§07).</td></tr>
+        <tr><td class="pick">Cost and setup</td><td>One Pi per DUT.</td><td>Two Pis per DUT, plus network setup between them.</td></tr>
+        <tr><td class="pick">Software</td><td>Same Node agent, both functions on.</td><td>Same Node agent on both, one function on each.</td></tr>
+      </tbody>
+    </table></div>
+
+    <p><strong>Decision:</strong> the PoC uses two Nodes, one for Capture and one for Actions. Both run the same Node agent, so moving to one Node later is a configuration change, not a rewrite.</p>
+    <div class="sugg">
+      <span class="eyebrow">Suggestion: settle it with data</span>
+      <p>After the PoC, run both functions on one Pi: capture at 50 MSa/s on 8 channels, fire a script every 100 ms, and compare the dropped-burst count and the script start delay with and without the other function running.</p>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section class="chapter" id="other">
+    <div class="eyebrow">09</div>
+    <h2>Other concerns</h2>
+    <div class="table-wrap wide" style="margin-left:auto;margin-right:auto"><table>
+      <thead><tr><th>Concern</th><th>Why it matters</th><th>What the PoC does</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Unknown future triggers</td><td>The team expects more trigger kinds but does not know which.</td><td><code>trigger.type</code> is open for new values; unknown ones are refused, not ignored.</td></tr>
+        <tr><td class="pick">Uploaded scripts run code on the Node</td><td>Anyone with the Node's token can run any code on it.</td><td>Token on every route, scripts run as a normal user (not root), every script is kept with its session and its hash. Pairing will tighten this later.</td></tr>
+        <tr><td class="pick">Confirmation vs automatic runs</td><td>AC-ACT-01.2 says nothing runs without confirmation. AC-ACT-02.2 says a trigger fires on its own.</td><td>The analyst confirms once when arming. That confirmation covers the scheduled runs until Stop. It is recorded in every action message.</td></tr>
+        <tr><td class="pick">Clocks on two Pis</td><td>Action and response are timestamped by different clocks.</td><td>NTP on both; the marker wire if exact alignment is needed (§08).</td></tr>
+        <tr><td class="pick">A script that hangs or loops</td><td>A stuck script could keep driving the DUT.</td><td><code>timeout_s</code> per action; Stop kills every running script.</td></tr>
+        <tr><td class="pick">Hardware safety</td><td>Pi 5 GPIO is 3.3 V and not 5 V tolerant. Overvoltage destroys the RP1 chip and the Pi.</td><td>Every wire to the DUT goes through a 74LVC245 buffer with series resistors and a shared ground. Reset or power-cycle goes through a relay or MOSFET. The only safe bare-wire test is a loopback jumper between the Pi's own header pins.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 10 -->
+  <section class="chapter" id="decisions">
+    <div class="eyebrow">10</div>
+    <h2>Decisions so far</h2>
+    <div class="table-wrap wide" style="margin-left:auto;margin-right:auto"><table>
+      <thead><tr><th>Topic</th><th>Decision</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">Who sends the config</td><td>Core, as one JSON per arm, like the capture config</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">What an action is</td><td>A script the Node runs</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Where scripts come from</td><td>Core uploads them inside the config</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Plain scripts or SDK</td><td>Plain scripts in the PoC; SDK later, on the same contract</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Action types in the PoC</td><td>Manual and scheduled</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Confirmation</td><td>Once, when arming</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Pins</td><td>Given in each action's args</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Nodes in the PoC</td><td>Two: one Capture, one Actions, same agent</td><td><span class="tag yes">Decided</span></td></tr>
+        <tr><td class="pick">Trigger-based actions</td><td>How to handle the delay; which option in §07</td><td><span class="tag open">Open</span></td></tr>
+        <tr><td class="pick">Which triggers come next</td><td>Not known yet</td><td><span class="tag open">Open</span></td></tr>
+        <tr><td class="pick">One Node with both functions</td><td>After the PoC, decided by the load test in §08</td><td><span class="tag open">Open</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 11 -->
+  <section class="chapter" id="questions">
+    <div class="eyebrow">11</div>
+    <h2>Questions for the TAs</h2>
+    <ol>
+      <li>How should the Node know that a certain trigger happened?</li>
+      <li>What kinds of triggers should we care about?</li>
+      <li>If we want a certain packet or message to start an action, how should we handle the decoding delay (§07)?</li>
+    </ol>
+  </section>
+
+  <!-- 12 -->
+  <section class="chapter" id="build">
+    <div class="eyebrow">12</div>
+    <h2>What the PoC builds</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Part</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Config models</td><td>The JSON in §05, checked field by field</td></tr>
+        <tr><td class="k">Config checks</td><td>Unique ids, script present, hash matches, schedule values valid, confirmation present</td></tr>
+        <tr><td class="k">Action runner</td><td>Saves scripts, runs them with args on stdin, runs schedules, kills a script after its time limit, records the four times</td></tr>
+        <tr><td class="k">Routes</td><td><code>actions/start</code>, <code>fire</code>, <code>stop</code>, <code>GET actions</code></td></tr>
+        <tr><td class="k">Messages</td><td>One per run to <code>actions.jsonl</code> and Fluent Bit</td></tr>
+        <tr><td class="k">Examples</td><td>The pulse script both ways (§04), and a minimal SDK so the SDK version runs</td></tr>
+        <tr><td class="k">Tests</td><td>Config checks, schedule timing with a fake clock, runner with a fake script, both examples with a fake GPIO library</td></tr>
+        <tr><td class="k">Core side</td><td>Actions tab, confirm dialog, actions on the timeline (Core team)</td></tr>
+      </tbody>
+    </table></div>
+    <p>It goes on its own feature branch, <code>feature/node/BR-ACT-01-actions-poc</code>, and decision D-38 records what the team agrees here.</p>
+  </section>
+
+  <footer>Wiresploit · Node team · proposal for discussion. Times and delays on this page are estimates until the PoC measures them.</footer>
+</main>

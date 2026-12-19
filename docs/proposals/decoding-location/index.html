@@ -1,0 +1,448 @@
+<meta charset="utf-8">
+<title>Where to decode bus traffic</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: a lab-manual proposal page. 56 px top bar, one reading column of
+ * about 70 characters, flow steps and diagrams run wider. Tokens come from
+ * brand/colors.css (design system §2); the dark values below mirror its
+ * .ws-dark block so the page follows the viewer's theme.
+ */
+:root {
+  /* Same values as brand/colors.css, repeated so the page renders without it. */
+  --ws-wire: #D3D6DA; --ws-signal: #D63A25;
+  --ws-lane-network: #2A78D6; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #6250D6; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #8A9099;
+  --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #FFFFFF;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 56px;
+  --read-w: 46rem;
+  --wide-w: 68rem;
+  --radius: 6px;
+  --card-radius: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-wire: #474C52; --ws-signal: #F2614C;
+    --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+    --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+    --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+    --ws-on-signal: #121416;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ws-wire: #474C52; --ws-signal: #F2614C;
+  --ws-lane-network: #3987E5; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #9085E9; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #A9AFB6;
+  --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+  --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #121416;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body {
+  margin: 0;
+  background: var(--ws-bg);
+  color: var(--ws-text);
+  font: 400 16px/24px var(--ws-font-text);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+
+/* top bar */
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 30; background: var(--ws-bg);
+}
+.topbar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20;
+  height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg);
+  border-bottom: 1px solid var(--ws-line);
+}
+.topbar img { height: 20px; width: auto; display: block; }
+.logo-dark { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-light { display: none !important; }
+  :root:not([data-theme="light"]) .logo-dark { display: block !important; }
+}
+:root[data-theme="dark"] .logo-light { display: none !important; }
+:root[data-theme="dark"] .logo-dark { display: block !important; }
+.crumb {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line);
+}
+
+main {
+  padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+main > .wide { max-width: var(--wide-w); }
+
+/* type */
+h1, h2, h3 { font-family: var(--ws-font-display); text-wrap: balance; color: var(--ws-text); }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow {
+  font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ws-text-muted);
+}
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code {
+  background: var(--ws-panel); border: 1px solid var(--ws-line);
+  border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere;
+}
+pre {
+  background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius);
+  padding: 12px 14px; overflow-x: auto; line-height: 20px; margin: 0 0 16px;
+}
+.muted { color: var(--ws-text-muted); }
+
+/* meta strip */
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 32px; }
+.meta div { display: flex; flex-direction: column; }
+.meta .v { font-size: 14px; line-height: 20px; }
+
+/* contents */
+.contents { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px 24px; margin-bottom: 8px; }
+.contents ol { margin: 8px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 14px; line-height: 22px; }
+.contents li { break-inside: avoid; }
+@media (max-width: 640px) { .contents ol { columns: 1; } }
+
+/* sections */
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+section.chapter > .wide { max-width: var(--wide-w); }
+
+/* tables */
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th {
+  text-align: left; font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted);
+  padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ws-line); vertical-align: bottom;
+}
+td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--ws-line); vertical-align: top; }
+tr:hover td { background: var(--ws-panel); }
+td.pick { font-weight: 600; }
+
+/* callouts */
+.note {
+  background: var(--ws-panel); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px;
+  font-size: 15px; line-height: 24px;
+}
+.note strong { font-weight: 600; }
+
+/* diagrams */
+.figure { overflow-x: auto; margin: 8px auto 24px; border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.figure svg { display: block; min-width: 720px; width: 100%; height: auto; }
+.figure figcaption, .cap { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 8px; }
+svg .box { fill: var(--ws-bg); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-new { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.25; stroke-dasharray: 5 4; }
+svg .group { fill: var(--ws-panel); stroke: none; }
+svg .t { fill: var(--ws-text); font: 600 14px var(--ws-font-text); }
+svg .ts { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-mono); }
+svg .tl { fill: var(--ws-text-muted); font: 500 12px var(--ws-font-text); }
+svg .ey { fill: var(--ws-text-muted); font: 500 11px var(--ws-font-mono); letter-spacing: .08em; }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .ln-strong { stroke: var(--ws-text); stroke-width: 2; fill: none; }
+svg .ln-dash { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg .pill { fill: var(--ws-bg); stroke: var(--ws-text-muted); stroke-width: 1; }
+svg .pill-bad { fill: var(--ws-bg); stroke: var(--ws-signal); stroke-width: 1.5; }
+svg .head { fill: var(--ws-text-muted); }
+svg .head-strong { fill: var(--ws-text); }
+
+/* flow steps */
+.phase { display: flex; align-items: baseline; gap: 12px; margin: 40px auto 16px; }
+.phase h3 { margin: 0; }
+.steps { display: flex; flex-direction: column; gap: 16px; }
+.step {
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px;
+  border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 24px;
+}
+@media (max-width: 860px) { .step { grid-template-columns: minmax(0, 1fr); } }
+.step-head { grid-column: 1 / -1; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.step-num { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; color: var(--ws-text-muted); min-width: 2.5em; }
+.step-head h4 { margin: 0; font: 700 18px/24px var(--ws-font-display); letter-spacing: -.01em; }
+.step-head .tag { margin-left: auto; }
+.step p { margin: 0 0 12px; font-size: 15px; line-height: 24px; }
+.step pre { font-size: 12px; line-height: 18px; margin: 0; }
+.wire-label { margin-bottom: 6px; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+  border: 1px solid var(--ws-line); border-radius: 6px; font: 500 12px/16px var(--ws-font-text);
+  color: var(--ws-text-muted); background: var(--ws-bg); white-space: nowrap;
+}
+
+/* mock Core screen */
+.screen { border: 1px solid var(--ws-line); border-radius: var(--card-radius); overflow: hidden; background: var(--ws-bg); min-width: 0; }
+.screen-bar {
+  height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  border-bottom: 1px solid var(--ws-line); font-size: 12px; color: var(--ws-text-muted);
+}
+.screen-bar img { height: 14px; width: auto; }
+.screen-bar .path { margin-left: auto; font-family: var(--ws-font-mono); font-size: 11px; }
+.screen-body { padding: 16px; font-size: 14px; line-height: 20px; }
+.screen-title { font: 700 15px/20px var(--ws-font-display); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.screen-title .aside { margin-left: auto; font: 500 12px/16px var(--ws-font-text); color: var(--ws-text-muted); }
+.n-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--ws-line); flex-wrap: wrap; }
+.n-row .who { flex: 1; min-width: 140px; }
+.n-row .name { font-weight: 600; }
+.n-row .sub { font-size: 12px; line-height: 16px; color: var(--ws-text-muted); }
+.mbtn {
+  height: 30px; padding: 0 12px; border-radius: 6px; font: 600 13px/28px var(--ws-font-text);
+  border: 1px solid var(--ws-line); color: var(--ws-text); background: transparent; white-space: nowrap;
+}
+.mbtn.primary { background: var(--ws-signal); border-color: var(--ws-signal); color: var(--ws-on-signal); }
+.mbtn.danger { color: var(--ws-signal); }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px;
+  background: var(--ws-panel); color: var(--ws-text-muted); font: 500 12px/16px var(--ws-font-text); white-space: nowrap;
+}
+.chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--ws-text-muted); display: inline-block; }
+.chip.on { color: var(--ws-text); }
+.chip.on i { background: var(--ws-text); }
+.chip.bad { color: var(--ws-signal); }
+.chip.bad i { background: var(--ws-signal); }
+.form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.f label { display: block; font-size: 12px; line-height: 16px; color: var(--ws-text-muted); margin-bottom: 4px; }
+.f .in {
+  height: 34px; border: 1px solid var(--ws-line); border-radius: 6px; padding: 0 10px;
+  display: flex; align-items: center; font-size: 14px; background: var(--ws-bg);
+}
+.f .in.mono { font-family: var(--ws-font-mono); letter-spacing: .12em; }
+.f .in.locked { background: var(--ws-panel); color: var(--ws-text-muted); }
+.screen-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; align-items: center; }
+.screen-foot .hint { margin-right: auto; font-size: 12px; color: var(--ws-text-muted); }
+.dialog-back { background: var(--ws-panel); padding: 16px; }
+.dialog { background: var(--ws-bg); border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; }
+.checks { list-style: none; padding: 0; margin: 0; font-size: 14px; line-height: 26px; }
+.checks li::before { content: "✓"; font-family: var(--ws-font-mono); margin-right: 8px; color: var(--ws-text); }
+.checks li.wait::before { content: "…"; color: var(--ws-text-muted); }
+
+/* mini timeline (design system §6) */
+.tl { margin-top: 12px; border: 1px solid var(--ws-line); border-radius: 6px; overflow: hidden; }
+.tl-ruler {
+  display: grid; grid-template-columns: 136px 1fr; height: 24px; border-bottom: 1px solid var(--ws-line);
+  font: 500 11px/24px var(--ws-font-mono); color: var(--ws-text-subtle);
+}
+.tl-ruler span:last-child { display: flex; justify-content: space-between; padding: 0 8px; }
+.tl-lane { display: grid; grid-template-columns: 136px 1fr; height: 32px; }
+.tl-label { display: flex; align-items: center; gap: 6px; padding-left: 8px; font-size: 13px; font-weight: 500; border-right: 1px solid var(--ws-line); }
+.tl-label i { width: 8px; height: 8px; background: var(--ws-lane-uart); display: inline-block; }
+.tl-label small { font: 500 11px var(--ws-font-mono); color: var(--ws-text-subtle); }
+.tl-track { position: relative; }
+.tl-track::before { content: ""; position: absolute; left: 0; right: 0; top: 15px; height: 2px; background: var(--ws-wire); }
+.tl-block { position: absolute; top: 7px; height: 18px; border-radius: 4px; background: var(--ws-lane-uart); box-shadow: 0 0 0 1px var(--ws-bg); }
+
+.term { font-size: 12px; line-height: 18px; }
+
+/* sticker */
+.sticker-row { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; margin-bottom: 16px; }
+.sticker {
+  border: 1.5px solid var(--ws-text); border-radius: 8px; padding: 12px 16px; min-width: 220px;
+  font-family: var(--ws-font-mono); font-size: 13px; line-height: 22px;
+}
+.sticker .brand { font: 800 14px/20px var(--ws-font-display); letter-spacing: -.01em; margin-bottom: 4px; }
+.sticker .k { color: var(--ws-text-muted); display: inline-block; width: 3.5em; }
+.sticker .code { font-size: 18px; letter-spacing: .14em; font-weight: 600; }
+.sticker-row ul { flex: 1; min-width: 240px; margin: 0; }
+
+/* build order */
+.build { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 860px) { .build { grid-template-columns: minmax(0, 1fr); } }
+.build > div { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 20px; }
+.build h4 { margin: 4px 0 8px; font: 700 16px/22px var(--ws-font-display); }
+.build ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 22px; }
+
+footer {
+  margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--ws-line);
+  font-size: 13px; line-height: 20px; color: var(--ws-text-muted);
+}
+@media (max-width: 640px) {
+  h1 { font-size: 32px; line-height: 36px; }
+  .step { padding: 16px; }
+  .form { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node · Proposal</span>
+</header>
+
+<main>
+  <div class="eyebrow">Proposal for discussion · not decided</div>
+  <h1>Where to decode bus traffic</h1>
+  <p class="lede">Decoding turns captured samples into bytes and frames (for example UART bytes). It can run on the Node, next to the capture, or on Core, the PC. This page compares the two on their technical merits, shows how decoding on the Node affects Capture and Actions, and proposes a benchmark to measure it.</p>
+
+  <div class="meta">
+    <div><span class="eyebrow">Area</span><span class="v">Node Capture, Core analysis</span></div>
+    <div><span class="eyebrow">Today</span><span class="v"><code>sr2es.py</code> decodes on the Node</span></div>
+    <div><span class="eyebrow">Date</span><span class="v mono">2026-12-02</span></div>
+  </div>
+
+  <nav class="contents" aria-label="Contents">
+    <span class="eyebrow">Contents</span>
+    <ol>
+      <li><a href="#compare">Node or Core: comparison</a></li>
+      <li><a href="#impact">Effect on the Pi</a></li>
+      <li><a href="#protect">Protections if decoding stays on the Node</a></li>
+      <li><a href="#bench">Benchmark: how we find out</a></li>
+      <li><a href="#proposal">Proposal and open questions</a></li>
+    </ol>
+  </nav>
+
+  <section class="chapter" id="compare">
+    <div class="eyebrow">01</div>
+    <h2>Node or Core: comparison</h2>
+    <p>Judged on merit only, not on what is already built. Network load is left out: Nodes and Core share a local Ethernet or Wi-Fi network. (On shared Wi-Fi, several Nodes streaming raw data all the time would compete: one busy bus at 2 MSa/s × 8 channels is 2 MB/s, about 16 Mbit/s.)</p>
+    <div class="table-wrap wide"><table>
+      <thead><tr><th>Criterion</th><th>Node decodes</th><th>Core decodes</th><th>Better</th></tr></thead>
+      <tbody>
+        <tr><td>Compute</td><td>Pi 5; Python sigrok slows at tens of MSa/s</td><td>PC, many times faster; heavier decoders possible</td><td class="pick">Core</td></tr>
+        <tr><td>Wrong or unknown settings (baud, protocol)</td><td>Events are wrong until someone re-runs on the Node</td><td>Re-decode any time from raw data; baud auto-detection possible</td><td class="pick">Core</td></tr>
+        <tr><td>Evidence</td><td>Raw data scattered across Nodes</td><td>One central copy of raw data and its decodes</td><td class="pick">Core</td></tr>
+        <tr><td>Cross-bus and cross-Node analysis</td><td>Each Node decodes alone</td><td>Core sees all buses and the network together</td><td class="pick">Core</td></tr>
+        <tr><td>Decoder versions</td><td>Every Node must match</td><td>One version, upgraded once</td><td class="pick">Core</td></tr>
+        <tr><td>Node design</td><td>Needs CPU, Python, sigrok, protocol settings</td><td>Thin sampler: capture, cut bursts, timestamp, send</td><td class="pick">Core</td></tr>
+        <tr><td>Effect on Capture and Actions</td><td>Shares SD card, CPU and heat with them (section 02)</td><td>None: the Pi only captures and acts</td><td class="pick">Core</td></tr>
+        <tr><td>Core down or restarting</td><td>Node keeps decoding and queues events</td><td>Node can only buffer raw data on disk</td><td class="pick">Node</td></tr>
+        <tr><td>Load with many Nodes</td><td>Spread across Nodes</td><td>All on one PC; needs a work queue at scale</td><td class="pick">Node</td></tr>
+        <tr><td>Delay to the timeline</td><td>Decode on the Pi</td><td>Decode on a faster PC</td><td>Even</td></tr>
+        <tr><td>Timestamps</td><td colspan="2">Set on the Node in both cases</td><td>Even</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note"><strong>Result.</strong> Core wins on what an analysis tool needs most: re-decodable evidence, correlation across buses and Nodes, one decoder version, more compute and simpler Nodes. It also fits Core's role: it "stores, correlates and analyses events". The Node wins only on working while Core is down and on spreading load across many Nodes.</div>
+  </section>
+
+  <section class="chapter" id="impact">
+    <div class="eyebrow">02</div>
+    <h2>Effect on the Pi if decoding stays on the Node</h2>
+    <h3>What is safe</h3>
+    <ul>
+      <li><strong>Sampling timing.</strong> The PIO state machine and DMA run in RP1 hardware. A busy CPU cannot shift or drop samples while the DMA ring has room.</li>
+      <li><strong>PIO-timed actions</strong>, for example a UART transmit or a pulse train run by a state machine. They are hardware-timed too.</li>
+    </ul>
+    <h3>What decoding can affect</h3>
+    <div class="table-wrap wide"><table>
+      <thead><tr><th>Risk</th><th>Why</th><th>Effect</th></tr></thead>
+      <tbody>
+        <tr><td class="pick">SD card contention (main risk)</td><td>The decoder reads <code>.sr</code> files while <code>pi5la</code> writes new bursts to the same card. SD cards stall under mixed reads and writes.</td><td><code>pi5la</code>'s loop blocks on a write, the DMA ring backs up, timestamps come out late, and at worst the ring overflows: capture stops, exit 2.</td></tr>
+        <tr><td>CPU</td><td>4 cores. <code>pi5la</code> uses part of one at 2 MSa/s; Python sigrok can fill a core on a large burst.</td><td>Usually fine; matters only if decoding takes several cores at once.</td></tr>
+        <tr><td>Heat</td><td>Sustained decoding heats the chip; without a cooler the Pi 5 lowers its clocks.</td><td>Everything slows down, including <code>pi5la</code>'s loop.</td></tr>
+        <tr><td>Memory</td><td>sigrok can load a large burst into RAM.</td><td>A very long burst could cause swapping, which stalls everything.</td></tr>
+        <tr><td>Software-timed actions</td><td>Actions driven from Python or Linux (reset line, relay, GPIO toggle) depend on the scheduler.</td><td>Millisecond jitter when the CPU is busy: fine for a reset, bad for precise timing.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">Already in place: decoding runs as a separate process (<code>sr2es</code>, started by <code>shipper.c</code>), never inside the capture loop, and only one decoder runs at a time. None of these effects has been measured yet; section 04 is how we measure them.</p>
+  </section>
+
+  <section class="chapter" id="protect">
+    <div class="eyebrow">03</div>
+    <h2>Protections if decoding stays on the Node</h2>
+    <ol>
+      <li><strong>Lowest priority for the decoder:</strong> <code>nice -n 19</code> for CPU and <code>ionice -c3</code> so its disk reads wait for <code>pi5la</code>.</li>
+      <li><strong>Separate cores:</strong> <code>pi5la</code> and Actions on one core, the decoder on the others (<code>taskset</code>).</li>
+      <li><strong>Real-time scheduling for <code>pi5la</code></strong> (<code>SCHED_FIFO</code>), so the decoder can never delay its loop.</li>
+      <li><strong>A writer thread in <code>pi5la</code></strong>, so an SD stall cannot block reading the DMA ring.</li>
+      <li><strong>The official active cooler</strong> on every Node.</li>
+      <li><strong>Timing-critical actions through PIO</strong>, not through Linux.</li>
+    </ol>
+  </section>
+
+  <section class="chapter" id="bench">
+    <div class="eyebrow">04</div>
+    <h2>Benchmark: how we find out</h2>
+    <p>One afternoon on a Pi answers the question with numbers instead of opinions: does decoding on the Node make Capture lose data or report late timestamps?</p>
+    <div class="note"><strong>Hardware safety.</strong> Use a loopback jumper between Pi header pins only: GPIO 14 (pin 8, UART TX) to GPIO 2 (pin 3, channel 0). Pi 5 GPIO is 3.3 V and not 5 V tolerant; overvoltage destroys the RP1 and the Pi. Any external target needs a 74LVC245 buffer, series resistors and a shared ground.</div>
+
+    <h3>Setup</h3>
+    <pre>sudo dtoverlay uart0                       # GPIO 14 = UART TX, /dev/ttyAMA0
+stty -F /dev/ttyAMA0 115200 raw -echo
+pi5la --rate 2M --monitor /tmp/bench &amp;     # capture under test
+
+# Reference traffic: one message per second, each send time logged
+while sleep 1; do date +%s.%N &gt;&gt; sent.log; printf 'msg\r\n' &gt; /dev/ttyAMA0; done</pre>
+    <p>Each message becomes one burst. Its <code>first_edge_time_ns</code> in <code>index.json</code> minus the logged send time is the timestamp lateness for that message.</p>
+
+    <h3>Load generators</h3>
+    <pre># Decoding load: decode a large stored capture again and again
+while true; do sr2es.py big.sr --baud 115200 &gt; /dev/null; done
+
+# Disk load: write to the same SD card
+while true; do dd if=/dev/zero of=/tmp/load bs=1M count=500 conv=fsync; done</pre>
+
+    <h3>Runs</h3>
+    <div class="table-wrap wide"><table>
+      <thead><tr><th>Run</th><th>Decoding</th><th>Disk load</th><th>Priority settings</th><th>Answers</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">A</td><td>Off</td><td>Off</td><td>Default</td><td>Baseline lateness and CPU</td></tr>
+        <tr><td class="mono">B</td><td>Continuous</td><td>Off</td><td>Default</td><td>Does decoding alone hurt Capture?</td></tr>
+        <tr><td class="mono">C</td><td>Continuous</td><td>On</td><td>Default</td><td>Worst case: decode and SD writes together</td></tr>
+        <tr><td class="mono">D</td><td>Continuous</td><td>On</td><td><code>nice</code>, <code>ionice</code>, <code>taskset</code></td><td>Do the protections fix run C?</td></tr>
+        <tr><td class="mono">E</td><td>Continuous</td><td>Off</td><td>Default, no cooler, 30 min</td><td>Does heat throttle the Pi?</td></tr>
+      </tbody>
+    </table></div>
+    <p>Repeat runs A–D with <code>--dma-buf 262144</code> and with the default 4 MiB, because the buffer size sets how much stall the ring can absorb.</p>
+
+    <h3>What to record</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Measure</th><th>How</th><th>Pass</th></tr></thead>
+      <tbody>
+        <tr><td>Lost samples</td><td><code>pi5la</code> exit status and messages (RXSTALL, ring overflow)</td><td>Exit 0, no overflow</td></tr>
+        <tr><td>Timestamp lateness</td><td><code>first_edge_time_ns</code> − send time, per message</td><td>Spread no wider than run A</td></tr>
+        <tr><td>CPU use</td><td><code>pidstat -u 1</code> for <code>pi5la</code> and the decoder</td><td>For the record</td></tr>
+        <tr><td>SD activity</td><td><code>iostat -x 1</code></td><td>For the record</td></tr>
+        <tr><td>Temperature, throttling</td><td><code>vcgencmd measure_temp</code>, <code>vcgencmd get_throttled</code></td><td><code>throttled=0x0</code></td></tr>
+      </tbody>
+    </table></div>
+    <div class="note"><strong>How to read the result.</strong> If run C fails and run D passes, decoding can stay on the Node with the protections. If run D also fails, decoding on the Node puts Capture at risk, which is another reason to move it to Core.</div>
+  </section>
+
+  <section class="chapter" id="proposal">
+    <div class="eyebrow">05</div>
+    <h2>Proposal and open questions</h2>
+    <ul>
+      <li><strong>Core becomes the decoder of record.</strong> The Node captures, cuts bursts, timestamps them and sends the raw burst files.</li>
+      <li><strong>The Node may still do a quick, optional decode</strong> for its local preview page, at lowest priority.</li>
+      <li><strong>Run the benchmark first</strong>, so the decision rests on measurements.</li>
+    </ul>
+    <h3>Open questions</h3>
+    <ul>
+      <li>Does the Core team agree to own decoding, and how should raw burst files reach Core: upload per burst, or Core fetching on request?</li>
+      <li>How long does Core keep raw files, and how long does the Node keep its own copy?</li>
+      <li>The terminology table says a protocol plug-in is a Node-side decoder. Moving decoding changes that, so it needs an entry in <code>decisions.md</code>.</li>
+    </ul>
+  </section>
+
+  <footer>
+    Proposal from the Node team, for discussion. Nothing here is decided. Once agreed, it becomes an entry in <code>docs/03_Documentation/Node/decisions.md</code> and the update rule applies to <code>node/AGENTS.md</code>.
+  </footer>
+</main>

@@ -1,0 +1,83 @@
+services:
+  frontend:
+    build:
+      context: .
+      target: frontend
+    depends_on:
+      live-timeline-backend:
+        condition: service_healthy
+    ports:
+      - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+  live-timeline-backend:
+    build:
+      context: .
+      target: backend
+    # Use the Compose network for UI, event-pipeline and Elasticsearch traffic.
+    # Publish Core's API so Nodes configured with CORE_URL can report in.
+    ports:
+      - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_API_PORT:-8000}:8000"
+    env_file:
+      - path: ./core/backend/.env
+        required: false
+    environment:
+      # Use the stack's private Elasticsearch even if .env names a shared one.
+      ES_URL: http://elasticsearch:9200
+      ES_API_KEY: ""
+      ES_API: ""
+      ES_USER: ""
+      ES_PASS: ""
+      # backend/.env may name a local folder for the uvicorn run (.dev-data).
+      WIRESPLOIT_DATA_DIR: /data
+      WIRESPLOIT_MDNS: off
+      WIRESPLOIT_API_PORT: ${WIRESPLOIT_API_PORT:-8000}
+    volumes:
+      - core-data:/data
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/live/stats', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  fluent-bit:
+    build:
+      context: .
+      target: fluent-bit
+    depends_on:
+      live-timeline-backend:
+        condition: service_healthy
+    ports:
+      - "${WIRESPLOIT_BIND_ADDRESS:-0.0.0.0}:${WIRESPLOIT_INGEST_PORT:-9880}:9880"
+    restart: unless-stopped
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      node.store.allow_mmap: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    # Loopback only: the Backend (host network) reaches it here, the LAN does not.
+    ports:
+      - "127.0.0.1:${WIRESPLOIT_ES_PORT:-9200}:9200"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=3s"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      # Elasticsearch can take several minutes to boot on a busy laptop. Checks
+      # that fail in this window do not count, so the Backend and the frontend
+      # wait for it instead of giving up after 2 minutes.
+      start_period: 5m
+    restart: unless-stopped
+
+volumes:
+  core-data:
+  elasticsearch-data:

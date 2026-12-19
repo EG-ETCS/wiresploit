@@ -1,0 +1,115 @@
+/** State for the nodes returned by the Core API. */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  forgetNode as requestForget, identifyNode as requestIdentify, pairNode as requestPair,
+  readNodes, readUnpairedNodes, rescanNodes, writeNodeConfig, writeNodeRoles,
+} from '../api.js'
+import { toUiNode, unpairedNode } from '../lib/nodeList.js'
+import { decoderCatalog, toApiCapture } from '../lib/captureConfig.js'
+
+function toUiNodes(apiNodes) {
+  return apiNodes.map(toUiNode)
+}
+
+function toApiConfig(config, capabilities) {
+  return {
+    name: config.name,
+    description: config.description,
+    color: config.color,
+    setup: {
+      node_name: config.name,
+      max_capture_size_bytes: Math.round(config.maxCaptureMb * 1024 * 1024),
+      dma_buffer_size_bytes: Math.round(config.dmaBufferKb * 1024),
+      dma_periods: config.dmaPeriods,
+    },
+    capture: toApiCapture(config.capture, decoderCatalog(capabilities)),
+  }
+}
+
+export function useNodes() {
+  const [pairedNodes, setPairedNodes] = useState([])
+  const [unpaired, setUnpaired] = useState([])
+  const [isScanning, setIsScanning] = useState(true)
+  const [error, setError] = useState(null)
+  // Paired Nodes first, then the Nodes that only announce themselves.
+  const nodes = useMemo(() => {
+    const pairedIds = new Set(pairedNodes.map((node) => node.id))
+    return [...pairedNodes, ...unpaired.filter((node) => !pairedIds.has(node.id))]
+  }, [pairedNodes, unpaired])
+  const nodesRef = useRef(pairedNodes)
+  nodesRef.current = pairedNodes
+
+  const loadNodes = useCallback(async (scan = false, quiet = false) => {
+    if (!quiet) setIsScanning(true)
+    setError(null)
+    try {
+      const apiNodes = scan ? await rescanNodes() : await readNodes()
+      setPairedNodes(toUiNodes(apiNodes))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (!quiet) setIsScanning(false)
+    }
+  }, [])
+
+  // A failed poll keeps the last list: the paired list already reports Core errors.
+  const loadUnpaired = useCallback(async () => {
+    try {
+      setUnpaired((await readUnpairedNodes()).map(unpairedNode))
+    } catch {
+      // Shown again on the next poll.
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadNodes()
+    void loadUnpaired()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadNodes(false, true)
+    }, 3000)
+    const unpairedTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadUnpaired()
+    }, 5000)
+    return () => {
+      window.clearInterval(timer)
+      window.clearInterval(unpairedTimer)
+    }
+  }, [loadNodes, loadUnpaired])
+
+  const refresh = useCallback(() => Promise.all([loadNodes(false, true), loadUnpaired()]), [loadNodes, loadUnpaired])
+
+  /** Pair with the sticker code; throws an Error with `status` when Core refuses. */
+  const pairNode = useCallback(async (nodeId, code) => {
+    await requestPair(nodeId, code)
+    await refresh()
+  }, [refresh])
+
+  const identifyNode = useCallback((nodeId) => requestIdentify(nodeId), [])
+
+  const forgetNode = useCallback(async (nodeId) => {
+    const result = await requestForget(nodeId)
+    await refresh()
+    return result
+  }, [refresh])
+
+  const rescan = useCallback(() => { void loadNodes(true) }, [loadNodes])
+
+  const saveNode = useCallback(async (nodeId, { role, config }) => {
+    const capabilities = nodesRef.current.find((node) => node.id === nodeId)?.capabilities
+    const response = await writeNodeConfig(nodeId, toApiConfig(config, capabilities))
+    if (!response.delivery?.ok) {
+      throw new Error(response.delivery?.error || 'The Core did not save the configuration.')
+    }
+    const rolesResponse = await writeNodeRoles([
+      { node_id: nodeId, role, description: config.description },
+    ])
+    const saved = rolesResponse.nodes?.[0]
+    if (!saved) throw new Error('The Core did not return the saved Node.')
+    const index = Math.max(0, nodesRef.current.findIndex((node) => node.id === nodeId))
+    const updated = toUiNode(saved, index)
+    setPairedNodes((previous) => previous.map((node) => node.id === nodeId ? updated : node))
+    return updated
+  }, [])
+
+  return { nodes, isScanning, error, rescan, saveNode, pairNode, identifyNode, forgetNode }
+}

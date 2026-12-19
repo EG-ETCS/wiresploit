@@ -90,6 +90,9 @@ Python tests:
 | `test_web_args` | `node/capture/tools/web_ui/tests/test_args.py` |
 | `test_sr2es` | `node/exporter/tests/test_sr2es.py` |
 | `test_node_config` | `node/lib/tests/test_node_config.py` |
+| `test_agent_state` | `node/agent/tests/test_agent_state.py` |
+| `test_status_reporter` | `node/agent/tests/test_status_reporter.py` |
+| `test_agent_api` | `node/agent/tests/test_agent_api.py` |
 
 What the Python tests check about event identity:
 
@@ -107,6 +110,25 @@ What the Python tests check about event identity:
   one gets one in `psf`.
 - `test_node_config`: `DUT_ID` defaults to empty and is read from `node.conf`,
   then the environment.
+
+What the Node agent tests check (D-33). They run a fake pi5la
+(`node/agent/tests/fake_pi5la.py`) and a fake Core (`node/agent/fake_core.py`),
+so no Pi and no Core are needed:
+
+- `test_agent_state`: every order against the real `capture_command()`:
+  create, start, stop and close give the right state and can be repeated with
+  the same answer; a second session, another config while running, or a
+  closed session ID is `409 wrong_state`; an unknown session is `404`; a
+  refused value is `400 invalid_config`; pi5la failing at start is
+  `500 start_failed` with its last log line; pi5la exiting by itself is
+  reported; a pi5la that ignores SIGINT is killed after the grace period;
+  `session.json` and `capture.json` are written as described.
+- `test_status_reporter`: the status PUT's URL, token, body and `reason`
+  (`start`, `change`, `heartbeat`), retry until Core answers, and stopping on
+  `401`.
+- `test_agent_api`: the routes, the token check, `GET /node` with and without
+  the token, the one error format with `field` for a bad body, and the
+  OpenAPI paths. Skipped without FastAPI and httpx.
 
 ### Run
 
@@ -192,6 +214,15 @@ test, in either direction, fails one of the two cases.
 the reason `sigrok-cli not found on PATH`, and CTest reports the test as
 skipped, not passed. The dev container has `sigrok-cli`. `test_decode_raw` runs
 no decoder, so it always runs.
+
+`exporter/tests/test_sr2es_plan.py` checks decoding from a capture plan
+(D-35). Its unit tests replay annotation lines recorded from sigrok-cli 0.7.2.
+Its `TestRealSigrok` cases draw bursts with `exporter/tests/srgen.py` (UART
+with parity and 2 stop bits, SPI with and without chip select, I2C writes and
+reads) and decode them with the real sigrok-cli; they are skipped when none is
+found. `SIGROK_CLI` names one that is not on `PATH`, for example a wrapper
+around a container, and `SR2ES_TEST_TMP` puts the bursts in a folder that
+container can see.
 
 No test requires a Fluent Bit or Elasticsearch service. `test_decode.py` runs
 `sr2es` with an empty `--fluent-bit-url`, so it writes event NDJSON without

@@ -1,0 +1,1222 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Actions in Core: screens and messages</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<style>
+/*
+ * Layout: same proposal frame as docs/proposals/node-actions/. The mockup in
+ * §02 is a wide, working model of Core's Actions view. Tokens come from
+ * brand/colors.css (design system §2), repeated here so the page renders
+ * without it.
+ */
+:root {
+  --ws-wire: #D3D6DA; --ws-signal: #D63A25; --ws-signal-hover: #BC321F;
+  --ws-lane-network: #2A78D6; --ws-lane-uart: #C98500; --ws-lane-spi: #199E70;
+  --ws-lane-i2c: #6250D6; --ws-lane-wireless: #D55181; --ws-lane-snapshot: #8A9099;
+  --ws-bg: #FFFFFF; --ws-panel: #F3F4F5; --ws-line: #E3E5E8;
+  --ws-text: #121416; --ws-text-muted: #5F6670; --ws-text-subtle: #8A9099;
+  --ws-on-signal: #FFFFFF;
+  --ws-font-display: 'WS Inter Tight', 'Inter Tight', Inter, system-ui, sans-serif;
+  --ws-font-text: 'WS Inter', Inter, system-ui, sans-serif;
+  --ws-font-mono: 'WS JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 56px; --read-w: 46rem; --wide-w: 90rem;
+  --radius: 6px; --card-radius: 10px;
+  --shadow-pop: 0 8px 24px -8px rgba(18, 20, 22, .25), 0 1px 2px rgba(18, 20, 22, .06);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-wire: #474C52; --ws-signal: #F2614C; --ws-signal-hover: #F47766;
+    --ws-lane-network: #3987E5; --ws-lane-i2c: #9085E9; --ws-lane-snapshot: #A9AFB6;
+    --ws-bg: #121416; --ws-panel: #1A1D20; --ws-line: #2A2E33;
+    --ws-text: #F3F4F5; --ws-text-muted: #A9AFB6; --ws-on-signal: #121416;
+    color-scheme: dark;
+  }
+  :root:not([data-theme="light"]) .logo-light { display: none !important; }
+  :root:not([data-theme="light"]) .logo-dark { display: block !important; }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body { margin: 0; background: var(--ws-bg); color: var(--ws-text); font: 400 16px/24px var(--ws-font-text); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--ws-bg); }
+
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; height: var(--topbar-h); display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg); border-bottom: 1px solid var(--ws-line); }
+.topbar img { height: 20px; width: auto; display: block; }
+.logo-dark { display: none !important; }
+.crumb { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line); }
+
+main { padding-block: 40px 96px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+main > *, section.chapter > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+main > section.chapter { max-width: none; }
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter > .wide { max-width: var(--wide-w); }
+
+h1, h2, h3 { font-family: var(--ws-font-display); text-wrap: balance; }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); }
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code { background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+.muted { color: var(--ws-text-muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 32px; }
+.meta div { display: flex; flex-direction: column; }
+.meta .v { font-size: 14px; line-height: 20px; }
+.note { background: var(--ws-panel); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px; font-size: 15px; line-height: 24px; }
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th { text-align: left; font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted); padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ws-line); vertical-align: bottom; }
+td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--ws-line); vertical-align: top; }
+td.k { font-weight: 600; white-space: nowrap; }
+footer { margin-top: 64px; font-size: 13px; color: var(--ws-text-muted); }
+
+/* Flow strip, §01 */
+.flow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 8px auto 16px; max-width: var(--wide-w) !important; }
+.flow li { list-style: none; margin: 0; border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 12px 14px; font-size: 14px; line-height: 20px; }
+.flow li b { display: block; font-family: var(--ws-font-display); font-size: 16px; margin: 2px 0 4px; }
+.flow li .mono { font-size: 11px; color: var(--ws-text-muted); }
+.flow { padding: 0; }
+@media (max-width: 1024px) { .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .flow { grid-template-columns: minmax(0, 1fr); } }
+
+/* ===== Mockup: Core web application ===== */
+.try { font-size: 14px; line-height: 20px; color: var(--ws-text-muted); margin-bottom: 12px; }
+.app { container-type: inline-size; border: 1px solid var(--ws-line); border-radius: var(--card-radius); overflow: hidden; font: 400 14px/20px var(--ws-font-text); background: var(--ws-bg); }
+.app-top { height: 48px; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--ws-line); }
+.app-top img { height: 16px; }
+.views { display: flex; gap: 4px; height: 100%; }
+.views span { display: flex; align-items: center; padding: 0 10px; font-weight: 500; color: var(--ws-text-muted); border-bottom: 2px solid transparent; }
+.views span.on { color: var(--ws-text); border-bottom-color: var(--ws-text); }
+.app-top .sp { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: var(--ws-panel); color: var(--ws-text-muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ws-text-subtle); }
+.chip.active { background: transparent; border: 1px solid var(--ws-signal); color: var(--ws-text); }
+.chip.active .dot { background: var(--ws-signal); }
+.chip.mono { font-family: var(--ws-font-mono); }
+
+.app-body { display: grid; grid-template-columns: 240px minmax(0, 1fr) 400px; min-height: 560px; }
+.col { min-width: 0; }
+.col + .col { border-left: 1px solid var(--ws-line); }
+.col-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--ws-line); min-height: 48px; }
+.col-head .eyebrow { flex: 1; }
+@container (max-width: 1180px) { .app-body { grid-template-columns: 220px minmax(0, 1fr); } .col-wire { grid-column: 1 / -1; border-left: 0 !important; border-top: 1px solid var(--ws-line); } }
+@container (max-width: 760px) { .app-body { grid-template-columns: minmax(0, 1fr); } .col + .col { border-left: 0; border-top: 1px solid var(--ws-line); } .views span:not(.on) { display: none; } }
+
+/* Left column: Nodes and actions */
+.nodes { padding: 8px; border-bottom: 1px solid var(--ws-line); }
+.node { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 8px; border-radius: var(--radius); }
+.node.sel { background: var(--ws-panel); }
+.node .n { font-weight: 600; }
+.node .r { font-size: 12px; color: var(--ws-text-muted); grid-column: 1; }
+.node .st { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.alist { list-style: none; margin: 0; padding: 8px; }
+.alist li { margin: 0; }
+.aitem { width: 100%; text-align: left; display: block; border: 1px solid transparent; background: none; color: inherit; font: inherit; padding: 8px 10px; border-radius: var(--radius); cursor: pointer; }
+.aitem:hover { background: var(--ws-panel); }
+.aitem.sel { border-color: var(--ws-text); }
+.aitem .t { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aitem .s { font-size: 12px; color: var(--ws-text-muted); display: block; }
+.aitem .s.bad { color: var(--ws-signal); }
+.aitem-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.add { margin: 0 8px 12px; }
+
+/* Buttons and inputs, design system §5 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 16px; border-radius: 6px; font: 600 14px/20px var(--ws-font-text); border: 1px solid var(--ws-line); background: transparent; color: var(--ws-text); cursor: pointer; white-space: nowrap; transition: background .15s ease-out; }
+.btn:hover:not(:disabled) { background: var(--ws-panel); }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 13px; }
+.btn.ghost { border-color: transparent; color: var(--ws-text-muted); font-weight: 500; }
+.btn.ghost:hover:not(:disabled) { color: var(--ws-text); background: transparent; }
+.btn.primary { background: var(--ws-signal); border-color: var(--ws-signal); color: var(--ws-on-signal); }
+.btn.primary:hover:not(:disabled) { background: var(--ws-signal-hover); border-color: var(--ws-signal-hover); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label, .field .lb { font-size: 13px; font-weight: 500; }
+.field .hint { font-size: 12px; line-height: 16px; color: var(--ws-text-muted); }
+.field .err { font-size: 12px; line-height: 16px; color: var(--ws-signal); min-height: 0; }
+.field .err:empty { display: none; }
+.in { height: 36px; border: 1px solid var(--ws-line); border-radius: 6px; background: var(--ws-bg); color: var(--ws-text); padding: 0 10px; font: 400 14px/20px var(--ws-font-text); width: 100%; min-width: 0; }
+.in.mono { font-family: var(--ws-font-mono); font-size: 13px; }
+.in:focus { outline: none; border-color: var(--ws-text); }
+.in.bad { border-color: var(--ws-signal); }
+.in:disabled { background: var(--ws-panel); color: var(--ws-text-muted); }
+.unit { position: relative; }
+.unit .in { padding-right: 36px; }
+.unit span { position: absolute; right: 10px; top: 8px; font-size: 13px; color: var(--ws-text-muted); pointer-events: none; }
+.seg { display: inline-flex; border: 1px solid var(--ws-line); border-radius: 6px; overflow: hidden; }
+.seg button { height: 34px; border: 0; background: none; color: var(--ws-text-muted); font: 500 13px var(--ws-font-text); padding: 0 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--ws-line); }
+.seg button[aria-pressed="true"] { background: var(--ws-panel); color: var(--ws-text); font-weight: 600; }
+.seg button:disabled { cursor: not-allowed; opacity: .4; }
+
+/* Middle column: editor */
+.editor { padding: 16px 24px 24px; display: flex; flex-direction: column; gap: 16px; }
+.editor h3 { margin: 0; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+@media (max-width: 640px) { .grid2, .grid3 { grid-template-columns: minmax(0, 1fr); } }
+.box { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.box > .eyebrow { margin-bottom: -4px; }
+.script-desc { font-size: 13px; color: var(--ws-text-muted); }
+.lockbar { background: var(--ws-panel); border-radius: var(--radius); padding: 8px 12px; font-size: 13px; color: var(--ws-text-muted); }
+.armbar { display: flex; align-items: center; gap: 12px; padding: 12px 24px; border-top: 1px solid var(--ws-line); flex-wrap: wrap; }
+.armbar .sum { flex: 1; font-size: 13px; color: var(--ws-text-muted); min-width: 200px; }
+.armbar .sum b { color: var(--ws-text); font-weight: 600; }
+.armed-view { padding: 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+.acard { border: 1px solid var(--ws-line); border-radius: var(--card-radius); padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; }
+.acard .t { font-weight: 600; }
+.acard .d { font-size: 13px; color: var(--ws-text-muted); grid-column: 1; }
+.acard .x { grid-row: 1 / span 2; grid-column: 2; display: flex; align-items: center; gap: 8px; }
+.bar { height: 2px; background: var(--ws-line); border-radius: 2px; grid-column: 1 / -1; margin-top: 6px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--ws-text); width: 0; }
+
+/* Right column: wire inspector */
+.col-wire { display: flex; flex-direction: column; min-height: 0; }
+.tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--ws-line); }
+.tabs button { height: 40px; border: 0; background: none; color: var(--ws-text-muted); font: 500 13px var(--ws-font-text); padding: 0 8px; border-bottom: 2px solid transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.tabs button[aria-selected="true"] { color: var(--ws-text); border-bottom-color: var(--ws-text); }
+.tabs .n { font: 500 11px var(--ws-font-mono); background: var(--ws-panel); border-radius: 999px; padding: 0 6px; }
+.wire-list { flex: 1; overflow: auto; max-height: 560px; }
+.wire-empty { padding: 16px; font-size: 13px; color: var(--ws-text-muted); }
+.msg { border-bottom: 1px solid var(--ws-line); }
+.msg > button { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: baseline; text-align: left; background: none; border: 0; color: inherit; padding: 10px 14px; cursor: pointer; font: inherit; }
+.msg > button:hover { background: var(--ws-panel); }
+.msg .m { font: 600 11px var(--ws-font-mono); }
+.msg .p { font: 500 12px var(--ws-font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg .c { font: 500 11px var(--ws-font-mono); color: var(--ws-text-muted); white-space: nowrap; }
+.msg .sub { grid-column: 2 / -1; font-size: 12px; color: var(--ws-text-muted); line-height: 16px; }
+.msg .preview { font: 500 10px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; border: 1px dashed var(--ws-text-subtle); color: var(--ws-text-muted); border-radius: 4px; padding: 0 4px; }
+.msg .body { padding: 0 14px 12px; }
+.msg .body .eyebrow { display: block; margin: 4px 0; }
+.msg pre { margin: 0 0 8px; background: var(--ws-panel); border-radius: var(--radius); padding: 10px 12px; font: 500 11.5px/17px var(--ws-font-mono); overflow-x: auto; white-space: pre; }
+pre .k { color: var(--ws-text-muted); }
+.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: var(--ws-panel); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .flash { animation: none; } .btn { transition: none; } }
+
+/* Bottom: timeline and runs */
+.app-bottom { border-top: 1px solid var(--ws-line); }
+.tl-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--ws-line); flex-wrap: wrap; }
+.tl-head .eyebrow { flex: 1; }
+.tl-key { display: flex; gap: 16px; font-size: 12px; color: var(--ws-text-muted); flex-wrap: wrap; }
+.tl-key i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.tl-key i.inj { background: transparent; border: 1.5px solid var(--ws-signal); width: 10px; height: 10px; }
+.tl-wrap { overflow-x: auto; }
+#tl { display: block; width: 100%; min-width: 720px; height: auto; }
+#tl .lbl { fill: var(--ws-text); font: 500 13px var(--ws-font-text); }
+#tl .lbl2 { fill: var(--ws-text-subtle); font: 500 11px var(--ws-font-mono); }
+#tl .rul { fill: var(--ws-text-subtle); font: 500 11px var(--ws-font-mono); }
+#tl .tick { stroke: var(--ws-line); }
+#tl .wire { stroke: var(--ws-wire); stroke-width: 2; }
+#tl .uart { fill: var(--ws-lane-uart); }
+#tl .gpio { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+#tl .inj { fill: none; stroke: var(--ws-signal); stroke-width: 1.5; }
+#tl .sq { fill: var(--ws-lane-uart); }
+#tl .now { stroke: var(--ws-text); stroke-width: 1; }
+.runs { padding: 0 16px 16px; }
+.runs table { font-size: 13px; }
+.runs td, .runs th { padding-top: 7px; padding-bottom: 7px; white-space: nowrap; }
+.runs td.mono { font-size: 12px; }
+.runs td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.runs .ok::before, .runs .bad::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; background: var(--ws-text-muted); transform: translateY(-1px); }
+.runs .bad::before { background: var(--ws-signal); }
+.runs-empty { padding: 12px 0 4px; font-size: 13px; color: var(--ws-text-muted); }
+
+/* Confirm dialog */
+.scrim { position: fixed; inset: 0; background: rgba(18, 20, 22, .4); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+.scrim.open { display: flex; }
+.dialog { background: var(--ws-bg); border-radius: var(--card-radius); box-shadow: var(--shadow-pop); width: 560px; max-width: 100%; max-height: calc(100vh - 32px); overflow: auto; font: 400 14px/20px var(--ws-font-text); }
+.dialog .dh { padding: 20px 24px 8px; }
+.dialog h3 { margin: 4px 0 0; font-size: 20px; line-height: 26px; }
+.dialog .db { padding: 8px 24px 16px; display: flex; flex-direction: column; gap: 12px; }
+.dialog .df { padding: 16px 24px; border-top: 1px solid var(--ws-line); display: flex; justify-content: flex-end; gap: 8px; }
+.dialog table { font-size: 13px; }
+.dialog td, .dialog th { padding-top: 6px; padding-bottom: 6px; }
+.dialog td.mono { white-space: nowrap; }
+.hw { border-left: 2px solid var(--ws-text); padding: 2px 0 2px 12px; font-size: 13px; color: var(--ws-text-muted); }
+.hw b { color: var(--ws-text); }
+.toast { position: fixed; left: 16px; bottom: 16px; background: var(--ws-text); color: var(--ws-bg); padding: 10px 14px; border-radius: var(--radius); font-size: 13px; z-index: 60; display: none; max-width: 420px; }
+.toast.on { display: block; }
+.in.code { height: auto; min-height: 220px; padding: 8px 10px; font: 500 12px/18px var(--ws-font-mono); resize: vertical; white-space: pre; tab-size: 4; }
+.in.json { min-height: 96px; }
+.ro { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.ro .v { font: 500 12px/18px var(--ws-font-mono); overflow-wrap: anywhere; }
+.warn { font-size: 12px; line-height: 16px; color: var(--ws-text); border-left: 2px solid var(--ws-signal); padding: 2px 0 2px 10px; }
+.warn:empty { display: none; }
+.later { border: 1px dashed var(--ws-text-subtle); border-radius: var(--card-radius); padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.later .eyebrow { display: flex; gap: 8px; }
+.contract { margin: 0; padding-left: 18px; font-size: 13px; line-height: 20px; color: var(--ws-text-muted); }
+.contract li + li { margin-top: 2px; }
+.contract code { font-size: 12px; }
+.runs tr.click { cursor: pointer; }
+.runs tr.click:hover td { background: var(--ws-panel); }
+.runs tr.detail td { background: var(--ws-panel); white-space: normal; }
+.runs tr.detail pre { margin: 4px 0 8px; font: 500 11.5px/17px var(--ws-font-mono); background: var(--ws-bg); border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 8px 10px; overflow-x: auto; white-space: pre; }
+.runs tr.detail .eyebrow { display: block; margin-top: 4px; }
+.detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px; }
+@media (max-width: 1024px) { .detail-grid { grid-template-columns: minmax(0, 1fr); } }
+</style>
+
+<header class="topbar">
+  <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Core · Actions UI · Proposal</span>
+</header>
+
+<main>
+  <div class="eyebrow">Proposal for discussion · version 1</div>
+  <h1>Actions in Core: the screens and the messages</h1>
+  <p class="lede">How the analyst builds actions in Core, confirms them once, and sends them to an Action Node. The mockup below is a working model: every button sends the same request the real Core will send, and you can read each one in the right-hand panel.</p>
+  <div class="meta">
+    <div><span class="eyebrow">Builds on</span><span class="v"><a href="../node-actions/index.html">Node Actions proposal</a></span></div>
+    <div><span class="eyebrow">Requirement</span><span class="v mono">BR-ACT-01, BR-ACT-03</span></div>
+    <div><span class="eyebrow">Owner of the screens</span><span class="v">Core team</span></div>
+    <div><span class="eyebrow">Status</span><span class="v">Mockup, nothing built</span></div>
+  </div>
+  <div class="note">The contract is the one in the Node Actions proposal: one JSON config sent with <code>POST …/actions/start</code>, then <code>fire</code>, <code>stop</code> and <code>GET …/actions</code>. This page adds only the screens around it. Names such as <code>pi-a</code>, <code>pi-b</code>, <code>router-01</code> and <code>analyst1</code> are examples.</div>
+
+  <section class="chapter" id="s01">
+    <div class="eyebrow">01</div>
+    <h2>The flow in six steps</h2>
+    <p>The analyst never talks to the Node directly. Scripts are uploaded to Core, not to the Node. Core collects the scripts and the actions, asks for one confirmation, and sends everything in one config. After that the Node runs the schedules on its own clock and reports each run through Fluent Bit, the same path captured events take.</p>
+    <ol class="flow">
+      <li><span class="eyebrow">1 · Analyst → Core</span><b>Upload</b>Upload a <code>.py</code> or <code>.sh</code> script. Core stores it and computes its sha256.<br><span class="mono">no Node request</span></li>
+      <li><span class="eyebrow">2 · Core</span><b>Build</b>Pick a script, type its args as JSON, choose a trigger and a time limit.<br><span class="mono">no request</span></li>
+      <li><span class="eyebrow">3 · Core</span><b>Confirm</b>One dialog names the DUT, the Node, the pins and the number of runs.<br><span class="mono">no request</span></li>
+      <li><span class="eyebrow">4 · Core → Node</span><b>Arm</b>Core sends the config: script bodies with their hashes, the actions and the confirmation. The Node saves the scripts.<br><span class="mono">POST …/actions/start</span></li>
+      <li><span class="eyebrow">5 · Core → Node</span><b>Run</b>Manual actions run on Fire now. Scheduled ones run by themselves.<br><span class="mono">POST …/actions/{id}/fire</span></li>
+      <li><span class="eyebrow">6 · Node → Fluent Bit</span><b>See</b>Each run becomes one message, placed on the timeline at <code>t_effect</code>.<br><span class="mono">event_kind: action</span></li>
+    </ol>
+  </section>
+
+  <section class="chapter" id="s02">
+    <div class="eyebrow">02</div>
+    <h2>The mockup</h2>
+    <p class="try">Try it: under <b>Scripts in Core</b>, select <b>Upload script</b> and pick any <code>.py</code> or <code>.sh</code> file, or open <code>gpio_pulse</code> and edit it; the sha256 and the request preview follow. Select an action and change its args JSON. Then select <b>Arm 2 actions</b>, confirm, select <b>Fire now</b>, and select a run in the table to see what the script printed. Nothing leaves this page; all times are simulated.</p>
+
+    <div class="wide app" id="app">
+      <div class="app-top">
+        <img class="logo-light" src="brand/wiresploit-logo.svg" alt="Wiresploit">
+        <img class="logo-dark" src="brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+        <div class="views" aria-label="Views"><span>Live timeline</span><span>Analysis engines</span><span>Injection</span><span class="on">Actions</span></div>
+        <div class="sp"></div>
+        <span class="chip active" id="activeChip" hidden><span class="dot"></span><span id="activeText">Active</span></span>
+        <span class="chip mono">S1 · router-01</span>
+      </div>
+
+      <div class="app-body">
+        <!-- Left: Nodes and the action list -->
+        <div class="col">
+          <div class="col-head"><span class="eyebrow">Nodes in session</span></div>
+          <div class="nodes">
+            <div class="node"><span class="n mono">pi-a</span><span class="r">Capture · UART on CH0</span><span class="st chip">Running</span></div>
+            <div class="node sel"><span class="n mono">pi-b</span><span class="r">Actions · target of this view</span><span class="st chip" id="nodeState">Ready</span></div>
+          </div>
+          <div class="col-head"><span class="eyebrow">Actions on pi-b</span><span class="mono muted" id="countLbl" style="font-size:12px"></span></div>
+          <ul class="alist" id="alist"></ul>
+          <div class="add"><button class="btn sm" id="addBtn" type="button">Add action</button></div>
+          <div class="col-head" style="border-top:1px solid var(--ws-line)"><span class="eyebrow">Scripts in Core</span><span class="mono muted" id="scriptCount" style="font-size:12px"></span></div>
+          <ul class="alist" id="slist"></ul>
+          <div class="add" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn sm" id="uploadBtn" type="button">Upload script</button>
+            <button class="btn ghost sm" id="newScriptBtn" type="button">New empty script</button>
+            <input type="file" id="fileIn" accept=".py,.sh,text/x-python,text/x-sh,text/plain" hidden>
+          </div>
+        </div>
+
+        <!-- Middle: editor, or the armed view -->
+        <div class="col" style="display:flex;flex-direction:column">
+          <div class="col-head"><span class="eyebrow" id="midTitle">Edit action</span><button class="btn ghost sm" id="removeBtn" type="button">Remove</button></div>
+          <div id="mid" style="flex:1"></div>
+          <div class="armbar">
+            <div class="sum" id="armSum"></div>
+            <button class="btn" id="armBtn" type="button">Arm actions</button>
+          </div>
+        </div>
+
+        <!-- Right: what goes over the wire -->
+        <div class="col col-wire">
+          <div class="col-head"><span class="eyebrow">What goes over the wire</span></div>
+          <div class="tabs" role="tablist">
+            <button role="tab" id="tabCore" aria-selected="true" type="button">Core ↔ Node <span class="n" id="nCore">1</span></button>
+            <button role="tab" id="tabFb" aria-selected="false" type="button">Node → Fluent Bit <span class="n" id="nFb">0</span></button>
+          </div>
+          <div class="wire-list" id="wire"></div>
+        </div>
+      </div>
+
+      <!-- Bottom: timeline and runs -->
+      <div class="app-bottom">
+        <div class="tl-head">
+          <span class="eyebrow">Session timeline · last 30 s</span>
+          <div class="tl-key">
+            <span><i style="background:var(--ws-lane-uart)"></i>UART, captured by pi-a</span>
+            <span><i style="background:var(--ws-text-muted);height:2px"></i>GPIO level, driven by pi-b</span>
+            <span><i class="inj"></i>Action run (injected)</span>
+          </div>
+        </div>
+        <div class="tl-wrap"><svg id="tl" viewBox="0 0 1000 120" role="img" aria-label="Session timeline"></svg></div>
+        <div class="runs">
+          <div class="table-wrap" style="margin:0">
+            <table>
+              <thead><tr><th>Run</th><th>Action</th><th>Trigger</th><th>t_received</th><th style="text-align:right">Start delay</th><th style="text-align:right">Effect delay</th><th>t_effect</th><th style="text-align:right">Duration</th><th>Outcome</th><th></th></tr></thead>
+              <tbody id="runs"></tbody>
+            </table>
+          </div>
+          <div class="runs-empty" id="runsEmpty">No runs yet. Arm the actions to start. Times come from the Node clock; the delays are estimates until the PoC measures them.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter" id="s03">
+    <div class="eyebrow">03</div>
+    <h2>Each step: the screen, the request, the Node</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Step</th><th>What the analyst sees</th><th>What Core sends</th><th>What the Node does</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Upload</td><td>Upload script under Scripts in Core. Core shows the file name, size, interpreter, sha256 and the body, and checks the script against the contract (args on stdin, an effect line on stdout).</td><td>Nothing to the Node. The file goes to Core's Backend only.</td><td>Nothing.</td></tr>
+        <tr><td class="k">Build</td><td>Action list on the left, editor in the middle. The analyst picks an uploaded script and types its args as JSON. Core checks that the JSON is an object and that any <code>gpio</code> value is free in the Node's Capabilities report (D-38).</td><td>Nothing. The right panel shows the request as a preview.</td><td>Nothing.</td></tr>
+        <tr><td class="k">Check</td><td>Errors under each field. Arm stays disabled and says why, for example <i>Fix 1 field to arm</i>.</td><td>Nothing.</td><td>Nothing.</td></tr>
+        <tr><td class="k">Confirm</td><td>One dialog: DUT, Node, each action with its pin and number of runs, and the 3.3 V wiring reminder. Cancel has the focus.</td><td>Nothing until Arm is pressed.</td><td>Nothing.</td></tr>
+        <tr><td class="k">Arm</td><td>The editor locks. An Active chip appears in the top bar. pi-b shows Armed.</td><td><code>POST /api/v1/sessions/S1/actions/start</code> with scripts, actions and confirmation.</td><td>Checks the config, recomputes each script's sha256, saves the scripts under <code>&lt;session folder&gt;/actions/scripts/</code>, starts the schedules. Answers with the saved paths, the armed actions and their next run times.</td></tr>
+        <tr><td class="k">Fire</td><td>Fire now on a manual action. No second dialog: the analyst confirmed when arming.</td><td><code>POST …/actions/reset_dut/fire</code></td><td>Starts the script with <code>{"action_id", "run_index", "args"}</code> as JSON on stdin, reads the effect line from stdout, and records four times.</td></tr>
+        <tr><td class="k">Scheduled run</td><td>Run count and a progress bar to the next run.</td><td>Nothing. The Node keeps the schedule.</td><td>Runs the script on its own clock.</td></tr>
+        <tr><td class="k">Watch</td><td>The run table and the timeline fill in. Selecting a run shows its stdin, stdout, stderr and exit code. The run is drawn at <code>t_effect</code>, outlined in signal red because it was sent, not observed.</td><td><code>GET …/actions</code> every 2 s, for the cards only.</td><td>After each run, one message to <code>actions.jsonl</code> and to Fluent Bit.</td></tr>
+        <tr><td class="k">Stop</td><td>Stop and disarm. The editor unlocks. The runs stay on the timeline.</td><td><code>POST …/actions/stop</code></td><td>Cancels the schedules, kills running scripts, disarms. Closing the session does the same.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="chapter" id="s04">
+    <div class="eyebrow">04</div>
+    <h2>Messages the analyst can see</h2>
+    <p>Each one says what happened, then what to do. Errors from the Node name the field at fault, the same way the capture config does.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>When</th><th>Where</th><th>Text</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Pin not on the Node</td><td>Under the GPIO field</td><td>GPIO 4 is not free on pi-b. Free pins: 5, 6, 13, 16, 17, 19 to 27.</td></tr>
+        <tr><td class="k">Args not JSON</td><td>Under Args</td><td>Args must be a JSON object, for example {"gpio": 17}. Line 2: Unexpected token.</td></tr>
+        <tr><td class="k">No effect line</td><td>Script editor, as a warning</td><td>This script never prints an effect line. Runs will have no t_effect, so the timeline places them at t_started.</td></tr>
+        <tr><td class="k">Script too large</td><td>After Upload</td><td>gpio_pulse.py is 80 KB. Scripts can be at most 64 KB.</td></tr>
+        <tr><td class="k">Script in use</td><td>Remove on a script</td><td>Remove is disabled: Reset DUT and Reset every 3 s use this script.</td></tr>
+        <tr><td class="k">Duplicate id</td><td>Under the id field</td><td>Another action already uses the id reset_dut. Pick a different id.</td></tr>
+        <tr><td class="k">Schedule too fast</td><td>Under Repeat every</td><td>Repeat every must be at least 100 ms.</td></tr>
+        <tr><td class="k">Script longer than its limit</td><td>Run table and timeline</td><td>Timeout: pi-b stopped gpio_pulse after 10 s. Raise the time limit or shorten the pulse.</td></tr>
+        <tr><td class="k">Hash mismatch</td><td>Toast after Arm</td><td>pi-b refused the config: scripts[0].sha256 does not match the body. Arm again to resend it.</td></tr>
+        <tr><td class="k">Node unreachable</td><td>Toast, pi-b shows Unreachable</td><td>pi-b stopped responding. Its schedules keep running on the Node. Check its network, then select Reconnect.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="chapter" id="s05">
+    <div class="eyebrow">05</div>
+    <h2>Choices on this page, and open questions</h2>
+    <h3>Choices</h3>
+    <ul>
+      <li><b>Actions is its own view</b>, next to Injection. Injection sends traffic on a bus; Actions runs scripts on a Node. They could merge later.</li>
+      <li><b>One confirmation per arm</b>, as decided. Fire now has no second dialog. The Active chip stays in the top bar while anything is armed.</li>
+      <li><b>Editing is locked while armed.</b> To change an action, stop and arm again. This keeps the config on the Node equal to what the analyst confirmed.</li>
+      <li><b>Scripts are uploaded to Core, not to the Node.</b> They reach the Node only inside the arm request, so what runs is always what the analyst confirmed, and the hash in every run message ties the run to the exact script.</li>
+      <li><b>Args are JSON in the PoC</b>, as the Node Actions proposal says for plain scripts. The form drawn from the script's params is shown under it, marked "Later, with the SDK", so the team sees where it goes.</li>
+      <li><b>Scripts are locked while armed</b>, like actions. Editing a script changes its sha256, so it needs a new arm.</li>
+      <li><b>Runs are drawn as injected events</b>: signal-red outline, on a GPIO lane with no lane colour (design system §2 and §6).</li>
+    </ul>
+    <h3>Open questions</h3>
+    <ul>
+      <li>Should Fire now ask again when the action is destructive, such as a power cycle?</li>
+      <li>Where are uploaded scripts kept: in Core's database, or as files on disk that Core loads? Are they shared between sessions, or per session?</li>
+      <li>Should Core keep old versions of a script, so a past run's sha256 can still be opened?</li>
+      <li>Should Core poll <code>GET …/actions</code>, or should the Node include the action state in its status report (D-37)?</li>
+      <li>Should "On event" triggers appear as disabled, as here, or stay hidden until they exist?</li>
+    </ul>
+  </section>
+
+  <footer>Wiresploit · Core and Node teams · proposal for discussion. The times and delays in the mockup are simulated.</footer>
+</main>
+
+<!-- Confirm dialog -->
+<div class="scrim" id="scrim">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="dh"><span class="eyebrow">Active action · BR-ACT-01</span><h3 id="dlgTitle">Arm actions?</h3></div>
+    <div class="db" id="dlgBody"></div>
+    <div class="df"><button class="btn" id="dlgCancel" type="button">Cancel</button><button class="btn primary" id="dlgOk" type="button">Arm</button></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // ---- Example data: pi-b's Capabilities report and the scripts already in Core ----
+  const NODE = 'pi-b', SESSION = 'S1', DUT = 'router-01', ANALYST = 'analyst1';
+  const FREE_GPIO = [5, 6, 13, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+  const MAX_SCRIPT_BYTES = 64 * 1024;
+  const EXT = { python3: 'py', bash: 'sh' };
+
+  // The plain script from the Node Actions proposal, §04.
+  const GPIO_PULSE = `# gpio_pulse.py: Core uploads this file
+import json, sys, time, gpiod
+from gpiod.line import Direction, Value
+
+args = json.load(sys.stdin)["args"]
+# {"gpio": 17, "level": "low", "width_ms": 100}
+pin = args["gpio"]
+with gpiod.request_lines(
+        "/dev/gpiochip0", consumer="wiresploit-action",
+        config={pin: gpiod.LineSettings(
+            direction=Direction.OUTPUT,
+            output_value=Value.ACTIVE)}) as line:
+    line.set_value(pin, Value.INACTIVE)
+    print(json.dumps({"mark": "effect",
+                      "t_ns": time.time_ns()}), flush=True)
+    time.sleep(args["width_ms"] / 1000)
+    line.set_value(pin, Value.ACTIVE)
+`;
+  const POWER_CYCLE = `#!/bin/bash
+# power_cycle.sh: open the relay on one GPIO, wait, close it
+set -eu
+input=$(cat)
+pin=$(echo "$input" | jq -r .args.gpio)
+off_ms=$(echo "$input" | jq -r .args.off_ms)
+gpioset -c gpiochip0 -t 0 "$pin=0"
+echo "{\\"mark\\": \\"effect\\", \\"t_ns\\": $(date +%s%N)}"
+sleep "$(echo "$off_ms / 1000" | bc -l)"
+gpioset -c gpiochip0 -t 0 "$pin=1"
+`;
+  const EMPTY_SCRIPT = `# new_script.py
+import json, sys, time
+
+args = json.load(sys.stdin)["args"]
+# touch the DUT here, then print the effect line:
+print(json.dumps({"mark": "effect", "t_ns": time.time_ns()}), flush=True)
+`;
+  // What the SDK would declare (Node Actions proposal §04). Shown only as "later".
+  const SDK_PARAMS = {
+    gpio_pulse: [{ key: 'gpio', label: 'GPIO', type: 'gpio' }, { key: 'level', label: 'Active level', type: 'select', options: ['low', 'high'] }, { key: 'width_ms', label: 'Pulse width', unit: 'ms' }],
+    power_cycle: [{ key: 'gpio', label: 'Relay GPIO', type: 'gpio' }, { key: 'off_ms', label: 'Power off for', unit: 'ms' }],
+  };
+
+  const bytes = (s) => new TextEncoder().encode(s).length;
+  const fmtBytes = (n) => (n < 1024 ? `${n} bytes` : `${(n / 1024).toFixed(1)} KB`);
+  const hasEffectLine = (body) => /["']mark["']\s*:\s*\\?["']effect/.test(body) || /\\"mark\\":\s*\\"effect/.test(body);
+
+  // ---- State ----
+  const S = {
+    phase: 'draft', // draft | armed
+    view: { kind: 'action', i: 0 },
+    scripts: [
+      { name: 'gpio_pulse', file: 'gpio_pulse.py', interpreter: 'python3', body: GPIO_PULSE, sha: '', uploadedAt: -600000 },
+      { name: 'power_cycle', file: 'power_cycle.sh', interpreter: 'bash', body: POWER_CYCLE, sha: '', uploadedAt: -540000 },
+    ],
+    actions: [
+      { action_id: 'reset_dut', name: 'Reset DUT', script: 'gpio_pulse', argsText: '{"gpio": 17, "level": "low", "width_ms": 100}', timeout_s: 10, trigger: { type: 'manual' } },
+      { action_id: 'reset_loop', name: 'Reset every 3 s', script: 'gpio_pulse', argsText: '{"gpio": 17, "level": "low", "width_ms": 100}', timeout_s: 10, trigger: { type: 'schedule', after_ms: 2000, every_ms: 3000, count: 5 } },
+    ],
+    wire: [], fb: [], runs: [], tab: 'core', openRun: null,
+    t0: performance.now(), epoch0: Date.now(),
+    armedAt: 0, timers: [], live: {}, uart: [], pollEntry: null, armedScripts: null,
+  };
+  const nowMs = () => performance.now() - S.t0;
+  const iso = (ms) => new Date(S.epoch0 + ms).toISOString();
+  const rel = (ms) => (ms < 0 ? '−' : '+') + (Math.abs(ms) / 1000).toFixed(3) + ' s';
+  const scriptByName = (n) => S.scripts.find((x) => x.name === n);
+
+  async function sha256(text) {
+    try {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch (e) { return 'unavailable-in-this-browser'; }
+  }
+  async function rehash(sc) {
+    const body = sc.body;
+    const h = await sha256(body);
+    if (sc.body === body) { sc.sha = h; renderScriptMeta(); renderWire(); renderList(); }
+  }
+
+  // ---- Args ----
+  function parseArgs(a) {
+    try {
+      const v = JSON.parse(a.argsText);
+      if (v === null || typeof v !== 'object' || Array.isArray(v)) return { error: 'Args must be a JSON object, for example {"gpio": 17}.' };
+      return { value: v };
+    } catch (e) {
+      return { error: `Args must be a JSON object, for example {"gpio": 17}. ${e.message.replace(/^JSON\.parse: /, '')}.` };
+    }
+  }
+  const argsOf = (a) => parseArgs(a).value || {};
+
+  // ---- Validation ----
+  function actionErrors(a, i) {
+    const e = {};
+    if (!a.name.trim()) e.name = 'Give the action a name.';
+    if (!/^[a-z][a-z0-9_]{0,31}$/.test(a.action_id)) e.action_id = 'Use lower case letters, digits and _, starting with a letter.';
+    else if (S.actions.some((b, j) => j !== i && b.action_id === a.action_id)) e.action_id = `Another action already uses the id ${a.action_id}. Pick a different id.`;
+    if (!scriptByName(a.script)) e.script = 'Pick a script. Upload one under Scripts in Core first.';
+    const p = parseArgs(a);
+    if (p.error) e.argsText = p.error;
+    else if ('gpio' in p.value && !FREE_GPIO.includes(p.value.gpio)) e.argsText = `GPIO ${JSON.stringify(p.value.gpio)} is not free on ${NODE}. Free pins: 5, 6, 13, 16, 17, 19 to 27.`;
+    if (!Number.isInteger(a.timeout_s) || a.timeout_s < 1 || a.timeout_s > 3600) e.timeout_s = 'Enter a time limit from 1 to 3600 s.';
+    if (a.trigger.type === 'schedule') {
+      const t = a.trigger;
+      if (!Number.isInteger(t.after_ms) || t.after_ms < 0) e['trigger.after_ms'] = 'Enter 0 or more ms.';
+      if (t.every_ms !== null && (!Number.isInteger(t.every_ms) || t.every_ms < 100)) e['trigger.every_ms'] = 'Repeat every must be at least 100 ms.';
+      if (t.count !== null && (!Number.isInteger(t.count) || t.count < 1)) e['trigger.count'] = 'Enter 1 or more runs, or leave it empty to run until Stop.';
+    }
+    return e;
+  }
+  function scriptErrors(sc, i) {
+    const e = {};
+    if (!/^[a-z][a-z0-9_]{0,31}$/.test(sc.name)) e.name = 'Use lower case letters, digits and _, starting with a letter.';
+    else if (S.scripts.some((b, j) => j !== i && b.name === sc.name)) e.name = `Another script is already named ${sc.name}.`;
+    if (!sc.body.trim()) e.body = 'The script is empty.';
+    else if (bytes(sc.body) > MAX_SCRIPT_BYTES) e.body = `${sc.file} is ${fmtBytes(bytes(sc.body))}. Scripts can be at most 64 KB.`;
+    return e;
+  }
+  const usedScripts = () => [...new Set(S.actions.map((a) => a.script))].map(scriptByName).filter(Boolean);
+  function errCount() {
+    let n = S.actions.reduce((k, a, i) => k + Object.keys(actionErrors(a, i)).length, 0);
+    for (const sc of usedScripts()) n += Object.keys(scriptErrors(sc, S.scripts.indexOf(sc))).length;
+    return n;
+  }
+
+  // ---- The config Core sends (Node Actions proposal §05) ----
+  function buildConfig(confirmedAt) {
+    return {
+      version: 1,
+      confirmation: { confirmed_by: ANALYST, confirmed_at: confirmedAt || '(set when the analyst confirms)' },
+      scripts: usedScripts().map((sc) => ({ name: sc.name, interpreter: sc.interpreter, sha256: sc.sha || '(computing)', body: sc.body })),
+      actions: S.actions.map((a) => {
+        const trig = a.trigger.type === 'manual' ? { type: 'manual' } : Object.fromEntries(Object.entries(a.trigger).filter(([, v]) => v !== null));
+        return { action_id: a.action_id, name: a.name, script: a.script, args: parseArgs(a).value ?? '(invalid JSON)', timeout_s: a.timeout_s, trigger: trig };
+      }),
+    };
+  }
+  function runsFor(a) {
+    if (a.trigger.type === 'manual') return 'on Fire now';
+    const t = a.trigger;
+    const n = t.count === null ? 'until Stop' : (t.every_ms === null ? '1 run' : `${t.count} runs`);
+    return `${n}, first after ${t.after_ms} ms` + (t.every_ms !== null && t.count !== 1 ? `, every ${t.every_ms} ms` : '');
+  }
+  const pinOf = (a) => { const g = argsOf(a).gpio; return g !== undefined ? `GPIO ${g}` : '—'; };
+
+  // JSON with muted keys; long string bodies keep their \n so the line stays honest.
+  function jsonHtml(o) {
+    return esc(JSON.stringify(o, null, 2)).replace(/^(\s*)(&quot;[^&]+&quot;)(:)/gm, '$1<span class="k">$2</span>$3');
+  }
+
+  // ---- Render: left lists ----
+  function renderList() {
+    const draft = S.phase === 'draft';
+    $('countLbl').textContent = `${S.actions.length} actions`;
+    $('alist').innerHTML = S.actions.map((a, i) => {
+      const n = Object.keys(actionErrors(a, i)).length;
+      const trig = a.trigger.type === 'manual' ? 'Manual' : 'Scheduled';
+      const sub = n ? `<span class="s bad">${n} field${n > 1 ? 's' : ''} to fix</span>` : `<span class="s">${trig} · ${esc(a.script)} · ${esc(pinOf(a))}</span>`;
+      const sel = draft && S.view.kind === 'action' && S.view.i === i;
+      return `<li><button class="aitem${sel ? ' sel' : ''}" data-a="${i}" type="button"${draft ? '' : ' disabled'}><span class="t">${esc(a.name || 'Untitled')}</span>${sub}</button></li>`;
+    }).join('');
+    $('scriptCount').textContent = `${S.scripts.length} scripts`;
+    $('slist').innerHTML = S.scripts.map((sc, i) => {
+      const n = Object.keys(scriptErrors(sc, i)).length;
+      const users = S.actions.filter((a) => a.script === sc.name).length;
+      const sub = n ? `<span class="s bad">${n} field${n > 1 ? 's' : ''} to fix</span>`
+        : `<span class="s">${sc.interpreter} · ${fmtBytes(bytes(sc.body))} · ${users ? `used by ${users}` : 'not used'}</span>`;
+      const sel = draft && S.view.kind === 'script' && S.view.i === i;
+      return `<li><button class="aitem${sel ? ' sel' : ''}" data-s="${i}" type="button"${draft ? '' : ' disabled'}><span class="t mono" style="font-size:13px">${esc(sc.file)}</span>${sub}</button></li>`;
+    }).join('');
+    $('addBtn').disabled = !draft;
+    $('uploadBtn').disabled = !draft;
+    $('newScriptBtn').disabled = !draft;
+  }
+
+  // ---- Form helpers ----
+  function fieldHtml(path, label, inner, hint) {
+    return `<div class="field"><label for="f-${path}">${label}</label>${inner}<div class="err" data-err="${path}"></div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+  }
+  const inputHtml = (path, val, cls = '', type = 'text', unit = '') => {
+    const i = `<input class="in ${cls}" id="f-${path}" data-path="${path}" type="${type}" value="${esc(val ?? '')}" spellcheck="false">`;
+    return unit ? `<div class="unit">${i}<span>${unit}</span></div>` : i;
+  };
+  const selectHtml = (path, val, opts, fmt = (o) => o) =>
+    `<select class="in" id="f-${path}" data-path="${path}">${opts.map((o) => `<option value="${esc(o)}"${String(o) === String(val) ? ' selected' : ''}>${esc(fmt(o))}</option>`).join('')}</select>`;
+
+  // ---- Render: middle column ----
+  function renderMid() {
+    if (S.phase === 'armed') { renderArmed(); return; }
+    if (S.view.kind === 'script') renderScriptEditor(); else renderActionEditor();
+  }
+
+  function renderActionEditor() {
+    const mid = $('mid');
+    $('midTitle').textContent = 'Edit action';
+    $('removeBtn').hidden = false;
+    $('removeBtn').disabled = S.actions.length < 2;
+    $('removeBtn').title = S.actions.length < 2 ? 'Keep at least one action' : '';
+    const a = S.actions[S.view.i];
+    if (!a) { mid.innerHTML = '<div class="editor"><p class="muted">No actions. Select Add action to make one.</p></div>'; return; }
+    const sc = scriptByName(a.script);
+    const t = a.trigger;
+    const sched = t.type === 'schedule' ? `<div class="grid3">
+        ${fieldHtml('trigger.after_ms', 'First run after', inputHtml('trigger.after_ms', t.after_ms, 'mono', 'number', 'ms'), 'From the moment pi-b arms')}
+        ${fieldHtml('trigger.every_ms', 'Repeat every', inputHtml('trigger.every_ms', t.every_ms, 'mono', 'number', 'ms'), 'Empty: one run only')}
+        ${fieldHtml('trigger.count', 'Runs', inputHtml('trigger.count', t.count, 'mono', 'number'), 'Empty: until Stop')}
+      </div>` : `<div class="hint">Runs each time the analyst selects Fire now, after arming.</div>`;
+    mid.innerHTML = `<div class="editor">
+      <div class="grid2">
+        ${fieldHtml('name', 'Name', inputHtml('name', a.name))}
+        ${fieldHtml('action_id', 'Action id', inputHtml('action_id', a.action_id, 'mono'), 'Sent to the Node and shown on the timeline')}
+      </div>
+      <div class="box">
+        <span class="eyebrow">Script and args</span>
+        <div class="grid2">
+          ${fieldHtml('script', 'Script', selectHtml('script', a.script, S.scripts.map((x) => x.name), (n) => `${scriptByName(n).file}`), sc ? `${sc.interpreter} · sha256 <span class="mono">${(sc.sha || '…').slice(0, 12)}…</span> · <a href="#" data-open-script="${esc(sc.name)}">open script</a>` : '')}
+          ${fieldHtml('timeout_s', 'Time limit', inputHtml('timeout_s', a.timeout_s, 'mono', 'number', 's'), 'pi-b kills the script after this')}
+        </div>
+        <div class="field"><label for="f-argsText">Args (JSON)</label>
+          <textarea class="in code json" id="f-argsText" data-path="argsText" spellcheck="false" rows="3">${esc(a.argsText)}</textarea>
+          <div class="err" data-err="argsText"></div>
+          <div class="hint">Passed to the script unread, on stdin, as <span class="mono">{"action_id", "run_index", "args"}</span>. Core only checks that it is an object and that any <span class="mono">gpio</span> is free on ${NODE}.</div>
+        </div>
+        <div class="later" id="sdkPreview"></div>
+      </div>
+      <div class="box">
+        <span class="eyebrow">Trigger</span>
+        <div class="seg" role="group" aria-label="Trigger">
+          <button type="button" data-trig="manual" aria-pressed="${t.type === 'manual'}">Manual</button>
+          <button type="button" data-trig="schedule" aria-pressed="${t.type === 'schedule'}">Schedule</button>
+          <button type="button" disabled title="Not supported yet">On event · not supported yet</button>
+        </div>
+        ${sched}
+      </div>
+    </div>`;
+    renderSdkPreview();
+    showErrors();
+  }
+
+  function renderSdkPreview() {
+    const box = $('sdkPreview'); if (!box) return;
+    const a = S.actions[S.view.i], params = SDK_PARAMS[a.script], v = argsOf(a);
+    const head = '<span class="eyebrow">Later, with the SDK <span class="muted">· not in the PoC</span></span>';
+    if (!params) { box.innerHTML = `${head}<div class="hint">When a script declares its params with the SDK, Core draws a form here instead of the JSON box. Plain scripts have no params, so the PoC uses JSON.</div>`; return; }
+    box.innerHTML = `${head}<div class="grid3">${params.map((f) => {
+      const val = v[f.key] ?? '';
+      const inner = f.type === 'gpio' ? `<select class="in" disabled><option>GPIO ${esc(val)}</option></select>`
+        : f.type === 'select' ? `<select class="in" disabled><option>${esc(val)}</option></select>`
+        : `<div class="unit"><input class="in mono" disabled value="${esc(val)}"><span>${f.unit || ''}</span></div>`;
+      return `<div class="field"><span class="lb">${f.label}</span>${inner}</div>`;
+    }).join('')}</div><div class="hint">Drawn from the script's <span class="mono">@action(params=…)</span>. It sends the same <span class="mono">args</span> JSON, so the Node does not change.</div>`;
+  }
+
+  function renderScriptEditor() {
+    const mid = $('mid');
+    const i = S.view.i, sc = S.scripts[i];
+    const users = S.actions.filter((a) => a.script === sc.name);
+    $('midTitle').textContent = 'Script';
+    $('removeBtn').hidden = false;
+    $('removeBtn').disabled = users.length > 0;
+    $('removeBtn').title = users.length ? `Used by ${users.map((u) => u.name).join(', ')}` : '';
+    mid.innerHTML = `<div class="editor">
+      <div class="grid3">
+        ${fieldHtml('s.name', 'Script name', inputHtml('s.name', sc.name, 'mono'), 'Actions refer to it by this name')}
+        ${fieldHtml('s.interpreter', 'Interpreter', selectHtml('s.interpreter', sc.interpreter, ['python3', 'bash']), 'How pi-b starts it')}
+        <div class="ro"><span style="font-weight:500">File</span><span class="v" id="scFile"></span><span class="hint" id="scUploaded"></span></div>
+      </div>
+      <div class="ro"><span style="font-weight:500">sha256, computed by Core</span><span class="v" id="scSha"></span><span class="hint">pi-b recomputes it on arm and refuses the config if it differs.</span></div>
+      <div class="field"><label for="f-s.body">Body</label>
+        <textarea class="in code" id="f-s.body" data-path="s.body" spellcheck="false" rows="16">${esc(sc.body)}</textarea>
+        <div class="err" data-err="s.body"></div>
+        <div class="warn" id="scWarn"></div>
+      </div>
+      <div class="box">
+        <span class="eyebrow">The contract every script follows</span>
+        <ol class="contract">
+          <li><b>In:</b> one JSON object on stdin: <code>{"action_id": "reset_dut", "run_index": 1, "args": {…}}</code>.</li>
+          <li><b>Out:</b> when it touches the DUT, print <code>{"mark": "effect", "t_ns": …}</code> on stdout. That gives the run its <code>t_effect</code>. Other output is kept as the run's log.</li>
+          <li><b>End:</b> exit 0 for success, anything else for failure. pi-b kills it after the action's time limit.</li>
+        </ol>
+      </div>
+      <div class="hint">Stored in Core only. It reaches ${NODE} inside the arm request, and ${NODE} saves it as <span class="mono">&lt;session folder&gt;/actions/scripts/${esc(sc.name)}.${EXT[sc.interpreter]}</span>. ${users.length ? `Used by ${users.map((u) => esc(u.name)).join(', ')}.` : 'No action uses it yet.'}</div>
+    </div>`;
+    renderScriptMeta();
+    showErrors();
+  }
+  function renderScriptMeta() {
+    if (S.phase !== 'draft' || S.view.kind !== 'script' || !$('scSha')) return;
+    const sc = S.scripts[S.view.i];
+    $('scFile').textContent = `${sc.file} · ${fmtBytes(bytes(sc.body))}`;
+    $('scUploaded').textContent = sc.uploadedAt === null ? 'Written in Core' : (sc.uploadedAt < 0 ? `Uploaded by ${ANALYST} before this session` : `Uploaded by ${ANALYST} at ${rel(sc.uploadedAt)}`);
+    $('scSha').textContent = sc.sha || 'computing…';
+    $('scWarn').textContent = sc.body.trim() && !hasEffectLine(sc.body) ? 'This script never prints an effect line. Runs will have no t_effect, so the timeline places them at t_started.' : '';
+  }
+
+  function showErrors() {
+    let e = {};
+    if (S.phase === 'draft' && S.view.kind === 'action' && S.actions[S.view.i]) e = actionErrors(S.actions[S.view.i], S.view.i);
+    if (S.phase === 'draft' && S.view.kind === 'script' && S.scripts[S.view.i]) e = Object.fromEntries(Object.entries(scriptErrors(S.scripts[S.view.i], S.view.i)).map(([k, v]) => ['s.' + k, v]));
+    document.querySelectorAll('#mid [data-err]').forEach((el) => {
+      const k = el.dataset.err;
+      el.textContent = e[k] || '';
+      const inp = document.querySelector(`#mid [data-path="${k}"]`);
+      if (inp) inp.classList.toggle('bad', !!e[k]);
+    });
+  }
+
+  function renderArmBar() {
+    const n = S.actions.length, ec = errCount(), btn = $('armBtn');
+    const manual = S.actions.filter((a) => a.trigger.type === 'manual').length;
+    if (S.phase === 'armed') {
+      $('armSum').innerHTML = `<b>Armed on ${NODE}</b> since ${rel(S.armedAt)}. Confirmed by ${ANALYST}. Stop to edit.`;
+      btn.textContent = 'Stop and disarm'; btn.disabled = false;
+      return;
+    }
+    const sc = usedScripts();
+    $('armSum').innerHTML = ec
+      ? `<b>Fix ${ec} field${ec > 1 ? 's' : ''} to arm.</b> Nothing has been sent to ${NODE}.`
+      : `<b>${n} action${n > 1 ? 's' : ''}</b> (${manual} manual, ${n - manual} scheduled) using <b>${sc.length} script${sc.length > 1 ? 's' : ''}</b>. Nothing is sent until you confirm.`;
+    btn.textContent = `Arm ${n} action${n > 1 ? 's' : ''}…`;
+    btn.disabled = ec > 0 || n === 0;
+  }
+
+  // ---- Render: armed view ----
+  function renderArmed() {
+    $('midTitle').textContent = 'Armed actions';
+    $('removeBtn').hidden = true;
+    $('mid').innerHTML = `<div class="armed-view">
+      <div class="lockbar">Actions and scripts are locked while ${NODE} is armed, so the Node runs exactly what you confirmed. ${NODE} saved ${S.armedScripts.map((x) => `<span class="mono">${esc(x)}</span>`).join(', ')}.</div>
+      ${S.actions.map((a) => `<div class="acard" data-id="${a.action_id}">
+        <span class="t">${esc(a.name)} <span class="mono muted" style="font-size:12px">${a.action_id}</span></span>
+        <span class="d" data-st></span>
+        <span class="x">${a.trigger.type === 'manual' ? `<button class="btn sm" type="button" data-fire="${a.action_id}">Fire now</button>` : ''}</span>
+        ${a.trigger.type === 'schedule' ? '<div class="bar"><i data-bar></i></div>' : ''}
+      </div>`).join('')}
+    </div>`;
+    tickCards();
+  }
+  function tickCards() {
+    if (S.phase !== 'armed') return;
+    const t = nowMs();
+    for (const a of S.actions) {
+      const card = document.querySelector(`.acard[data-id="${a.action_id}"]`); if (!card) continue;
+      const L = S.live[a.action_id], st = card.querySelector('[data-st]');
+      const base = `${a.script} · ${pinOf(a)} · `;
+      const running = L.running ? 'Running now. ' : '';
+      if (a.trigger.type === 'manual') {
+        st.textContent = base + running + (L.done ? `${L.done} run${L.done > 1 ? 's' : ''} so far` : 'Ready to fire');
+        const b = card.querySelector('[data-fire]'); if (b) { b.disabled = !!L.running; b.textContent = L.running ? 'Running…' : 'Fire now'; }
+      } else {
+        const tr = a.trigger, total = tr.count === null ? '∞' : (tr.every_ms === null ? 1 : tr.count);
+        let txt = `${base}${running}${L.done} of ${total} runs done`;
+        const bar = card.querySelector('[data-bar]');
+        if (L.next !== null) {
+          const left = Math.max(0, L.next - t);
+          txt += ` · next in ${(left / 1000).toFixed(1)} s`;
+          const period = L.done === 0 ? tr.after_ms : tr.every_ms;
+          if (bar) bar.style.width = (100 * (1 - left / Math.max(period, 1))) + '%';
+        } else { txt += ' · done'; if (bar) bar.style.width = '100%'; }
+        st.textContent = txt;
+      }
+    }
+  }
+
+  // ---- Render: wire inspector ----
+  function addWire(entry) {
+    S.wire.unshift(entry); S.wire.forEach((w) => (w.open = false)); entry.open = true; entry.fresh = true;
+    renderWire();
+  }
+  function renderWire() {
+    $('nCore').textContent = S.wire.length + (S.phase === 'draft' ? 1 : 0);
+    $('nFb').textContent = S.fb.length;
+    $('tabCore').setAttribute('aria-selected', S.tab === 'core');
+    $('tabFb').setAttribute('aria-selected', S.tab === 'fb');
+    const w = $('wire');
+    if (S.tab === 'fb') {
+      w.innerHTML = S.fb.length ? S.fb.map((m, i) => `<div class="msg${m.fresh ? ' flash' : ''}"><button type="button" data-fb="${i}" aria-expanded="${!!m.open}">
+          <span class="m">FB</span><span class="p">${m.msg.action_id} · run ${m.msg.run_index}</span><span class="c">${m.msg.outcome}</span>
+          <span class="sub">One message per run, stamped at t_effect. Also written to actions.jsonl.</span></button>
+          ${m.open ? `<div class="body"><span class="eyebrow">Fluent Bit · /wiresploit.events</span><pre>${jsonHtml(m.msg)}</pre></div>` : ''}</div>`).join('')
+        : `<div class="wire-empty">No messages yet. After each run, ${NODE} sends one message to Fluent Bit. Core reads it from Elasticsearch, not from the Node.</div>`;
+      S.fb.forEach((m) => (m.fresh = false));
+      return;
+    }
+    let html = '';
+    if (S.phase === 'draft') {
+      const cfg = buildConfig();
+      html += `<div class="msg"><button type="button" data-preview aria-expanded="true">
+        <span class="m">POST</span><span class="p">/api/v1/sessions/${SESSION}/actions/start</span><span class="preview">Preview</span>
+        <span class="sub">Not sent. Core sends this to ${NODE} (Node agent :8701) when you confirm. It carries the full body of ${cfg.scripts.length} script${cfg.scripts.length === 1 ? '' : 's'} (${fmtBytes(usedScripts().reduce((k, sc) => k + bytes(sc.body), 0))}) and follows your edits.</span></button>
+        <div class="body"><span class="eyebrow">Request body</span><pre>${jsonHtml(cfg)}</pre></div></div>`;
+    }
+    html += S.wire.map((e, i) => `<div class="msg${e.fresh ? ' flash' : ''}"><button type="button" data-w="${i}" aria-expanded="${!!e.open}">
+        <span class="m">${e.method}</span><span class="p">${esc(e.path)}</span><span class="c">${e.status ?? '…'}${e.count ? ' ×' + e.count : ''}</span>
+        <span class="sub">${esc(e.sub)} · ${rel(e.t)}</span></button>
+        ${e.open ? `<div class="body">${e.req ? `<span class="eyebrow">Request body</span><pre>${jsonHtml(e.req)}</pre>` : ''}${e.res ? `<span class="eyebrow">Response · ${e.status}</span><pre>${jsonHtml(e.res)}</pre>` : '<span class="eyebrow">Waiting for the response</span>'}</div>` : ''}</div>`).join('');
+    w.innerHTML = html || '<div class="wire-empty">No requests.</div>';
+    S.wire.forEach((e) => (e.fresh = false));
+  }
+
+  // ---- Arm, fire, stop: the simulated Node agent ----
+  function openDialog() {
+    const n = S.actions.length;
+    const pins = [...new Set(S.actions.map(pinOf))].filter((p) => p !== '—').join(', ') || 'no GPIO';
+    const sc = usedScripts();
+    $('dlgTitle').textContent = `Arm ${n} action${n > 1 ? 's' : ''} on ${NODE} against ${DUT}?`;
+    $('dlgBody').innerHTML = `
+      <p style="margin:0">These actions change the Device Under Test (DUT). Core sends them to ${NODE} now; the scheduled ones start on their own. They drive <b>${esc(pins)}</b>.</p>
+      <div class="table-wrap" style="margin:0"><table><thead><tr><th>Action</th><th>Script</th><th>Pin</th><th>Runs</th></tr></thead><tbody>
+      ${S.actions.map((a) => `<tr><td>${esc(a.name)}</td><td class="mono">${esc(a.script)}</td><td class="mono">${esc(pinOf(a))}</td><td>${esc(runsFor(a))}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="table-wrap" style="margin:0"><table><thead><tr><th>Script sent to ${NODE}</th><th>Size</th><th>sha256</th></tr></thead><tbody>
+      ${sc.map((x) => `<tr><td class="mono">${esc(x.file)}</td><td class="mono">${fmtBytes(bytes(x.body))}</td><td class="mono">${esc((x.sha || '…').slice(0, 16))}…</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="hw"><b>Check the wiring first.</b> Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant. The DUT must connect through the 74LVC245 buffer with series resistors and a shared ground.</div>
+      <p class="muted" style="margin:0;font-size:13px">Your name and the time are recorded in the config and in every run on the timeline.</p>`;
+    $('dlgOk').textContent = `Arm ${n} action${n > 1 ? 's' : ''}`;
+    $('scrim').classList.add('open');
+    $('dlgCancel').focus();
+  }
+  function closeDialog() { $('scrim').classList.remove('open'); $('armBtn').focus(); }
+
+  function arm() {
+    closeDialog();
+    const t = nowMs();
+    const cfg = buildConfig(iso(t));
+    const entry = { method: 'POST', path: `/api/v1/sessions/${SESSION}/actions/start`, sub: `Core → ${NODE} · ${cfg.scripts.length} script${cfg.scripts.length > 1 ? 's' : ''} and ${cfg.actions.length} actions`, t, req: cfg, res: null, status: null };
+    addWire(entry);
+    setTimeout(() => {
+      S.phase = 'armed'; S.armedAt = nowMs();
+      S.armedScripts = usedScripts().map((sc) => `actions/scripts/${sc.name}.${EXT[sc.interpreter]}`);
+      S.live = {};
+      for (const a of S.actions) {
+        const L = (S.live[a.action_id] = { done: 0, running: false, next: null });
+        if (a.trigger.type === 'schedule') { L.next = S.armedAt + a.trigger.after_ms; schedule(a); }
+      }
+      entry.status = 200;
+      entry.res = {
+        state: 'armed', armed_at: iso(S.armedAt),
+        scripts: usedScripts().map((sc) => ({ name: sc.name, sha256_ok: true, saved_as: `<session folder>/actions/scripts/${sc.name}.${EXT[sc.interpreter]}` })),
+        actions: S.actions.map((a) => ({ action_id: a.action_id, trigger: a.trigger.type, next_run: S.live[a.action_id].next === null ? null : iso(S.live[a.action_id].next) })),
+      };
+      entry.sub = `Core → ${NODE} · ${NODE} checked the hashes, saved the scripts and armed ${S.actions.length} actions`;
+      S.pollEntry = { method: 'GET', path: `/api/v1/sessions/${SESSION}/actions`, sub: 'Core polls every 2 s to update the cards', t: nowMs(), status: 200, count: 0, res: null };
+      S.wire.unshift(S.pollEntry);
+      $('nodeState').textContent = 'Armed';
+      $('activeChip').hidden = false;
+      $('activeText').textContent = `Active · ${S.actions.length} actions armed on ${NODE}`;
+      renderAll();
+    }, 140);
+  }
+
+  function schedule(a) {
+    const L = S.live[a.action_id], tr = a.trigger;
+    const wait = Math.max(0, L.next - nowMs());
+    const id = setTimeout(() => {
+      if (S.phase !== 'armed') return;
+      runAction(a, 'schedule', nowMs());
+      const total = tr.every_ms === null ? 1 : tr.count;
+      if (total !== null && L.done + 1 >= total) { L.next = null; }
+      else { L.next = L.next + tr.every_ms; schedule(a); }
+    }, wait);
+    S.timers.push(id);
+  }
+
+  function fire(actionId) {
+    const a = S.actions.find((x) => x.action_id === actionId);
+    const t = nowMs();
+    const entry = { method: 'POST', path: `/api/v1/sessions/${SESSION}/actions/${actionId}/fire`, sub: `Core → ${NODE} · run a manual action now`, t, status: null, res: null };
+    addWire(entry);
+    setTimeout(() => {
+      const runIndex = runAction(a, 'manual', nowMs());
+      entry.status = 202; entry.res = { action_id: actionId, run_index: runIndex, state: 'running' };
+      renderWire();
+    }, 8);
+  }
+
+  let runSeq = 0;
+  function runAction(a, triggerType, tReceived) {
+    const L = S.live[a.action_id];
+    const sc = scriptByName(a.script), args = argsOf(a);
+    L.running = true;
+    const runIndex = L.done + 1;
+    const tStarted = tReceived + 2 + Math.random() * 2;
+    const effect = hasEffectLine(sc.body);
+    const tEffect = effect ? tStarted + (sc.interpreter === 'python3' ? 55 : 12) + Math.random() * 15 : null;
+    const dur = Number(args.width_ms ?? args.off_ms ?? 50) || 50;
+    let tEnded = (tEffect ?? tStarted) + dur + 3, outcome = 'success', exit = 0;
+    if (tEnded - tStarted > a.timeout_s * 1000) { tEnded = tStarted + a.timeout_s * 1000; outcome = 'timeout'; exit = null; }
+    const stdin = { action_id: a.action_id, run_index: runIndex, args };
+    const run = { n: ++runSeq, a, sc, sha: sc.sha, args, stdin, triggerType, runIndex, tReceived, tStarted, tEffect, tEnded, outcome, exit, pending: true };
+    S.runs.unshift(run);
+    if ('gpio' in args && outcome === 'success') S.uart.push({ t: tEnded + 250, d: 700, boot: true });
+    renderRuns();
+    const id = setTimeout(() => {
+      L.running = false; L.done += 1; run.pending = false;
+      const msg = {
+        event_kind: 'action', session_id: SESSION, dut_id: DUT, node: NODE,
+        action_id: a.action_id, action_name: a.name, run_index: runIndex,
+        script: sc.name, script_sha256: sc.sha,
+        args, trigger_type: triggerType,
+        t_received: iso(tReceived), t_started: iso(tStarted), t_effect: tEffect === null ? null : iso(tEffect), t_ended: iso(tEnded),
+        exit_code: exit, outcome, confirmed_by: ANALYST,
+      };
+      S.fb.unshift({ msg, fresh: true });
+      S.fb.forEach((m, i) => (m.open = i === 0));
+      renderRuns(); renderWire(); tickCards();
+    }, Math.max(0, tEnded - nowMs()));
+    S.timers.push(id);
+    tickCards();
+    return runIndex;
+  }
+
+  function stop() {
+    const t = nowMs();
+    S.timers.forEach(clearTimeout); S.timers = [];
+    let cancelled = 0;
+    for (const a of S.actions) {
+      const L = S.live[a.action_id], tr = a.trigger;
+      if (a.trigger.type === 'schedule' && L.next !== null) cancelled += tr.count === null ? 1 : (tr.every_ms === null ? 1 : tr.count) - L.done - (L.running ? 1 : 0);
+    }
+    const killed = S.runs.filter((r) => r.pending);
+    killed.forEach((r) => { r.pending = false; r.outcome = 'stopped'; r.tEnded = t; r.exit = -15; });
+    addWire({ method: 'POST', path: `/api/v1/sessions/${SESSION}/actions/stop`, sub: `Core → ${NODE} · cancel schedules and disarm`, t, status: 200, res: { state: 'disarmed', cancelled_runs: cancelled, killed_scripts: killed.length } });
+    S.phase = 'draft'; S.pollEntry = null;
+    $('nodeState').textContent = 'Ready';
+    $('activeChip').hidden = true;
+    toast(`${NODE} disarmed. ${cancelled} scheduled run${cancelled === 1 ? '' : 's'} cancelled. Earlier runs stay on the timeline.`);
+    renderAll();
+  }
+
+  // ---- Runs table, with each run's script output ----
+  function runOutput(r) {
+    const out = [];
+    if (r.tEffect !== null && r.outcome !== 'stopped') out.push(JSON.stringify({ mark: 'effect', t_ns: String(Math.round((S.epoch0 + r.tEffect) * 1e6)) }).replace(/"(\d+)"/, '$1'));
+    return out.join('\n') || '(nothing)';
+  }
+  function renderRuns() {
+    $('runsEmpty').hidden = S.runs.length > 0;
+    $('runs').innerHTML = S.runs.slice(0, 8).map((r) => {
+      const oc = r.pending ? '<span class="muted">Running</span>' : r.outcome === 'success' ? '<span class="ok">Success, exit 0</span>'
+        : r.outcome === 'timeout' ? `<span class="bad">Timeout: killed after ${r.a.timeout_s} s</span>` : '<span class="bad">Stopped by analyst</span>';
+      const open = S.openRun === r.n;
+      const row = `<tr class="click" data-run="${r.n}" aria-expanded="${open}"><td class="mono">#${r.n}</td><td>${esc(r.a.name)} <span class="mono muted" style="font-size:11px">run ${r.runIndex}</span></td>
+        <td>${r.triggerType === 'manual' ? 'Manual' : 'Schedule'}</td><td class="mono">${rel(r.tReceived)}</td>
+        <td class="mono num">${(r.tStarted - r.tReceived).toFixed(1)} ms</td><td class="mono num">${r.tEffect === null ? 'none' : (r.tEffect - r.tStarted).toFixed(1) + ' ms'}</td>
+        <td class="mono">${r.tEffect === null ? '<span class="muted">no effect line</span>' : rel(r.tEffect)}</td><td class="mono num">${r.pending ? '…' : (r.tEnded - (r.tEffect ?? r.tStarted)).toFixed(0) + ' ms'}</td><td>${oc}</td>
+        <td><button class="btn ghost sm" type="button" tabindex="-1">${open ? 'Hide output' : 'Show output'}</button></td></tr>`;
+      if (!open) return row;
+      const ext = EXT[r.sc.interpreter];
+      return row + `<tr class="detail"><td colspan="10"><div class="detail-grid">
+        <div><span class="eyebrow">Command on ${NODE}</span><pre>${esc(`${r.sc.interpreter} actions/scripts/${r.sc.name}.${ext}`)}</pre>
+          <span class="eyebrow">stdin</span><pre>${esc(JSON.stringify(r.stdin))}</pre></div>
+        <div><span class="eyebrow">stdout</span><pre>${esc(r.pending ? '(running)' : runOutput(r))}</pre>
+          <span class="eyebrow">stderr</span><pre>${esc(r.outcome === 'timeout' ? `killed by ${NODE} after the ${r.a.timeout_s} s time limit (SIGKILL)` : r.outcome === 'stopped' ? 'stopped by the analyst (SIGTERM)' : '(empty)')}</pre></div>
+        <div><span class="eyebrow">Result</span><pre>${esc(`exit_code   ${r.pending ? '…' : r.exit === null ? 'none (killed)' : r.exit}\nscript      ${r.sc.name}\nsha256      ${(r.sha || '').slice(0, 16)}…\nlogged to   actions.jsonl, Fluent Bit`)}</pre></div>
+      </div></td></tr>`;
+    }).join('');
+  }
+
+  // ---- Timeline ----
+  const SPAN = 30000, LX = 160;
+  let lastUart = 0;
+  function drawTimeline() {
+    const W = Math.max(720, $('tl').clientWidth || 1000), RW = W - LX - 12;
+    const now = nowMs();
+    if (now - lastUart > 1000 + Math.random() * 1000) { S.uart.push({ t: now, d: 60 + Math.random() * 160 }); lastUart = now; }
+    const ws = Math.max(0, now - SPAN + 2000);
+    const x = (t) => LX + ((t - ws) / SPAN) * RW;
+    const gpioOf = (r) => r.args.gpio;
+    const pins = [...new Set(S.runs.map(gpioOf).filter((g) => g !== undefined).concat(S.phase === 'armed' ? S.actions.map((a) => argsOf(a).gpio).filter((g) => g !== undefined) : []))].sort((p, q) => p - q);
+    const lanes = [{ kind: 'uart', label: 'UART', node: 'pi-a · CH0' }, ...pins.map((g) => ({ kind: 'gpio', g, label: `GPIO ${g}`, node: `${NODE} · action` }))];
+    const RH = 36, top = 28, H = top + lanes.length * RH + 8;
+    let s = '';
+    for (let k = Math.ceil(ws / 5000) * 5000; k <= ws + SPAN; k += 5000) {
+      const xx = x(k); if (xx < LX) continue;
+      s += `<line class="tick" x1="${xx}" x2="${xx}" y1="20" y2="${H}"/><text class="rul" x="${xx + 4}" y="14">+${(k / 1000).toFixed(0)} s</text>`;
+    }
+    lanes.forEach((ln, i) => {
+      const cy = top + i * RH + RH / 2;
+      s += `<text class="lbl" x="12" y="${cy}">${ln.label}</text><text class="lbl2" x="12" y="${cy + 14}">${ln.node}</text>`;
+      if (ln.kind === 'uart') {
+        s += `<line class="wire" x1="${LX}" x2="${W - 12}" y1="${cy}" y2="${cy}"/>`;
+        for (const b of S.uart) {
+          if (b.t + b.d < ws || b.t > now) continue;
+          const x1 = Math.max(LX, x(b.t)), x2 = Math.min(x(Math.min(b.t + b.d, now)), W - 12);
+          s += `<rect class="uart" x="${x1}" y="${cy - 9}" width="${Math.max(3, x2 - x1)}" height="18" rx="4"><title>UART, ${rel(b.t)}${b.boot ? ', boot log after reset' : ''}</title></rect>`;
+        }
+      } else {
+        const hi = cy - 9, lo = cy + 9;
+        const runs = S.runs.filter((r) => gpioOf(r) === ln.g && (r.tEffect ?? r.tStarted) <= now && r.tEnded >= ws).sort((p, q) => p.tStarted - q.tStarted);
+        const span = (r) => { const x1 = Math.max(LX, x(r.tEffect ?? r.tStarted)); return [x1, Math.min(Math.max(x1 + 3, x(Math.min(r.tEnded, now))), W - 12)]; };
+        const pts = [[LX, hi]];
+        for (const r of runs) { const [x1, x2] = span(r), lvl = r.args.level === 'high' ? hi - 6 : lo; pts.push([x1, hi], [x1, lvl], [x2, lvl], [x2, hi]); }
+        pts.push([Math.min(x(now), W - 12), hi]);
+        s += `<polyline class="gpio" points="${pts.map((p) => p.join(',')).join(' ')}"/>`;
+        for (const r of runs) {
+          const [x1, x2] = span(r);
+          s += `<rect class="inj" x="${x1 - 3}" y="${cy - 14}" width="${x2 - x1 + 6}" height="28" rx="4"><title>Injected · ${esc(r.a.name)} run ${r.runIndex} · ${r.tEffect === null ? 't_started ' + rel(r.tStarted) : 't_effect ' + rel(r.tEffect)} · ${r.outcome}</title></rect>`;
+        }
+      }
+    });
+    s += `<line class="now" x1="${x(now)}" x2="${x(now)}" y1="20" y2="${H}"/>`;
+    const tl = $('tl');
+    tl.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    tl.innerHTML = s;
+    S.uart = S.uart.filter((b) => b.t + b.d > ws - 1000);
+  }
+
+  // ---- Polling counter (GET …/actions) ----
+  setInterval(() => {
+    if (S.phase !== 'armed' || !S.pollEntry) return;
+    S.pollEntry.count += 1; S.pollEntry.t = nowMs();
+    S.pollEntry.res = { state: 'armed', actions: S.actions.map((a) => ({ action_id: a.action_id, runs: S.live[a.action_id].done, running: S.live[a.action_id].running, next_run: S.live[a.action_id].next === null ? null : iso(S.live[a.action_id].next) })) };
+    if (S.tab === 'core') {
+      const btn = document.querySelector(`[data-w="${S.wire.indexOf(S.pollEntry)}"] .c`);
+      if (btn) btn.textContent = `200 ×${S.pollEntry.count}`;
+      if (S.pollEntry.open) renderWire();
+    }
+  }, 2000);
+
+  function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 4000); }
+  function renderAll() { renderList(); renderMid(); renderArmBar(); renderWire(); renderRuns(); }
+
+  // ---- Edits ----
+  const num = (v) => (v === '' ? null : Number(v));
+  const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'a_$1').slice(0, 32);
+  function editAction(path, raw) {
+    const a = S.actions[S.view.i];
+    const [head, key] = path.split('.');
+    if (head === 'name') {
+      const wasAuto = a.action_id === slug(a.name);
+      a.name = raw; if (wasAuto) a.action_id = slug(raw);
+      const idIn = document.querySelector('#mid [data-path="action_id"]'); if (idIn) idIn.value = a.action_id;
+    } else if (head === 'action_id') a.action_id = raw.trim();
+    else if (head === 'timeout_s') a.timeout_s = num(raw);
+    else if (head === 'script') { a.script = raw; return true; }
+    else if (head === 'argsText') { a.argsText = raw; renderSdkPreview(); }
+    else if (head === 'trigger') a.trigger[key] = num(raw);
+    return false;
+  }
+  function editScript(path, raw) {
+    const sc = S.scripts[S.view.i], key = path.slice(2);
+    if (key === 'name') {
+      const old = sc.name; sc.name = raw.trim();
+      S.actions.forEach((a) => { if (a.script === old) a.script = sc.name; });
+      sc.file = `${sc.name}.${EXT[sc.interpreter]}`;
+    } else if (key === 'interpreter') { sc.interpreter = raw; sc.file = `${sc.name}.${EXT[raw]}`; }
+    else if (key === 'body') { sc.body = raw; sc.sha = ''; clearTimeout(editScript.h); editScript.h = setTimeout(() => rehash(sc), 250); }
+    renderScriptMeta();
+  }
+
+  function addScript(file, body, interpreter, uploaded) {
+    let base = slug(file.replace(/\.[^.]+$/, '')) || 'script';
+    let name = base, k = 2;
+    while (scriptByName(name)) name = `${base}_${k++}`;
+    const sc = { name, file: `${name}.${EXT[interpreter]}`, interpreter, body, sha: '', uploadedAt: uploaded ? nowMs() : null };
+    S.scripts.push(sc);
+    S.view = { kind: 'script', i: S.scripts.length - 1 };
+    renderAll(); rehash(sc);
+    return sc;
+  }
+
+  $('mid').addEventListener('input', (ev) => {
+    const p = ev.target.dataset.path; if (!p || S.phase !== 'draft') return;
+    let rerender = false;
+    if (p.startsWith('s.')) editScript(p, ev.target.value); else rerender = editAction(p, ev.target.value);
+    if (rerender) renderMid(); else showErrors();
+    renderList(); renderArmBar(); renderWire();
+  });
+  $('mid').addEventListener('click', (ev) => {
+    const tb = ev.target.closest('[data-trig]');
+    if (tb && S.phase === 'draft') {
+      const a = S.actions[S.view.i];
+      a.trigger = tb.dataset.trig === 'manual' ? { type: 'manual' } : { type: 'schedule', after_ms: 2000, every_ms: 3000, count: 5 };
+      renderAll(); return;
+    }
+    const os = ev.target.closest('[data-open-script]');
+    if (os) { ev.preventDefault(); S.view = { kind: 'script', i: S.scripts.findIndex((x) => x.name === os.dataset.openScript) }; renderAll(); return; }
+    const fb = ev.target.closest('[data-fire]');
+    if (fb && !fb.disabled) fire(fb.dataset.fire);
+  });
+  $('alist').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-a]'); if (!b) return;
+    S.view = { kind: 'action', i: Number(b.dataset.a) }; renderList(); renderMid();
+  });
+  $('slist').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-s]'); if (!b) return;
+    S.view = { kind: 'script', i: Number(b.dataset.s) }; renderList(); renderMid();
+  });
+  $('addBtn').addEventListener('click', () => {
+    let k = S.actions.length + 1; while (S.actions.some((a) => a.action_id === `action_${k}`)) k++;
+    S.actions.push({ action_id: `action_${k}`, name: `Action ${k}`, script: 'power_cycle', argsText: '{"gpio": 27, "off_ms": 2000}', timeout_s: 10, trigger: { type: 'manual' } });
+    S.view = { kind: 'action', i: S.actions.length - 1 }; renderAll();
+    const n = document.querySelector('#mid [data-path="name"]'); if (n) n.focus();
+  });
+  $('uploadBtn').addEventListener('click', () => $('fileIn').click());
+  $('fileIn').addEventListener('change', async () => {
+    const f = $('fileIn').files[0]; $('fileIn').value = '';
+    if (!f) return;
+    if (f.size > MAX_SCRIPT_BYTES) { toast(`${f.name} is ${fmtBytes(f.size)}. Scripts can be at most 64 KB.`); return; }
+    const body = await f.text();
+    const interp = /\.sh$/i.test(f.name) || /^#!.*\b(ba)?sh\b/.test(body) ? 'bash' : 'python3';
+    const sc = addScript(f.name, body, interp, true);
+    toast(`Uploaded ${f.name} to Core as ${sc.name}. It reaches ${NODE} when you arm an action that uses it.`);
+  });
+  $('newScriptBtn').addEventListener('click', () => addScript('new_script.py', EMPTY_SCRIPT, 'python3', false));
+  $('removeBtn').addEventListener('click', () => {
+    if (S.view.kind === 'action') {
+      if (S.actions.length < 2) return;
+      S.actions.splice(S.view.i, 1); S.view.i = Math.max(0, S.view.i - 1);
+    } else {
+      const sc = S.scripts[S.view.i];
+      if (S.actions.some((a) => a.script === sc.name)) return;
+      S.scripts.splice(S.view.i, 1); S.view = { kind: 'action', i: 0 };
+    }
+    renderAll();
+  });
+  $('armBtn').addEventListener('click', () => (S.phase === 'armed' ? stop() : openDialog()));
+  $('dlgCancel').addEventListener('click', closeDialog);
+  $('dlgOk').addEventListener('click', arm);
+  $('scrim').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') closeDialog();
+    if (ev.key === 'Tab') {
+      const f = [$('dlgCancel'), $('dlgOk')], i = f.indexOf(document.activeElement);
+      ev.preventDefault(); f[(i + (ev.shiftKey ? -1 : 1) + 2) % 2].focus();
+    }
+  });
+  $('scrim').addEventListener('click', (ev) => { if (ev.target === $('scrim')) closeDialog(); });
+  $('tabCore').addEventListener('click', () => { S.tab = 'core'; renderWire(); });
+  $('tabFb').addEventListener('click', () => { S.tab = 'fb'; renderWire(); });
+  $('wire').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-w],[data-fb]'); if (!b) return;
+    const list = b.dataset.w !== undefined ? S.wire : S.fb, i = Number(b.dataset.w ?? b.dataset.fb);
+    list[i].open = !list[i].open; renderWire();
+  });
+  $('runs').addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr[data-run]'); if (!tr) return;
+    const n = Number(tr.dataset.run); S.openRun = S.openRun === n ? null : n; renderRuns();
+  });
+
+  renderAll();
+  S.scripts.forEach(rehash);
+  setInterval(() => { drawTimeline(); tickCards(); }, 100);
+  drawTimeline();
+})();
+</script>
+</html>

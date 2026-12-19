@@ -523,3 +523,317 @@ say something new: add a new one that replaces it, and mark the old one
   end. The guide explains and links; `AGENTS.md`, `decisions.md` and the Node
   docs stay the source of truth.
 - **Date:** 2026-11-28.
+
+### D-33. Core controls the Node over HTTP, through the Node agent
+
+- **Decision:** a new program, the Node agent (`node/agent/`), is the only
+  program that starts pi5la, and Core controls it over plain HTTP in both
+  directions. Agreed by the team from the proposal in
+  `docs/proposals/core-node-control/` (version 2, which replaced a WebSocket
+  draft).
+    - The agent listens on port 8701 (`AGENT_PORT`) with FastAPI and uvicorn,
+      under `/api/v1`. Every route except `GET /node` needs
+      `Authorization: Bearer <NODE_TOKEN>`.
+    - Configuration is split in two JSON objects: the common session config,
+      the same for every Node, sent with `POST /sessions`; and a config per
+      function, sent with `…/capture/start` (and later `…/actions/start`).
+    - Routes in this first step: `GET /node`, `POST /sessions`,
+      `GET /sessions/{id}`, `POST /sessions/{id}/capture/start`,
+      `POST /sessions/{id}/capture/stop`, `POST /sessions/{id}/close`.
+      Pairing (`/pairing`) and Actions come in later steps.
+    - States: Online (no session), Ready (session open), Running (Capture
+      running). Unpaired comes with pairing. Unreachable is Core's view only.
+    - Every order can be repeated with the same answer. A capture start
+      answers once pi5la has stayed up for 0.5 s; a stop answers once it has
+      exited (SIGINT, then SIGKILL after 10 s).
+    - One error body for everything: `{"error", "detail", "state", ...}`.
+    - The agent sends `PUT <CORE_URL>/api/v1/nodes/<NODE_NAME>/status` at
+      start, on every change and every 5 s, with the whole status, its own
+      `address` and a `reason`. A failed send is retried after 1, 2, 4 … 30 s;
+      a 401 stops sending. Core marks a Node Unreachable after 15 s.
+    - Each session folder is `<CAPTURES_DIR>/<session_id>/` and holds
+      `session.json`, `capture.json` (one entry per Capture run with the
+      config and the pi5la arguments), `pi5la.log` and the bursts. The folder
+      name is the session ID, so sr2es puts it on every event unchanged.
+    - Capture arguments are built by `web_ui/args.py capture_command()`, so
+      the agent and the test page check a capture with the same rules. The
+      session's `dut_id` becomes `--dut-id`.
+    - Events are unchanged: pi5la → sr2es → Fluent Bit (D-27).
+    - `CORE_URL` and `NODE_TOKEN` are typed into `node.conf` for now; pairing
+      will fill them in.
+- **Why:** HTTP needs no connection to keep open, no reconnect logic and no
+  message framing, every call can be tried with `curl`, and FastAPI produces
+  `openapi.json` for the Core team (`node_agent.py --print-openapi`). The
+  status push covers what a WebSocket would have given: Core learns the
+  Node's address, sees changes at once and notices a lost Node within 15 s.
+  One owner of pi5la means Capture and, later, Actions cannot fight over
+  `/dev/pio0` and the pins.
+- **Date:** 2026-12-05.
+
+### D-34. Capture start takes channels and buses, and the agent writes a capture plan
+
+- **Decision:** the body of `POST /sessions/{id}/capture/start` is the one
+  Core's channel screen builds (POC 1, `docs/proposals/node-channel-config/`),
+  replacing the one-bus body of D-33.
+    - `channels`: every channel that is on, with its `name`, `protocol`
+      (`uart`, `spi`, `i2c` or `raw`), `type` (its wire in the bus: `rx`,
+      `tx`, `clk`, `mosi`, `miso`, `cs`, `scl`, `sda` or `level`) and
+      `bus_name`. `buses`: one decoder per bus, with `wires` (type to
+      channel) and `options` checked against the protocol (baud and framing,
+      SPI mode, bit order and chip select, I2C address bits).
+    - `capture_plan.build_plan()` refuses a body whose channels and buses
+      disagree, a bus without the types its protocol needs, and a rate that
+      is not 200 MHz divided by a whole number or is over the limit for the
+      recorded block (50 MSa/s for 8 channels, 100 for 4, 200 for 1 or 2,
+      D-05). The error names the field, for example `buses.1.wires`.
+    - PIO records channels 0 to N−1 from GPIO 2, where N (1, 2, 4 or 8) is set
+      by the highest channel that is on. The agent passes N as `--channels`.
+    - No per-channel trigger: any edge on any recorded channel opens a burst,
+      as before.
+    - The agent writes `capture_plan.json` into the session folder before
+      pi5la starts. sr2es reads it to decode every bus of a burst (D-35), so
+      pi5la's C code does not change.
+    - pi5la is still told one protocol, which it records in each sidecar for
+      tools that do not read the plan: the UART bus on its rx channel when it
+      is the only bus to decode, else raw.
+- **Why:** an analyst wires several buses to one Node and expects each to be
+  decoded on its own. Every burst already holds every recorded channel, so
+  decoding several buses is several decoders over the same burst, driven by
+  one plan file. Keeping the plan beside the bursts needs no new pi5la flag.
+- **Date:** 2026-12-06.
+
+### D-35. sr2es decodes every bus of a burst from the capture plan
+
+- **Decision:** when a burst's session folder has `capture_plan.json`, sr2es
+  decodes every bus in it from that burst, and the sidecar's single protocol
+  is not used. Supported: UART (rx and tx, with baud, data bits, parity and
+  stop bits), SPI (mode, bit order, chip select polarity), I2C, and raw.
+    - Decoding is one generic sigrok runner plus a description per protocol
+      (`BUS_DECODERS` in `sr2es.py`): sigrok's decoder id, its wire names, how
+      the plan's options map to sigrok's, and the annotation classes per
+      direction. Adding a protocol sigrok knows is a new description, plus the
+      protocol in Core's channel screen and the agent's models.
+    - sigrok-cli 0.7 prints annotations without their class, so each
+      direction is its own sigrok run (UART rx and tx, SPI MOSI and MISO).
+    - Messages: SPI with chip select gives one message per CS window (sigrok's
+      transfer annotation); I2C gives one per transaction, Start to Stop, with
+      `psf.i2c_address`, `i2c_rw` and `i2c_nack_count`; UART and SPI without
+      CS are split where the line is idle for longer than `--gap-bytes` times
+      the typical byte. A raw bus gives one document per burst in which its
+      channel moved.
+    - Every event gets `psf.bus_name`, `psf.direction`, `psf.port` (the
+      channel's name), `psf.channel_names` and `psf.<protocol>_<wire>_channel`
+      for each wire, beside the protocol's own settings.
+    - A burst keeps its `.sr` after shipping only when every bus is raw.
+    - sigrok's I2C decoder finds 10-bit addresses itself, so the plan's
+      `address_bits` is kept for information only.
+    - The SPI approach (one run per direction, transfer annotations with CS)
+      follows Bishoy Kamel's `node/decode-with-different-protocols` branch; the
+      pi5la `--protocol uart-spi` and `--spi-*` flags from that branch are not
+      taken, because the plan carries the wiring.
+- **Why:** one code path for every protocol, driven by data, so the dropdown
+  in Core can grow without new decoding code, and each bus of a burst is
+  decoded on its own.
+- **Date:** 2026-12-06.
+
+### D-36. Core sends two JSONs to each Node and takes its status reports
+
+- **Decision:** Core's Node client (`core/backend/app/node/client.py`) talks
+  to the Node agent over D-33 only. Each Node gets two JSON objects:
+    - the **common session config**, the same for every Node, when the
+      analyst confirms a session (`POST /api/v1/sessions`): session name,
+      analyst, `dut_id` and the DUT block (name, model, voltage, notes);
+    - its **own capture config** at Start
+      (`POST /api/v1/sessions/{id}/capture/start`): the channels and buses
+      saved for that Node in the Nodes panel (D-34), or the default of one
+      UART receive line on ch0.
+    - Save in the Nodes panel keeps the config in Core and checks it with the
+      agent's rules (`app/models/capture.py`); nothing is sent to the Node
+      then. Stop is `capture/stop` then `close`; undoing a Start that failed
+      on another Node only stops Capture, so the session stays open.
+    - A session the Node still holds from a setup that never started is
+      closed first; the agent's 409 names it in `session_id`.
+    - One shared token, `WIRESPLOIT_NODE_TOKEN` in Core's `.env` and
+      `NODE_TOKEN` in each Node's `node.conf`, until pairing exists.
+    - Core takes `PUT /api/v1/nodes/{node_id}/status` with that token and maps
+      Online, Ready and Running to online, ready and recording; a failed
+      Capture shows as error with the Node's reason. The `node_id` must be one
+      of `WIRESPLOIT_NODES`, which now lists agent addresses on port 8701.
+    - The Capture tab of the Nodes panel is the POC 1 screen
+      (`CaptureChannels.jsx`, `lib/captureConfig.js`).
+    - `tools/dev_with_agents.py` runs Core in memory with two real agents and
+      the fake pi5la, for trying the UI without Elasticsearch or a Pi.
+      `tests/test_node_agent.py` runs Core against the real agent the same
+      way. `tools/fake_pi_node.py` still speaks the old routes and no longer
+      works with Core's client.
+- **Why:** the team agreed on D-33's two JSONs; keeping the capture config in
+  Core until Start means one owner, and the Node always records exactly what
+  came with the Start it runs.
+- **Date:** 2026-12-06.
+
+### D-37. Nodes announce themselves to Core under their NODE_NAME
+
+- **Decision:** Core learns its Nodes from their status reports, not from a
+  list. Each Node agent already sends `PUT <CORE_URL>/api/v1/nodes/<NODE_NAME>/status`
+  with its address every 5 s (D-33). The first report with a valid token adds
+  the Node to that Core under its `NODE_NAME`; a report with a new address
+  moves it. Core keeps these Nodes in memory (`AnnouncedNodeDirectory`), so
+  after a restart each Node is back within 5 s.
+    - `WIRESPLOIT_NODES` is optional, for a Node that cannot reach Core.
+    - Saved node records in Elasticsearch (roles) no longer add Nodes to the
+      list: the team shares one Elasticsearch, so they would make every Core
+      call every Node.
+    - A first report without an address, or with a bad one, gets 400.
+- **Why:** a teammate's Core listed `repi` in its `WIRESPLOIT_NODES`, kept
+  calling it and filled the agent's log with 404s. With announcements a Core
+  sees only the Nodes whose `CORE_URL` points at it, and the Node's name has
+  one source: `NODE_NAME` in its `node.conf`.
+- **Date:** 2026-12-08.
+- **Registration part replaced by D-39** (2026-12-16). Nodes still announce
+  themselves, but by `POST /api/v1/nodes/announce` and pairing, not by the
+  first status report. A Node set up by hand with `NODE_TOKEN` still works
+  (D-39).
+
+### D-38. Nodes detect their capabilities and report them to Core
+
+- **Decision:** each Node agent scans the hardware attached to it and reports
+  the result to Core.
+    - Detection is universal. The agent reads the Linux device classes in
+      `/sys` (`net`, `bluetooth`, `tty`, `spi_master`), the I2C adapters in
+      `/sys/bus/i2c/devices`, and adds each USB device no class claims, by
+      name only. I2C is read from the bus folder because
+      `/sys/class/i2c-adapter` does not exist on Raspberry Pi OS Trixie. There is no device
+      table, so an Ubertooth or a UART cable shows up without a code change.
+    - The onboard logic analyzer is available when the `pi5la` binary exists
+      and `/dev/pio0` is present. Its record has `id: onboard`.
+    - A thread polls every 2 s, using only the standard library. The folders
+      it reads are `SYS_ROOT` and `DEV_ROOT` (default `/sys` and `/dev`), so
+      tests and the dev setup scan a fake tree.
+    - `capabilities_rev` is the first 12 hex digits of the sha256 of the
+      canonical record list. Every status carries the rev. The full list goes
+      with `reason: start` and whenever the rev in Core's last 2xx reply
+      differs from the current one.
+    - Core keeps the list in memory and echoes the rev in the status reply.
+      After a restart it answers `null` and gets the list again.
+    - Core refuses Start with 409 when the onboard analyzer is unavailable, or
+      when a reported list has no onboard record ("no logic analyzer"). A Node
+      whose capabilities are not known yet is never blocked.
+    - The web application shows capabilities only in the Capabilities tab of
+      the Node dialog. The Capture tab limits its channel widths to what the
+      onboard record reports.
+- **Why:** Core needs to know what each Node can do (Ubertooth, UART cables,
+  network) to show it, to limit the capture settings and to refuse a start
+  that cannot work. `pyudev` and udev rules were rejected: the agent needs a
+  full scan at start anyway, and both add a dependency or a deploy step.
+- **Date:** 2026-12-10.
+
+### D-39. Nodes find Core by mDNS and are paired with a sticker code
+
+- **Decision:** a Node finds Core by browsing `_wiresploit-core._tcp` (mDNS,
+  DNS-SD). Not paired, it announces itself to every Core it finds
+  (`POST /api/v1/nodes/announce`, every 5 s); the analyst pairs it in the web
+  application with the code on its sticker, and Core sends it its own token,
+  its `core_id` and an LED colour. Paired, it sends its status every 5 s to
+  that Core only, found again by `core_id` if Core's address changes, and
+  refuses every other Core. Replaces the registration part of D-37.
+    - `node_id` is the Pi serial (`/sys/firmware/devicetree/base/serial-number`);
+      `NODE_NAME` is a label. `PAIRING_CODE` is in `node.conf` (mode 600);
+      the pairing is in `<install_dir>/pairing.json` (mode 600). `unpair.sh`
+      deletes it.
+    - Core lost: after 3 failed 5 s status sends in a row the agent stops
+      Capture and closes the session folder, once, and the state becomes
+      Online. It then looks for Core again and keeps its pairing. On recovery,
+      Core does not reopen the lost session; the analyst must open a new one.
+      If a recovered report still says Ready or Running, Core closes that
+      session before accepting the Node as Online. A 401 from its own Core
+      means Core forgot it: the agent deletes `pairing.json` and announces again.
+    - Events follow the pairing. Core's TXT record carries `events` (Fluent
+      Bit's port). When `FLUENT_BIT_URL` is empty, the agent starts pi5la with
+      `FLUENT_BIT_URL=http://<core-host>:<events>/` in its environment, taken
+      from the paired Core's record at each Capture start, and sr2es inherits
+      it. A Core given by `CORE_URL` uses its host on port 9880. A
+      `FLUENT_BIT_URL` set in `node.conf` or the environment always wins. An
+      unpaired Node has no events address, so its bursts stay local.
+    - A Node with `NODE_TOKEN` set never announces and cannot be paired from
+      the web application: clear `NODE_TOKEN` in `node.conf` to pair it.
+    - `CORE_URL` stays as an override for networks that block multicast. When
+      it is set the Node uses only that Core and does no `core_id` check for
+      it, because a fixed URL carries no `core_id`. It announces there while
+      not paired and reports there once paired.
+    - `NODE_TOKEN` stays as a legacy mode (D-37). A Node with `NODE_TOKEN`
+      and no pairing sends status to `CORE_URL` (or the host of
+      `FLUENT_BIT_URL` on `CORE_PORT`) with that token, as before. A paired
+      Node accepts both its pairing token and `NODE_TOKEN`. A Node in this
+      mode shows no LED colour (white).
+    - LED pins: `LED_PINS=13,19,26` in `node.conf` (red, green, blue, header
+      pins 33, 35, 37; GND on pin 39). Empty means no LED. GPIO 19 is also
+      SPI1 MISO, so the LED and the `spi1` overlay cannot be used together.
+      The driver closes the lines low if it fails. Never use GPIO 2 to 9, 14,
+      15 or 20 (Capture, UART, loopback test).
+    - Plain HTTP is accepted on the lab network: anyone on it can read a
+      Node's token in `POST /pair` or a status report.
+- **Hardware safety:** Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant. Overvoltage destroys the RP1 chip, which is soldered to the board, so the Pi is lost. Connect the LEDs only between GPIO 13,
+  19 and 26 and GND, each through a 330 Ω resistor. Never connect them to
+  pin 2 or 4 (5 V).
+- **Why:** every Node needed `CORE_URL` and a shared `NODE_TOKEN` typed into
+  its `node.conf`, and each new address on the lab network meant editing every
+  Pi. mDNS is the standard way to announce a service on a local network, needs
+  no internet (BR-ENV-02) and was cheaper and sturdier than our own UDP
+  broadcast format. A token per Node, given at pairing, replaces the shared
+  one.
+- **Date:** 2026-12-16.
+
+### D-40. Protocols are the decoders the Node's sigrok has
+
+- **Decision:** the protocols an analyst can pick for a bus are the protocol
+  decoders of the sigrok-cli installed on that Node, and their options are
+  sigrok's own. Updates D-34 (option names) and D-35 (decoding).
+    - The agent reads the catalog once at start, in the capability watcher's
+      thread, and again only when the sigrok-cli binary changes
+      (`agent/decoders.py`): `sigrok-cli -V` for the versions, `-L` for the
+      ids, and one `-P id1,id2,... --show` for every decoder's channels and
+      options. Only decoders with `logic` input are kept; stacked decoders
+      such as `eeprom24xx` need another decoder's output. sigrok-cli 0.7.2
+      crashes on `cc1101`; the reader skips a crashing decoder and reads the
+      rest. It takes about 1 s in the Node dev container and 1.6 s on a Pi 5
+      (repi, 2026-12-17), and gives 60 decoders, 33 KB of JSON.
+    - The catalog goes to Core as one more capability record (D-38):
+      `id: sigrok`, `kind: decoders`, with `detail.decoders` (each
+      `{id, name, long_name, channels: [{id, name, desc, required}],
+      options: [{id, desc, default, values}]}`), `sigrok_cli`,
+      `libsigrokdecode`, `source` and `skipped`. Without sigrok-cli the
+      record has `source: builtin` and the UART, SPI and I2C descriptions
+      recorded from sigrok-cli 0.7.2 (`agent/decoders_builtin.json`; Core and
+      the web application keep copies, and tests check they agree).
+    - A capture config's `protocol` is a sigrok decoder id or `raw`. A
+      channel's `type` is one of the decoder's channel ids. A bus needs every
+      required channel of its decoder. `options` use sigrok's ids and values
+      (`baudrate`, `cpol`, `cpha`, `bitorder`, `cs_polarity`, ...); the agent
+      fills in the defaults and refuses unknown options and values outside a
+      decoder's list. `format` is set by sr2es and not offered.
+    - Options saved before this decision are converted where they are read
+      (Core's model, the agent, the web application, sr2es for version 1
+      plans): uart `baud` -> `baudrate` and `stop_bits` 2 -> 1.0 (sigrok's
+      UART has no 2.0; a receiver needs only the first stop bit); spi `mode`
+      -> `cpol` and `cpha`, `bit_order` -> `bitorder`, `_` -> `-`; i2c
+      `address_bits` is dropped. SPI no longer needs mosi or miso: sigrok's
+      SPI requires only clk.
+    - `capture_plan.json` is version 2: options are sigrok-native, and each
+      bus carries `decoder_name`. sr2es still reads version 1.
+    - sr2es keeps its detailed descriptions for UART, SPI and I2C. Any other
+      decoder is decoded by a generic runner: one sigrok run with every
+      annotation class, annotations grouped by idle gap into events with
+      `protocol` set to the decoder's name and `psf.decoder`,
+      `psf.annotations` (up to 64 texts, single-character bit values left
+      out) and `psf.annotation_count`. Lines that are one hex byte form the
+      payload. No top-level event field is added (D-29).
+    - Core checks a saved config against the Node's own catalog when the Node
+      has reported it, and answers 422 when it does not fit; otherwise it
+      checks UART, SPI and I2C with the built-in catalog and leaves other
+      decoders to the agent at Start.
+- **Why:** the analyst should see exactly what the Node can decode, with the
+  options sigrok actually takes, instead of a fixed list of three that has to
+  be changed in three places for every new protocol. Using sigrok's names
+  removes a translation layer that had already drifted (sigrok's UART has no
+  2.0 stop bits; its SPI does not need a data line).
+- **Date:** 2026-12-17.

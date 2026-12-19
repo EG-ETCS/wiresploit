@@ -1,0 +1,1 @@
+{"timestamp":"2026-11-29T16:00:00Z","node_id":"cap-01","session_id":"test-01","event_type":"onboard","protocol":"UART","duration":1004500,"length_bytes":12,"payload_hex":"68656c6c6f20776f726c64"}

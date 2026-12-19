@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Node channel configuration (POC 1)</title>
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand/fonts.css">
+<link rel="stylesheet" href="brand/colors.css">
+<!--
+  POC 1: the Node's channel screen, laid out like a logic analyzer app
+  (channel list on the left, device settings on the right). Standalone: no
+  Core, Elasticsearch or Pi. It shows the body Core would send to the Node
+  agent at capture start. Owner: node. See ../core-node-control/ (D-33).
+-->
+<style>
+html { color-scheme: light; }
+html.ws-dark { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ws-bg); color: var(--ws-text); font: 400 14px/20px var(--ws-font-text); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+h1, h2, h3 { font-family: var(--ws-font-display); margin: 0; }
+.mono { font-family: var(--ws-font-mono); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; }
+button, input, select { font: inherit; color: inherit; }
+
+.topbar { height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 24px; border-bottom: 1px solid var(--ws-line); }
+.topbar img { height: 20px; }
+.topbar .title { font: 600 14px/20px var(--ws-font-text); }
+.topbar .note { color: var(--ws-text-muted); font-size: 12px; }
+.topbar .spacer { flex: 1; }
+
+.shell { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: calc(100vh - 56px); }
+.main { padding: 24px; min-width: 0; }
+.side { border-left: 1px solid var(--ws-line); background: var(--ws-panel); padding: 24px; display: flex; flex-direction: column; gap: 24px; }
+
+.eyebrow { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); margin: 0 0 8px; }
+.muted { color: var(--ws-text-muted); }
+.small { font-size: 12px; line-height: 16px; }
+
+.btn { height: 36px; padding: 0 16px; border-radius: 6px; font-weight: 600; border: 1px solid var(--ws-line); background: transparent; cursor: pointer; transition: background 150ms ease-out; }
+.btn:hover { background: var(--ws-panel); }
+.btn-ghost { border: 0; background: transparent; color: var(--ws-text-muted); cursor: pointer; height: 32px; padding: 0 8px; border-radius: 6px; }
+.btn-ghost:hover { color: var(--ws-text); }
+
+select, input[type=text] { height: 36px; border: 1px solid var(--ws-line); border-radius: 6px; background: var(--ws-bg); padding: 0 8px; min-width: 0; }
+select:focus, input[type=text]:focus { border-color: var(--ws-text); outline: none; }
+input.bad, select.bad { border-color: var(--ws-signal); }
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 500; color: var(--ws-text-muted); }
+
+/* Channel buttons, like a logic analyzer's digital channel grid. */
+.chgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.chbtn { height: 40px; border-radius: 6px; border: 1px solid var(--ws-line); background: var(--ws-bg); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 14px; transition: background 150ms ease-out; }
+.chbtn .n { font: 600 14px/16px var(--ws-font-mono); }
+.chbtn .g { font: 500 11px/14px var(--ws-font-mono); color: var(--ws-text-subtle); }
+.chbtn[aria-pressed=true] { background: var(--ws-text); border-color: var(--ws-text); color: var(--ws-bg); }
+.chbtn[aria-pressed=true] .g { color: var(--ws-bg); opacity: .8; }
+.chbtn.recorded[aria-pressed=false] { border-style: dashed; border-color: var(--ws-text-subtle); }
+.chrow-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+.chip { display: inline-flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--ws-bg); border: 1px solid var(--ws-line); font-size: 12px; font-weight: 500; }
+
+/* Channel list. */
+.lanes { border: 1px solid var(--ws-line); border-radius: 10px; overflow: hidden; }
+.lane-head, .lane { display: grid; grid-template-columns: 88px minmax(120px, 1.4fr) 128px 112px minmax(110px, 1fr); gap: 12px; align-items: center; padding: 0 16px; }
+.lane-head { height: 36px; font-size: 12px; font-weight: 600; color: var(--ws-text-muted); border-bottom: 1px solid var(--ws-line); background: var(--ws-panel); }
+.lane { min-height: 56px; border-bottom: 1px solid var(--ws-line); padding-top: 8px; padding-bottom: 8px; }
+.lane:last-child { border-bottom: 0; }
+.lane:hover { background: var(--ws-panel); }
+.lane .id { display: flex; flex-direction: column; }
+.lane .id .n { font: 600 13px/18px var(--ws-font-mono); }
+.lane .id .g { font: 500 11px/16px var(--ws-font-mono); color: var(--ws-text-subtle); }
+.lane select, .lane input[type=text] { width: 100%; }
+.sq { width: 8px; height: 8px; border-radius: 2px; flex: none; display: inline-block; }
+.sq.uart { background: var(--ws-lane-uart); }
+.sq.spi { background: var(--ws-lane-spi); }
+.sq.i2c { background: var(--ws-lane-i2c); }
+.sq.raw { background: transparent; border: 1.5px solid var(--ws-text-muted); }
+.proto { display: flex; align-items: center; gap: 8px; }
+.empty { padding: 24px 16px; color: var(--ws-text-muted); }
+
+/* Decoders. */
+.dec { background: var(--ws-bg); border: 1px solid var(--ws-line); border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.dec + .dec { margin-top: 8px; }
+.dec-head { display: flex; align-items: center; gap: 8px; }
+.dec-head .name { font-weight: 600; }
+.dec-head .wires { margin-left: auto; font: 500 11px/16px var(--ws-font-mono); color: var(--ws-text-muted); }
+.dec-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.err { color: var(--ws-signal); font-size: 12px; line-height: 16px; margin: 0; }
+
+.request { margin-top: 24px; }
+.request pre { margin: 0; background: var(--ws-panel); border-radius: 10px; padding: 16px; font: 500 12px/18px var(--ws-font-mono); overflow-x: auto; }
+.request-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.request-head .eyebrow { margin: 0; }
+.request-head .status { margin-left: auto; font-size: 12px; }
+.ok { color: var(--ws-text-muted); }
+
+@media (max-width: 1023px) {
+  .shell { grid-template-columns: 1fr; }
+  .side { border-left: 0; border-top: 1px solid var(--ws-line); order: -1; }
+}
+@media (max-width: 639px) {
+  .main, .side { padding: 16px; }
+  .topbar { padding: 0 16px; }
+  .topbar .note { display: none; }
+  .lane-head { display: none; }
+  .lane { grid-template-columns: 1fr 1fr; }
+  .lane .id { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <img id="logo" src="brand/wiresploit-logo.svg" alt="wiresploit">
+  <span class="title">Node channel configuration</span>
+  <span class="note">POC 1 · standalone, no Core or Pi behind it</span>
+  <span class="spacer"></span>
+  <button class="btn-ghost" id="theme" type="button" aria-pressed="false">Dark theme</button>
+</header>
+
+<div class="shell">
+  <main class="main">
+    <p class="eyebrow">Channels</p>
+    <div class="lanes" role="table" aria-label="Channels that are on">
+      <div class="lane-head" role="row">
+        <span role="columnheader">Channel</span>
+        <span role="columnheader">Name</span>
+        <span role="columnheader">Protocol</span>
+        <span role="columnheader">Type</span>
+        <span role="columnheader">Bus</span>
+      </div>
+      <div id="lanes"></div>
+    </div>
+
+    <section class="request" aria-labelledby="req-title">
+      <div class="request-head">
+        <p class="eyebrow" id="req-title">Body sent to the Node agent at Start</p>
+        <span class="status" id="req-status"></span>
+        <button class="btn" type="button" id="copy">Copy JSON</button>
+      </div>
+      <pre id="request" class="mono"></pre>
+    </section>
+  </main>
+
+  <aside class="side" aria-label="Device settings">
+    <section>
+      <p class="eyebrow">Device settings</p>
+      <div class="chgrid" id="chgrid" role="group" aria-label="Turn channels on or off"></div>
+      <div class="chrow-actions">
+        <button class="btn-ghost" type="button" id="all-on">All on</button>
+        <button class="btn-ghost" type="button" id="all-off">All off</button>
+      </div>
+    </section>
+
+    <section>
+      <p class="eyebrow">Sample rate</p>
+      <p class="small" style="margin:0 0 8px"><span class="chip" id="recorded"></span></p>
+      <label class="field" for="rate">Rate
+        <select id="rate"></select>
+      </label>
+      <p class="small muted" id="rate-note" style="margin:8px 0 0"></p>
+    </section>
+
+    <section>
+      <p class="eyebrow">Decoders</p>
+      <p class="small muted" style="margin:0 0 8px">One per bus. Channels with the same bus name form one decoder.</p>
+      <div id="decoders"></div>
+    </section>
+  </aside>
+</div>
+
+<script>
+'use strict';
+
+// Each protocol's channel types, and the ones a bus must have.
+const TYPES = { uart: ['rx', 'tx'], spi: ['clk', 'mosi', 'miso', 'cs'], i2c: ['scl', 'sda'], raw: ['level'] };
+const REQUIRED = { uart: ['rx'], spi: ['clk'], i2c: ['scl', 'sda'], raw: [] };
+const PROTOCOL_NAMES = { uart: 'UART', spi: 'SPI', i2c: 'I2C', raw: 'Raw' };
+
+// Clean rates: 200 MHz PIO clock / a whole number (D-05), in MSa/s.
+const CLEAN_RATES = [1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200];
+// Sustained limit per recorded channel count: 50 MB/s of packed samples (D-05).
+const MAX_RATE = { 1: 200, 2: 200, 4: 100, 8: 50 };
+const BASE_GPIO = 2;
+
+const DEFAULT_OPTIONS = {
+  uart: { baud: 115200, data_bits: 8, parity: 'none', stop_bits: 1 },
+  spi: { mode: 0, bit_order: 'msb_first', cs_polarity: 'active_low' },
+  i2c: { address_bits: 7 },
+  raw: {},
+};
+const OPTION_FIELDS = {
+  uart: [
+    ['baud', 'Baud rate', [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]],
+    ['data_bits', 'Data bits', [5, 6, 7, 8]],
+    ['parity', 'Parity', ['none', 'even', 'odd']],
+    ['stop_bits', 'Stop bits', [1, 2]],
+  ],
+  spi: [
+    ['mode', 'SPI mode', [0, 1, 2, 3]],
+    ['bit_order', 'Bit order', ['msb_first', 'lsb_first']],
+    ['cs_polarity', 'Chip select', ['active_low', 'active_high']],
+  ],
+  i2c: [['address_bits', 'Address bits', [7, 10]]],
+  raw: [],
+};
+
+const state = {
+  rate: 50,
+  channels: [
+    { on: true, name: 'console_rx', protocol: 'uart', type: 'rx', bus: 'console' },
+    { on: true, name: 'console_tx', protocol: 'uart', type: 'tx', bus: 'console' },
+    { on: true, name: 'flash_clk', protocol: 'spi', type: 'clk', bus: 'flash' },
+    { on: true, name: 'flash_mosi', protocol: 'spi', type: 'mosi', bus: 'flash' },
+    { on: false, name: '', protocol: 'spi', type: 'miso', bus: 'flash' },
+    { on: false, name: '', protocol: 'i2c', type: 'scl', bus: 'sensor' },
+    { on: false, name: '', protocol: 'i2c', type: 'sda', bus: 'sensor' },
+    { on: false, name: 'reset', protocol: 'raw', type: 'level', bus: 'reset' },
+  ],
+  options: {},
+};
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === 'text') node.textContent = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (value !== false && value != null) node.setAttribute(key, value === true ? '' : value);
+  }
+  for (const child of [].concat(children)) if (child) node.append(child);
+  return node;
+}
+
+function selectEl(value, values, onChange, attrs = {}, labels = {}) {
+  const node = el('select', { ...attrs, onchange: (e) => onChange(e.target.value) });
+  for (const v of values) node.append(el('option', { value: String(v), text: labels[v] || String(v), selected: String(v) === String(value) }));
+  return node;
+}
+
+/** Smallest PIO block (1, 2, 4 or 8 channels from GPIO 2) that holds every channel that is on. */
+function recordedWidth() {
+  const on = state.channels.map((c, i) => (c.on ? i : -1)).filter((i) => i >= 0);
+  if (!on.length) return 0;
+  const highest = Math.max(...on) + 1;
+  return [1, 2, 4, 8].find((n) => n >= highest);
+}
+
+/** Group the channels that are on into buses, with the problems each one has. */
+function buses() {
+  const result = new Map();
+  state.channels.forEach((c, i) => {
+    if (!c.on) return;
+    const name = c.bus.trim();
+    const key = name || `(ch${i} has no bus)`;
+    if (!result.has(key)) result.set(key, { name, protocol: c.protocol, wires: {}, problems: [], channels: [] });
+    const bus = result.get(key);
+    bus.channels.push(i);
+    if (!name) bus.problems.push(`Give ch${i} a bus name.`);
+    if (bus.protocol !== c.protocol) bus.problems.push(`ch${i} is ${PROTOCOL_NAMES[c.protocol]}, but bus ${name} is ${PROTOCOL_NAMES[bus.protocol]}.`);
+    else if (bus.wires[c.type] != null) bus.problems.push(`ch${bus.wires[c.type]} and ch${i} are both ${c.type}.`);
+    else bus.wires[c.type] = i;
+  });
+  for (const bus of result.values()) {
+    for (const type of REQUIRED[bus.protocol]) if (bus.wires[type] == null) bus.problems.push(`Needs a ${type} channel.`);
+    if (bus.protocol === 'spi' && bus.wires.mosi == null && bus.wires.miso == null) bus.problems.push('Needs a mosi or miso channel.');
+    // Settings are kept per bus name, and reset when the bus changes protocol.
+    if (bus.name && (!state.options[bus.name] || state.options[bus.name].protocol !== bus.protocol)) {
+      state.options[bus.name] = { protocol: bus.protocol, ...DEFAULT_OPTIONS[bus.protocol] };
+    }
+  }
+  return [...result.values()];
+}
+
+function renderChannelButtons() {
+  const grid = $('chgrid');
+  grid.replaceChildren();
+  const width = recordedWidth();
+  state.channels.forEach((c, i) => {
+    grid.append(el('button', {
+      type: 'button',
+      class: 'chbtn' + (i < width ? ' recorded' : ''),
+      'aria-pressed': String(c.on),
+      'aria-label': `Channel ${i}, GPIO ${BASE_GPIO + i}, ${c.on ? 'on' : 'off'}`,
+      onclick: () => { c.on = !c.on; render(); },
+    }, [el('span', { class: 'n', text: String(i) }), el('span', { class: 'g', text: `GPIO${BASE_GPIO + i}` })]));
+  });
+}
+
+function renderLanes() {
+  const lanes = $('lanes');
+  lanes.replaceChildren();
+  const on = state.channels.map((c, i) => [c, i]).filter(([c]) => c.on);
+  if (!on.length) {
+    lanes.append(el('div', { class: 'empty', text: 'No channel is on. Turn on the channels you wired in Device settings.' }));
+    return;
+  }
+  for (const [c, i] of on) {
+    const nameInput = el('input', { type: 'text', value: c.name, placeholder: `ch${i}`, 'aria-label': `Channel ${i} name`, maxlength: 32,
+      oninput: (e) => { c.name = e.target.value; renderRequest(); } });
+    const busInput = el('input', { type: 'text', value: c.bus, placeholder: 'bus name', 'aria-label': `Channel ${i} bus`, maxlength: 32,
+      onchange: (e) => { c.bus = e.target.value.trim(); render(); } });
+    lanes.append(el('div', { class: 'lane', role: 'row' }, [
+      el('div', { class: 'id', role: 'cell' }, [el('span', { class: 'n', text: `ch${i}` }), el('span', { class: 'g', text: `GPIO${BASE_GPIO + i}` })]),
+      el('div', { role: 'cell' }, nameInput),
+      el('div', { class: 'proto', role: 'cell' }, [
+        el('span', { class: `sq ${c.protocol}`, 'aria-hidden': 'true' }),
+        selectEl(c.protocol, Object.keys(TYPES), (v) => { c.protocol = v; c.type = TYPES[v][0]; render(); }, { 'aria-label': `Channel ${i} protocol` }, PROTOCOL_NAMES),
+      ]),
+      el('div', { role: 'cell' }, selectEl(c.type, TYPES[c.protocol], (v) => { c.type = v; render(); }, { 'aria-label': `Channel ${i} type` })),
+      el('div', { role: 'cell' }, busInput),
+    ]));
+  }
+}
+
+function renderRate() {
+  const width = recordedWidth();
+  const select = $('rate');
+  select.replaceChildren();
+  if (!width) {
+    $('recorded').textContent = 'No channel on';
+    $('rate-note').textContent = '';
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  $('recorded').textContent = `Records ch0–ch${width - 1} (${width} channel${width > 1 ? 's' : ''})`;
+  const limit = MAX_RATE[width];
+  let note = `Up to ${limit} MSa/s with ${width} channel${width > 1 ? 's' : ''}.`;
+  if (state.rate > limit) {
+    note = `Lowered from ${state.rate} to ${limit} MSa/s, the limit for ${width} channels.`;
+    state.rate = limit;
+  }
+  for (const r of CLEAN_RATES.filter((r) => r <= limit)) {
+    select.append(el('option', { value: String(r), text: `${r} MSa/s`, selected: r === state.rate }));
+  }
+  $('rate-note').textContent = note;
+}
+
+function renderDecoders(list) {
+  const box = $('decoders');
+  box.replaceChildren();
+  if (!list.length) {
+    box.append(el('p', { class: 'small muted', text: 'Turn on a channel to add a decoder.' }));
+    return;
+  }
+  for (const bus of list) {
+    const wires = Object.entries(bus.wires).map(([t, ch]) => `${t}=ch${ch}`).join(' ');
+    const card = el('div', { class: 'dec' }, [
+      el('div', { class: 'dec-head' }, [
+        el('span', { class: `sq ${bus.protocol}`, 'aria-hidden': 'true' }),
+        el('span', { class: 'name', text: bus.name || 'No bus name' }),
+        el('span', { class: 'muted small', text: PROTOCOL_NAMES[bus.protocol] }),
+        el('span', { class: 'wires', text: wires }),
+      ]),
+    ]);
+    const fields = OPTION_FIELDS[bus.protocol];
+    if (bus.name && fields.length) {
+      const opts = state.options[bus.name];
+      const grid = el('div', { class: 'dec-opts' });
+      for (const [key, label, values] of fields) {
+        const id = `opt-${bus.name}-${key}`;
+        grid.append(el('label', { class: 'field', for: id }, [label,
+          selectEl(opts[key], values, (v) => { opts[key] = typeof values[0] === 'number' ? Number(v) : v; renderRequest(); }, { id }),
+        ]));
+      }
+      card.append(grid);
+    } else if (bus.protocol === 'raw') {
+      card.append(el('p', { class: 'small muted', style: 'margin:0', text: 'Not decoded. Bursts keep the level changes.' }));
+    }
+    for (const problem of new Set(bus.problems)) card.append(el('p', { class: 'err', text: problem }));
+    box.append(card);
+  }
+}
+
+function requestBody(list) {
+  return {
+    rate: `${state.rate}M`,
+    gap: '100ms',
+    pre: '10ms',
+    post: '50ms',
+    channels: state.channels.map((c, i) => [c, i]).filter(([c]) => c.on).map(([c, i]) => ({
+      channel: i, name: c.name || `ch${i}`, protocol: c.protocol, type: c.type, bus_name: c.bus,
+    })),
+    buses: list.filter((b) => b.name).map((b) => {
+      const { protocol, ...options } = state.options[b.name];
+      return { bus_name: b.name, protocol: b.protocol, wires: b.wires, options };
+    }),
+  };
+}
+
+function renderRequest(list = buses()) {
+  const problems = list.reduce((n, b) => n + new Set(b.problems).size, 0);
+  const on = state.channels.some((c) => c.on);
+  $('req-status').textContent = !on ? 'Turn on at least one channel' : problems ? `${problems} problem${problems > 1 ? 's' : ''} to fix before Start` : 'Ready to send';
+  $('req-status').className = 'status ' + (!on || problems ? 'err' : 'ok');
+  $('request').textContent = 'POST /api/v1/sessions/{session_id}/capture/start\n' + JSON.stringify(requestBody(list), null, 2);
+}
+
+function render() {
+  renderChannelButtons();
+  renderLanes();
+  renderRate();
+  const list = buses();
+  renderDecoders(list);
+  renderRequest(list);
+}
+
+$('rate').addEventListener('change', (e) => { state.rate = Number(e.target.value); renderRate(); renderRequest(); });
+$('all-on').addEventListener('click', () => { state.channels.forEach((c) => { c.on = true; }); render(); });
+$('all-off').addEventListener('click', () => { state.channels.forEach((c) => { c.on = false; }); render(); });
+$('copy').addEventListener('click', async () => {
+  const button = $('copy');
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(requestBody(buses()), null, 2));
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Copy failed';
+  }
+  setTimeout(() => { button.textContent = 'Copy JSON'; }, 2000);
+});
+$('theme').addEventListener('click', () => {
+  const dark = document.documentElement.classList.toggle('ws-dark');
+  $('theme').setAttribute('aria-pressed', String(dark));
+  $('theme').textContent = dark ? 'Light theme' : 'Dark theme';
+  $('logo').src = dark ? 'brand/wiresploit-logo-on-dark.svg' : 'brand/wiresploit-logo.svg';
+});
+
+render();
+</script>
+</body>
+</html>

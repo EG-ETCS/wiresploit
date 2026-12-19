@@ -31,7 +31,8 @@ Installs what the Node needs on a laptop without Docker:
      openssh-client file. Shows the apt command and asks before running it.
   2. A Python venv in .venv/ at the repo root with requirements-docs.txt,
      node/capture/tools/web_ui/requirements.txt and
-     node/docker/requirements-dev.txt (pytest, black, ruff, flask).
+     node/docker/requirements-dev.txt (pytest, black, ruff, flask,
+     fastapi, uvicorn, httpx).
 
 Then: node/scripts/test.sh, node/scripts/docs.sh build.
 Cross-compiling for the Pi (build_pi.sh) needs the dev container.
@@ -67,7 +68,7 @@ REQUIREMENT_FILES=(
     "$NODE_ROOT/capture/tools/web_ui/requirements.txt"
     "$NODE_ROOT/docker/requirements-dev.txt"
 )
-VENV_TOOLS=(mkdocs pytest black ruff flask)
+VENV_TOOLS=(mkdocs pytest black ruff flask fastapi uvicorn httpx)
 
 # ----------------------------------------------------------- 1. packages
 

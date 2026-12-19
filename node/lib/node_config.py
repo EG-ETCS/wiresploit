@@ -36,6 +36,25 @@ DEFAULTS = {
     "WEB_UI_HOST": "0.0.0.0",
     "WEB_UI_PORT": "9090",
     "FLUENT_BIT_URL": "",
+    # Node agent (agent/node_agent.py, D-33). CORE_URL fixes Core's address
+    # (empty: find Core by mDNS). NODE_TOKEN is the legacy shared token; a
+    # paired Node accepts its pairing token and NODE_TOKEN (D-39).
+    "CORE_URL": "",
+    # Core's control API port, used with FLUENT_BIT_URL's host when CORE_URL
+    # is empty.
+    "CORE_PORT": "8000",
+    "NODE_TOKEN": "",
+    "AGENT_HOST": "0.0.0.0",
+    "AGENT_PORT": "8701",
+    # Pairing (agent/pairing.py). PAIRING_CODE is the code on the sticker;
+    # setup_pi.sh makes it. LED_PINS is the GPIO pins of the identify LED.
+    # PAIRING_FILE holds the Core this Node is paired with.
+    "PAIRING_CODE": "",
+    "LED_PINS": "",
+    "PAIRING_FILE": "pairing.json",  # relative: <install_dir>/pairing.json
+    # Test overrides for the capability scan. Empty: /sys and /dev.
+    "SYS_ROOT": "",
+    "DEV_ROOT": "",
 }
 
 # Where pi5la lives: an installed Node first, then a build in the repo.

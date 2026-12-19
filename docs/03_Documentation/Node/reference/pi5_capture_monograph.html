@@ -1,0 +1,1500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PIO, DMA and cyclic DMA on the Raspberry Pi 5 · Wiresploit Node</title>
+<link rel="icon" href="../../../onboarding/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../onboarding/brand/fonts.css">
+<link rel="stylesheet" href="../../../onboarding/brand/colors.css">
+<script>
+  /* Pick the theme before first paint: a saved choice, else the OS setting. */
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("ws-onboarding-theme"); } catch (e) {}
+    var dark = saved ? saved === "dark"
+      : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    if (dark) document.documentElement.classList.add("ws-dark");
+  })();
+</script>
+<style>
+/*
+ * Layout and components follow docs/onboarding/index.html and the design system
+ * (docs/02_Engineering/02_Design_System.md). Tokens come from brand/colors.css.
+ */
+:root {
+  --topbar-h: 56px;
+  --toc-w: 248px;
+  --read-w: 46rem;
+  --radius: 6px;
+  --flag-tint: rgba(214, 58, 37, .12);
+  color-scheme: light;
+}
+.ws-dark { color-scheme: dark; --flag-tint: rgba(242, 97, 76, .14); }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+body { margin: 0; background: var(--ws-bg); color: var(--ws-text); font: 400 16px/24px var(--ws-font-text); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration-color: var(--ws-text-subtle); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ws-text); }
+:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; border-radius: 2px; }
+
+/* top bar */
+.topbar { position: sticky; top: 0; z-index: 20; height: var(--topbar-h); display: flex; align-items: center; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--ws-bg); border-bottom: 1px solid var(--ws-line); }
+.topbar img { height: 22px; width: auto; display: block; }
+.topbar .logo-dark { display: none; }
+.ws-dark .topbar .logo-light { display: none; }
+.ws-dark .topbar .logo-dark { display: block; }
+.topbar .crumb { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); padding-left: 16px; border-left: 1px solid var(--ws-line); }
+.topbar .spacer { flex: 1; }
+.btn { font: 500 13px/20px var(--ws-font-text); color: var(--ws-text); background: var(--ws-bg); border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 5px 12px; cursor: pointer; min-height: 32px; }
+.btn:hover { background: var(--ws-panel); }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn:disabled:hover { background: var(--ws-bg); }
+#toc-toggle { display: none; }
+
+/* page grid */
+.page { display: grid; grid-template-columns: var(--toc-w) minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
+nav.toc { position: sticky; top: var(--topbar-h); height: calc(100vh - var(--topbar-h)); overflow-y: auto;
+  padding: 24px 16px 48px max(16px, env(safe-area-inset-left, 0px)); border-right: 1px solid var(--ws-line); font-size: 13px; line-height: 20px; }
+nav.toc .eyebrow { margin: 0 0 8px 8px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; }
+nav.toc li a { display: grid; grid-template-columns: 24px 1fr; gap: 4px; padding: 4px 8px; border-radius: 4px; text-decoration: none; color: var(--ws-text-muted); }
+nav.toc li a span:first-child { font-family: var(--ws-font-mono); font-size: 11px; color: var(--ws-text-subtle); }
+nav.toc li a:hover { background: var(--ws-panel); color: var(--ws-text); }
+nav.toc li a.active { background: var(--ws-panel); color: var(--ws-text); font-weight: 600; }
+main { min-width: 0; padding-block: 40px 96px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+main > * { max-width: var(--read-w); margin-left: auto; margin-right: auto; }
+
+/* type */
+h1, h2, h3, h4 { font-family: var(--ws-font-display); text-wrap: balance; color: var(--ws-text); }
+h1 { font-size: 40px; line-height: 44px; font-weight: 800; letter-spacing: -.03em; margin: 8px auto 16px; }
+h2 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.02em; margin: 0 auto 12px; }
+h3 { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; margin: 32px auto 8px; }
+p, ul, ol { margin-top: 0; margin-bottom: 16px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 4px; }
+.eyebrow { font: 500 11px/16px var(--ws-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text-muted); }
+.lede { font-size: 18px; line-height: 28px; color: var(--ws-text-muted); }
+code, kbd, pre, .mono { font-family: var(--ws-font-mono); font-size: 13px; font-weight: 500; }
+:not(pre) > code { background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+pre { background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 12px 14px; overflow-x: auto; line-height: 20px; margin: 0 auto 16px; }
+pre .c { color: var(--ws-text-subtle); }
+pre .k { font-weight: 700; }
+.muted { color: var(--ws-text-muted); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* sections */
+section.chapter { padding-top: 56px; margin-top: 56px; border-top: 1px solid var(--ws-line); }
+section.chapter:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.chapter-head { display: flex; gap: 12px; align-items: baseline; margin-bottom: 4px; }
+.chapter-head .eyebrow { min-width: 2.5em; }
+.chapter-head h2 { margin: 0; }
+.hero-meta { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 auto 24px; font-size: 13px; color: var(--ws-text-muted); }
+.hero-meta b { color: var(--ws-text); font-weight: 600; }
+
+/* "New word": a term defined the first time it appears. */
+.term { border: 1px solid var(--ws-line); border-radius: var(--radius); background: var(--ws-panel); padding: 8px 12px; margin: 0 auto 16px; font-size: 14px; line-height: 20px; }
+.term .eyebrow { display: inline-block; margin-right: 8px; }
+.term b { font-weight: 600; }
+.picture { border-left: 3px solid var(--ws-text); padding: 4px 0 4px 16px; margin: 0 auto 16px; font-size: 17px; line-height: 26px; }
+.picture .eyebrow { display: block; margin-bottom: 2px; }
+
+/* boxes */
+.why { border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 12px 16px; margin: 0 auto 20px; background: var(--ws-bg); }
+.why > .why-head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; flex-wrap: wrap; }
+.why > .why-head strong { font: 600 13px/20px var(--ws-font-text); }
+.why p:last-child, .why ul:last-child { margin-bottom: 0; }
+.tag { font: 500 11px/16px var(--ws-font-mono); color: var(--ws-text-muted); border: 1px solid var(--ws-line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.critical { border: 1px solid var(--ws-signal); border-left-width: 4px; border-radius: var(--radius); padding: 12px 16px; margin: 0 auto 20px; background: var(--flag-tint); }
+.critical .eyebrow { color: var(--ws-signal); }
+.critical p:last-child, .critical ul:last-child { margin-bottom: 0; }
+details.deeper { border: 1px solid var(--ws-line); border-radius: var(--radius); margin: 0 auto 20px; background: var(--ws-bg); }
+details.deeper > summary { cursor: pointer; padding: 10px 16px; font: 600 14px/20px var(--ws-font-text); list-style: none; display: flex; gap: 10px; align-items: center; }
+details.deeper > summary::-webkit-details-marker { display: none; }
+details.deeper > summary::before { content: "+"; font-family: var(--ws-font-mono); color: var(--ws-text-subtle); width: 1ch; }
+details.deeper[open] > summary::before { content: "−"; }
+details.deeper > summary .eyebrow { margin-left: auto; }
+details.deeper > .body { padding: 0 16px 8px; border-top: 1px solid var(--ws-line); padding-top: 14px; }
+.recap { border: 1px solid var(--ws-line); border-radius: 10px; padding: 16px; margin: 32px auto 20px; background: var(--ws-panel); }
+.recap h4 { margin: 0 0 6px; font-size: 15px; line-height: 20px; }
+.recap p { margin-bottom: 12px; }
+.recap ol { margin-bottom: 0; }
+.recap details { margin-top: 4px; font-size: 14px; color: var(--ws-text-muted); }
+.recap summary { cursor: pointer; color: var(--ws-text); font-size: 14px; }
+
+/* tables */
+.table-wrap { overflow-x: auto; margin: 0 auto 20px; border: 1px solid var(--ws-line); border-radius: var(--radius); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 20px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--ws-line); }
+th { font: 600 12px/16px var(--ws-font-text); color: var(--ws-text-muted); background: var(--ws-panel); }
+td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: var(--ws-panel); }
+
+/* figures */
+figure { margin: 8px auto 24px; }
+figure.wide, .widget.wide { max-width: 60rem; }
+figure .fig-body { border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 16px; overflow-x: auto; background: var(--ws-bg); }
+figcaption { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin-top: 8px; }
+figcaption b { color: var(--ws-text); font-weight: 600; }
+svg { display: block; max-width: 100%; height: auto; }
+svg text { font-family: var(--ws-font-text); fill: var(--ws-text); font-size: 12px; }
+svg .t-mono { font-family: var(--ws-font-mono); }
+svg .t-muted { fill: var(--ws-text-muted); }
+svg .t-subtle { fill: var(--ws-text-subtle); }
+svg .t-signal { fill: var(--ws-signal); }
+svg .t-b { font-weight: 600; }
+svg .box { fill: var(--ws-bg); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-panel { fill: var(--ws-panel); stroke: var(--ws-line); stroke-width: 1; }
+svg .box-strong { fill: var(--ws-bg); stroke: var(--ws-text); stroke-width: 1.5; }
+svg .box-signal { fill: var(--flag-tint); stroke: var(--ws-signal); stroke-width: 1.5; }
+svg .ln { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .ln-subtle { stroke: var(--ws-line); stroke-width: 1; fill: none; }
+svg .ln-dash { stroke: var(--ws-text-subtle); stroke-width: 1; fill: none; stroke-dasharray: 4 3; }
+svg .ln-strong { stroke: var(--ws-text); stroke-width: 1.5; fill: none; }
+svg .ln-signal { stroke: var(--ws-signal); stroke-width: 1.5; fill: none; }
+svg .lvl { stroke: var(--ws-text-muted); stroke-width: 1.5; fill: none; }
+svg .wire { stroke: var(--ws-wire); stroke-width: 2; fill: none; }
+svg .uart { stroke: var(--ws-lane-uart); stroke-width: 2; fill: none; }
+svg .uart-fill { fill: var(--ws-lane-uart); }
+svg .uart-tint { fill: var(--ws-lane-uart); fill-opacity: .14; }
+svg .arrowhead { fill: var(--ws-text-muted); }
+svg .fill-panel { fill: var(--ws-panel); }
+svg .fill-text { fill: var(--ws-text); }
+
+/* small components */
+.steps { list-style: none; padding: 0; counter-reset: step; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--ws-line); margin: 0; }
+.steps > li::before { content: counter(step); font: 600 12px/22px var(--ws-font-mono); text-align: center; width: 24px; height: 24px; border: 1px solid var(--ws-line); border-radius: 999px; color: var(--ws-text-muted); }
+.steps > li:last-child { border-bottom: 0; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 auto 20px; }
+.card { border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 12px 16px; min-width: 0; }
+.card h4 { margin: 0 0 4px; font: 700 15px/20px var(--ws-font-display); }
+.card p:last-child, .card ul:last-child { margin-bottom: 0; }
+.footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--ws-line); font-size: 13px; color: var(--ws-text-muted); }
+
+/* build-up: one idea per step */
+.build { border: 1px solid var(--ws-line); border-radius: 10px; margin: 0 auto 16px; overflow: hidden; }
+.build > header { display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; background: var(--ws-panel); border-bottom: 1px solid var(--ws-line); }
+.build > header .eyebrow { min-width: 3.5em; }
+.build > header h4 { margin: 0; font-size: 16px; line-height: 22px; }
+.build > .body { padding: 14px 16px 2px; }
+.build svg { margin-bottom: 14px; }
+
+/* widgets */
+.widget { border: 1px solid var(--ws-text); border-radius: 10px; margin: 8px auto 28px; overflow: hidden; }
+.widget > header { padding: 12px 16px; border-bottom: 1px solid var(--ws-line); display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.widget > header h4 { margin: 0; font-size: 16px; line-height: 22px; }
+.widget > header .eyebrow { margin-left: auto; }
+.widget .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; padding: 12px 16px; background: var(--ws-panel); border-bottom: 1px solid var(--ws-line); }
+.widget .controls label { display: grid; gap: 4px; font: 500 12px/16px var(--ws-font-text); color: var(--ws-text-muted); }
+.widget .controls .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.widget select, .widget input[type=text], .widget input[type=number] {
+  height: 32px; font: 500 13px/20px var(--ws-font-mono); color: var(--ws-text); background: var(--ws-bg);
+  border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 0 8px; min-width: 0; }
+.widget input[type=text] { width: 12rem; }
+.widget input[type=number] { width: 9rem; }
+.widget select:focus, .widget input:focus { border-color: var(--ws-text); outline: none; }
+.widget select:focus-visible, .widget input:focus-visible { outline: 2px solid var(--ws-text); outline-offset: 2px; }
+.widget .out { padding: 16px; }
+.widget .note { font-size: 13px; line-height: 20px; color: var(--ws-text-muted); margin: 8px 0 0; }
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; margin-bottom: 16px; }
+.kv div { border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 8px 10px; min-width: 0; }
+.kv dt { font: 500 12px/16px var(--ws-font-text); color: var(--ws-text-muted); }
+.kv dd { margin: 2px 0 0; font: 600 15px/20px var(--ws-font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chip { display: inline-flex; gap: 6px; align-items: center; font: 500 12px/16px var(--ws-font-text); color: var(--ws-text-muted); background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 999px; padding: 3px 10px; }
+.chip .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--ws-text-subtle); flex: none; }
+.chip.bad { color: var(--ws-text); }
+.chip.bad .dot { background: var(--ws-signal); }
+.chip.good .dot { background: var(--ws-text); }
+.warnline { font-size: 13px; line-height: 20px; color: var(--ws-text); border-left: 3px solid var(--ws-signal); padding-left: 10px; margin: 0 0 12px; }
+
+/* stepper */
+.sm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sm-cell { border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 10px 12px; min-width: 0; }
+.sm-cell > .eyebrow { display: block; margin-bottom: 8px; }
+.pins { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.pin { text-align: center; border: 1px solid var(--ws-line); border-radius: 4px; padding: 4px 0; font: 600 14px/18px var(--ws-font-mono); }
+.pin small { display: block; font: 500 10px/12px var(--ws-font-mono); color: var(--ws-text-subtle); }
+.pin.hi { background: var(--ws-panel); border-color: var(--ws-text-muted); }
+.pin.uart { box-shadow: inset 0 -3px 0 var(--ws-lane-uart); }
+.prog { font: 500 13px/22px var(--ws-font-mono); margin: 0; padding: 0; list-style: none; }
+.prog li { padding: 0 8px; border-radius: 4px; color: var(--ws-text-muted); margin: 0; }
+.prog li.pc { background: var(--ws-panel); color: var(--ws-text); outline: 1px solid var(--ws-text); }
+.prog li.stalled { outline-color: var(--ws-signal); }
+.isr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.isr span { text-align: center; border: 1px solid var(--ws-line); border-radius: 4px; padding: 4px 0; font: 600 13px/18px var(--ws-font-mono); color: var(--ws-text-subtle); }
+.isr span.full { color: var(--ws-text); background: var(--ws-panel); border-color: var(--ws-text-muted); }
+.isr-label { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 2px; font: 500 10px/12px var(--ws-font-mono); color: var(--ws-text-subtle); text-align: center; }
+.fifo { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+.fifo span { border: 1px solid var(--ws-line); border-radius: 3px; height: 26px; font: 500 9px/24px var(--ws-font-mono); text-align: center; color: var(--ws-text); overflow: hidden; }
+.fifo span.full { background: var(--ws-panel); border-color: var(--ws-text-muted); }
+.meter { height: 6px; border-radius: 999px; background: var(--ws-panel); border: 1px solid var(--ws-line); overflow: hidden; margin-top: 8px; }
+.meter i { display: block; height: 100%; background: var(--ws-text-muted); width: 0; }
+.log { font: 500 12px/18px var(--ws-font-mono); color: var(--ws-text-muted); margin: 12px 0 0; padding: 10px 12px; background: var(--ws-panel); border-radius: var(--radius); min-height: 140px; list-style: none; }
+.log li { margin: 0; }
+.log li:first-child { color: var(--ws-text); }
+.log li.bad { color: var(--ws-signal); }
+
+/* uart explorer */
+.wave-wrap { overflow-x: auto; border: 1px solid var(--ws-line); border-radius: var(--radius); padding: 8px; margin-bottom: 16px; }
+.wave-wrap svg { max-width: none; }
+.words { font: 500 12px/18px var(--ws-font-mono); }
+.words td, .words th { padding: 4px 10px; }
+.words .hl td { background: var(--ws-panel); font-weight: 700; }
+
+/* ring sim */
+.ring-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+
+/* narrow screens */
+@media (max-width: 900px) {
+  .page { grid-template-columns: minmax(0, 1fr); }
+  #toc-toggle { display: inline-block; }
+  nav.toc { display: none; position: fixed; top: var(--topbar-h); left: 0; right: 0; bottom: 0; z-index: 15; height: auto; background: var(--ws-bg); border-right: 0; padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  nav.toc.open { display: block; }
+  .topbar .crumb { display: none; }
+  .ring-layout { grid-template-columns: minmax(0, 1fr); }
+  .ring-layout svg { max-width: 300px; margin: 0 auto; }
+}
+@media (max-width: 600px) {
+  h1 { font-size: 30px; line-height: 34px; }
+  .grid-2, .sm-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  .topbar, nav.toc, .widget .controls { display: none !important; }
+  .page { display: block; }
+  main { padding: 0; }
+  figure, .why, .critical, table, .build { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <img class="logo-light" src="../../../onboarding/brand/wiresploit-logo.svg" alt="Wiresploit">
+  <img class="logo-dark" src="../../../onboarding/brand/wiresploit-logo-on-dark.svg" alt="Wiresploit">
+  <span class="crumb">Node reference</span>
+  <span class="spacer"></span>
+  <button class="btn" id="toc-toggle" type="button" aria-expanded="false" aria-controls="toc">Contents</button>
+  <button class="btn" id="theme-toggle" type="button">Dark theme</button>
+</header>
+
+<div class="page">
+<nav class="toc" id="toc" aria-label="Contents">
+  <p class="eyebrow">Contents</p>
+  <ol>
+    <li><a href="#start"><span>00</span><span>How to read this</span></a></li>
+    <li><a href="#why"><span>01</span><span>The problem</span></a></li>
+    <li><a href="#pio"><span>02</span><span>PIO and state machines</span></a></li>
+    <li><a href="#build"><span>03</span><span>Building the capture</span></a></li>
+    <li><a href="#examples"><span>04</span><span>PIO examples</span></a></li>
+    <li><a href="#dma"><span>05</span><span>DMA</span></a></li>
+    <li><a href="#cyclic"><span>06</span><span>Cyclic DMA</span></a></li>
+    <li><a href="#uart"><span>07</span><span>A UART signal, end to end</span></a></li>
+    <li><a href="#time"><span>08</span><span>Timestamps</span></a></li>
+    <li><a href="#more"><span>09</span><span>What more we can do</span></a></li>
+    <li><a href="#safety"><span>10</span><span>Safety and reading</span></a></li>
+  </ol>
+</nav>
+
+<main id="main">
+
+<!-- ===================================================== 00 -->
+<section class="chapter" id="start">
+  <p class="eyebrow">Wiresploit · Node · reference</p>
+  <h1>PIO, DMA and cyclic DMA on the Raspberry Pi 5</h1>
+  <p class="lede">How the Capture function of the Node turns voltages on eight pins into timestamped data, explained from zero. No prior knowledge of PIO, state machines or DMA is assumed.</p>
+  <div class="hero-meta">
+    <span>Reading time <b>about 60 min</b></span>
+    <span>Code <b class="mono">node/capture/</b></span>
+    <span>Branch <b class="mono">feature/node/BR-MON-01-capture-pipeline</b></span>
+    <span>Measured data <b class="mono">findings_report.md</b></span>
+  </div>
+
+  <h3>How to use this guide</h3>
+  <p>Read it in order. Every chapter uses only words that an earlier chapter has explained. When a word appears for the first time it gets a <b>new word</b> box like this one:</p>
+  <div class="term"><span class="eyebrow">New word</span><b>Capture</b>: the Node function that records what happens on the wires of the Device Under Test (DUT). On the first Node, Capture is a program called <code>pi5la</code>.</div>
+  <p>Each idea starts with a <b>picture</b> in everyday language, then the real terms, then the code. Hardware detail that a first-time reader can skip sits in <b>going deeper</b> blocks, closed by default. Every chapter ends with a one-sentence summary and a few questions to check yourself.</p>
+  <p>Three small interactive tools let you watch the parts move: a <a href="#stepper">state machine stepper</a>, a <a href="#ringsim">cyclic ring simulator</a> and a <a href="#uartx">UART explorer</a>. They run in this page, with no network access.</p>
+</section>
+
+<!-- ===================================================== 01 -->
+<section class="chapter" id="why">
+  <div class="chapter-head"><span class="eyebrow">01</span><h2>The problem we are solving</h2></div>
+  <p>A device under test talks to its own chips over wires. On a UART wire, for example, the voltage switches between 0 V and 3.3 V to send bits. Wiresploit wants a record of those switches: <b>when</b> each one happened and <b>what</b> the bits mean.</p>
+  <div class="term"><span class="eyebrow">New word</span><b>GPIO</b> (general-purpose input/output): a pin on the Raspberry Pi header that software can read (is it high or low?) or drive. The Node reads GPIO 2 to 9, which gives it eight <b>channels</b>, numbered 0 to 7.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Sample</b>: one reading of all channels at one instant. <b>Sample rate</b>: how many samples per second, written in MSa/s (millions of samples per second). At 2 MSa/s there is one sample every 500 ns.</div>
+  <p>To record a wire faithfully, you must sample it many times per bit, at a perfectly steady rate, without ever missing a sample, for hours. That gives three problems:</p>
+  <ol class="steps">
+    <li><div><b>Speed and steadiness.</b> A normal program cannot read a pin millions of times per second at exact intervals. Linux pauses programs whenever it likes, and on the Pi 5 each pin read from the CPU takes around a microsecond (chapter 05 explains why). The answer is <b>PIO</b>, chapters 02 to 04.</div></li>
+    <li><div><b>Never missing a sample.</b> Something must move millions of samples per second into memory, without a single pause. The answer is <b>DMA</b>, and specifically <b>cyclic DMA</b>, chapters 05 and 06.</div></li>
+    <li><div><b>Knowing when.</b> Each sample needs a real-world time so it can sit on Wiresploit's shared timeline next to network traffic. Chapter 08.</div></li>
+  </ol>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 900 150" role="img" aria-labelledby="f-overview">
+        <title id="f-overview">The capture chain: pins, a worker, a small queue, a courier, four boxes in memory, and pi5la</title>
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" class="arrowhead"/></marker></defs>
+        <g>
+          <rect x="4" y="30" width="110" height="64" rx="6" class="box"/>
+          <text x="59" y="56" text-anchor="middle" class="t-b">8 pins</text><text x="59" y="74" text-anchor="middle" class="t-muted">GPIO 2–9</text>
+          <rect x="150" y="30" width="130" height="64" rx="6" class="box-strong"/>
+          <text x="215" y="56" text-anchor="middle" class="t-b">Worker</text><text x="215" y="74" text-anchor="middle" class="t-muted">state machine</text>
+          <rect x="316" y="30" width="120" height="64" rx="6" class="box"/>
+          <text x="376" y="56" text-anchor="middle" class="t-b">Small queue</text><text x="376" y="74" text-anchor="middle" class="t-muted">FIFO, 16 words</text>
+          <rect x="472" y="30" width="120" height="64" rx="6" class="box-strong"/>
+          <text x="532" y="56" text-anchor="middle" class="t-b">Courier</text><text x="532" y="74" text-anchor="middle" class="t-muted">DMA</text>
+          <rect x="628" y="30" width="130" height="64" rx="6" class="box"/>
+          <text x="693" y="56" text-anchor="middle" class="t-b">4 boxes</text><text x="693" y="74" text-anchor="middle" class="t-muted">ring in memory</text>
+          <rect x="794" y="30" width="100" height="64" rx="6" class="box-panel"/>
+          <text x="844" y="56" text-anchor="middle" class="t-b">pi5la</text><text x="844" y="74" text-anchor="middle" class="t-muted">Linux program</text>
+        </g>
+        <g class="ln"><line x1="114" y1="62" x2="148" y2="62" marker-end="url(#ah)"/><line x1="280" y1="62" x2="314" y2="62" marker-end="url(#ah)"/><line x1="436" y1="62" x2="470" y2="62" marker-end="url(#ah)"/><line x1="592" y1="62" x2="626" y2="62" marker-end="url(#ah)"/><line x1="758" y1="62" x2="792" y2="62" marker-end="url(#ah)"/></g>
+        <text x="300" y="122" text-anchor="middle" class="t-muted">inside the RP1 chip: exact hardware timing</text>
+        <text x="760" y="122" text-anchor="middle" class="t-muted">in the main chip: Linux, can pause</text>
+        <line x1="610" y1="18" x2="610" y2="134" class="ln-dash"/>
+      </svg>
+    </div>
+    <figcaption><b>The whole chain in everyday words.</b> A worker reads the pins on an exact beat and drops the readings into a small queue. A courier empties the queue into four boxes in memory, round and round. pi5la opens each box when it is full. The rest of this guide gives each part its real name.</figcaption>
+  </figure>
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>Capture needs readings that are fast, perfectly regular, never missed and correctly timed; no ordinary program can do that alone, so hardware does the reading and the moving.</p>
+  </div>
+</section>
+
+<!-- ===================================================== 02 -->
+<section class="chapter" id="pio">
+  <div class="chapter-head"><span class="eyebrow">02</span><h2>PIO and state machines</h2></div>
+  <div class="picture"><span class="eyebrow">Picture</span>Imagine a tiny worker standing next to the pins. A metronome ticks. On every tick the worker does exactly one small, simple job from a short list of instructions, then waits for the next tick. It never gets distracted, never gets interrupted, never runs late.</div>
+  <p>That worker is a <b>state machine</b>, and the hardware block that holds four of them is called <b>PIO</b>.</p>
+  <div class="term"><span class="eyebrow">New word</span><b>PIO</b> (programmable input/output): a block of hardware inside the Pi 5's <b>RP1</b> chip that runs tiny programs to move bits between pins and the rest of the chip. It was designed by Raspberry Pi; the same idea is in their RP2040 microcontroller.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>State machine</b> (SM): one of the four tiny processors inside PIO. Each one runs its own program, one instruction per clock tick. "State machine" here is just the name of this small processor; you do not need the textbook meaning to follow along.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Clock</b>: the metronome. The RP1 clock ticks 200 million times per second (200 MHz), so one tick lasts 5 ns. Each state machine can slow its own ticks down with a <b>clock divider</b>: divide by 100 and it ticks 2 million times per second.</div>
+
+  <h3>Why a tiny processor beats the big one</h3>
+  <p>The Pi 5's main CPU is thousands of times more powerful than a state machine, but it is the wrong tool here. Linux shares the CPU between many programs and pauses any of them for microseconds or milliseconds at a time. A state machine does one thing only, and every instruction takes exactly one tick. That makes its timing exact to 5 ns, forever. For a logic analyzer, exact timing matters more than power.</p>
+
+  <h3>What is inside one state machine</h3>
+  <p>A state machine has very few parts. Each part is a place to hold bits or a rule for moving them:</p>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 900 300" role="img" aria-labelledby="f-sm">
+        <title id="f-sm">The parts of one PIO state machine</title>
+        <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" class="arrowhead"/></marker></defs>
+        <rect x="10" y="60" width="110" height="170" rx="6" class="box"/>
+        <text x="65" y="84" text-anchor="middle" class="t-b">Pins</text>
+        <text x="65" y="104" text-anchor="middle" class="t-muted">GPIO 0–27</text>
+        <g class="lvl"><path d="M28,130 h14 v-12 h20 v12 h20 v-12 h14"/><path d="M28,160 h24 v-12 h30 v12 h14"/><path d="M28,190 h10 v-12 h44 v12 h22"/></g>
+        <rect x="160" y="20" width="560" height="270" rx="10" class="box-strong"/>
+        <text x="440" y="42" text-anchor="middle" class="t-b">One state machine</text>
+        <rect x="180" y="58" width="170" height="92" rx="6" class="box-panel"/>
+        <text x="265" y="78" text-anchor="middle" class="t-b">Program</text>
+        <text x="265" y="98" text-anchor="middle" class="t-mono t-muted">.wrap_target</text>
+        <text x="265" y="116" text-anchor="middle" class="t-mono">in pins, 8</text>
+        <text x="265" y="134" text-anchor="middle" class="t-mono t-muted">.wrap</text>
+        <rect x="370" y="58" width="160" height="92" rx="6" class="box"/>
+        <text x="450" y="78" text-anchor="middle" class="t-b">Program counter</text>
+        <text x="450" y="98" text-anchor="middle" class="t-muted">which instruction</text>
+        <text x="450" y="114" text-anchor="middle" class="t-muted">runs on the next tick</text>
+        <rect x="550" y="58" width="150" height="92" rx="6" class="box"/>
+        <text x="625" y="78" text-anchor="middle" class="t-b">Clock divider</text>
+        <text x="625" y="98" text-anchor="middle" class="t-muted">200 MHz ÷ N</text>
+        <text x="625" y="114" text-anchor="middle" class="t-muted">sets the beat</text>
+        <rect x="180" y="164" width="520" height="52" rx="6" class="box-strong"/>
+        <text x="440" y="185" text-anchor="middle" class="t-b">ISR · input shift register</text>
+        <text x="440" y="204" text-anchor="middle" class="t-muted">32 bits, fills from the pins, a few bits per tick</text>
+        <rect x="180" y="228" width="250" height="48" rx="6" class="box"/>
+        <text x="305" y="248" text-anchor="middle" class="t-b">X, Y</text>
+        <text x="305" y="266" text-anchor="middle" class="t-muted">scratch registers for counting</text>
+        <rect x="450" y="228" width="250" height="48" rx="6" class="box"/>
+        <text x="575" y="248" text-anchor="middle" class="t-b">OSR · output shift register</text>
+        <text x="575" y="266" text-anchor="middle" class="t-muted">32 bits, empties to the pins</text>
+        <rect x="760" y="150" width="130" height="70" rx="6" class="box-strong"/>
+        <text x="825" y="178" text-anchor="middle" class="t-b">RX FIFO</text><text x="825" y="198" text-anchor="middle" class="t-muted">SM → rest of chip</text>
+        <rect x="760" y="226" width="130" height="56" rx="6" class="box"/>
+        <text x="825" y="248" text-anchor="middle" class="t-b">TX FIFO</text><text x="825" y="266" text-anchor="middle" class="t-muted">rest of chip → SM</text>
+        <g class="ln">
+          <line x1="120" y1="190" x2="178" y2="190" marker-end="url(#ah2)"/>
+          <line x1="700" y1="190" x2="758" y2="190" marker-end="url(#ah2)"/>
+          <line x1="760" y1="254" x2="702" y2="254" marker-end="url(#ah2)"/>
+        </g>
+        <text x="729" y="182" text-anchor="middle" class="t-muted" font-size="11">push</text>
+        <text x="729" y="246" text-anchor="middle" class="t-muted" font-size="11">pull</text>
+      </svg>
+    </div>
+    <figcaption><b>Inside a state machine.</b> pi5la uses only the path pins → ISR → RX FIFO. The OSR, TX FIFO and X/Y registers matter for the output examples in chapter 04.</figcaption>
+  </figure>
+  <div class="term"><span class="eyebrow">New word</span><b>Register</b>: a small slot that holds a fixed number of bits. <b>Shift register</b>: a register you fill (or empty) a few bits at a time, with the older bits sliding along to make room, like a queue of bits.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Program counter</b>: a pointer to the instruction that will run on the next tick. After each instruction it moves to the next line, or jumps.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>FIFO</b> (first in, first out): a queue. Things leave in the order they arrived. Each state machine has two: the <b>RX FIFO</b> carries data <i>from</i> the state machine to the rest of the chip, the <b>TX FIFO</b> carries data <i>to</i> it. Each holds a few 32-bit <b>words</b>.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Push</b>: move the full ISR into the RX FIFO. <b>Autopush</b>: let the hardware push by itself as soon as the ISR holds a chosen number of bits, so the program does not need a separate push instruction.</div>
+
+  <h3>The instruction set: only nine instructions</h3>
+  <p>PIO programs are written in a tiny assembly language. There are only nine instructions, and each one takes exactly one tick (plus an optional delay you add on purpose).</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Instruction</th><th>What it does, in plain words</th><th>Used by pi5la</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">in</td><td>Copy N bits from a source (usually the pins) into the ISR.</td><td>Yes: every sample</td></tr>
+      <tr><td class="mono">out</td><td>Take N bits from the OSR and send them somewhere (usually the pins).</td><td>No</td></tr>
+      <tr><td class="mono">push</td><td>Move the ISR into the RX FIFO.</td><td>Done by autopush</td></tr>
+      <tr><td class="mono">pull</td><td>Load the OSR from the TX FIFO.</td><td>No</td></tr>
+      <tr><td class="mono">set</td><td>Drive pins (or X/Y) to a small fixed value, up to 5 bits.</td><td>Yes: the test generator</td></tr>
+      <tr><td class="mono">mov</td><td>Copy between registers, optionally inverting or reversing the bits.</td><td>No</td></tr>
+      <tr><td class="mono">wait</td><td>Do nothing until a pin (or flag) has a given level.</td><td>Yes: triggers</td></tr>
+      <tr><td class="mono">jmp</td><td>Jump to another line, always or only if a condition holds (X is zero, a pin is high, …).</td><td>No: <code>.wrap</code> replaces it</td></tr>
+      <tr><td class="mono">irq</td><td>Raise or wait for a flag, to signal the CPU or another state machine.</td><td>No</td></tr>
+    </tbody>
+  </table></div>
+
+  <details class="deeper">
+    <summary>The extra features that make nine instructions enough <span class="eyebrow">Going deeper</span></summary>
+    <div class="body">
+      <ul>
+        <li><b>Delay:</b> any instruction can carry <code>[n]</code>, which adds n idle ticks after it (up to 31). That is how a program stretches a bit to the right length.</li>
+        <li><b>Side-set:</b> an instruction can also drive one or more pins as a side effect, in the same tick. A UART transmitter uses it to hold the line level while it does something else.</li>
+        <li><b><code>.wrap</code>:</b> marks where the program loops back to <code>.wrap_target</code>. The jump happens for free, in zero ticks, so a one-instruction loop really runs once per tick.</li>
+        <li><b>Stalls:</b> <code>wait</code>, <code>push</code>, <code>pull</code> and autopush can pause the state machine until a condition is met. A stall on a full RX FIFO is exactly how samples get lost (chapter 03, step 4).</li>
+        <li><b>Shift direction:</b> the ISR can shift left or right. pi5la shifts right, so the first sample lands in the lowest bits of the word.</li>
+        <li><b>FIFO joining:</b> a state machine that only receives can give its TX FIFO to the RX side, doubling the RX depth. pi5la does this: 16 words in total.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details class="deeper">
+    <summary>RP1 PIO on the Pi 5 compared with the RP2040 <span class="eyebrow">Going deeper</span></summary>
+    <div class="body">
+      <div class="table-wrap"><table>
+        <thead><tr><th>Property</th><th>RP2040 (Pico)</th><th>RP1 (Pi 5)</th></tr></thead>
+        <tbody>
+          <tr><td>PIO blocks × state machines</td><td>2 × 4</td><td>1 × 4</td></tr>
+          <tr><td>Instruction slots per block</td><td>32</td><td>32</td></tr>
+          <tr><td>RX FIFO depth, joined</td><td>8 words</td><td>16 words</td></tr>
+          <tr><td>Clock</td><td>System clock, typically 125–133 MHz</td><td>200 MHz</td></tr>
+          <tr><td>Who configures it</td><td>Your code writes the registers directly</td><td>Linux asks the RP1's own firmware through the <code>rp1-pio</code> driver and <code>/dev/pio0</code>; each request takes milliseconds</td></tr>
+          <tr><td>How data reaches the CPU</td><td>On-chip bus, nanoseconds</td><td>Across PCIe to the main chip (chapter 05)</td></tr>
+        </tbody>
+      </table></div>
+      <p>One consequence found during development: the RP1 firmware has no request for "read the FIFO flags", so pi5la reads the <code>FDEBUG</code> register directly through the driver to see stalls.</p>
+    </div>
+  </details>
+
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>A PIO state machine is a tiny processor that runs one simple instruction per clock tick, so it can read or drive pins with perfectly exact timing that no Linux program can match.</p>
+    <h4>Check yourself</h4>
+    <ol>
+      <li>At a 200 MHz clock divided by 100, how long is one tick?</li>
+      <li>Which FIFO carries data from the state machine to the rest of the chip?</li>
+      <li>Why is exact timing more important than speed for a logic analyzer?</li>
+    </ol>
+    <details><summary>Answers</summary><ol><li>200 MHz ÷ 100 = 2 MHz, so one tick is 500 ns.</li><li>The RX (receive) FIFO.</li><li>Every sample's time is worked out as "sample number ÷ sample rate". If the spacing were uneven, every time on the timeline would be wrong.</li></ol></details>
+  </div>
+</section>
+
+<!-- ===================================================== 03 -->
+<section class="chapter" id="build">
+  <div class="chapter-head"><span class="eyebrow">03</span><h2>Building the capture, one step at a time</h2></div>
+  <p>Now we assemble pi5la's capture from the parts in chapter 02, adding one idea per step. Steps 1 to 4 happen inside the state machine. Steps 5 to 7 are the subject of chapters 05 and 06, previewed here so you can see where they fit.</p>
+
+  <div class="build">
+    <header><span class="eyebrow">Step 1</span><h4>Read all eight pins once</h4></header>
+    <div class="body">
+      <p>The instruction <code>in pins, 8</code> copies the level of 8 consecutive pins, starting at a configured <b>in base</b> pin (GPIO 2), into the ISR. Each pin becomes one bit: 1 for high, 0 for low. Channel 0 (GPIO 2) is bit 0, channel 7 (GPIO 9) is bit 7. Those 8 bits are one sample.</p>
+      <svg viewBox="0 0 720 96" role="img" aria-label="Eight pins become one 8-bit sample">
+        <g class="t-mono" font-size="11">
+          <text x="20" y="22" class="t-muted">pin</text>
+          <text x="92" y="22">GPIO9</text><text x="162" y="22">GPIO8</text><text x="232" y="22">GPIO7</text><text x="302" y="22">GPIO6</text><text x="372" y="22">GPIO5</text><text x="442" y="22">GPIO4</text><text x="512" y="22">GPIO3</text><text x="582" y="22">GPIO2</text>
+          <text x="20" y="56" class="t-muted">bit</text>
+        </g>
+        <g><rect x="86" y="34" width="56" height="34" rx="4" class="box"/><rect x="156" y="34" width="56" height="34" rx="4" class="box"/><rect x="226" y="34" width="56" height="34" rx="4" class="box"/><rect x="296" y="34" width="56" height="34" rx="4" class="box"/><rect x="366" y="34" width="56" height="34" rx="4" class="box"/><rect x="436" y="34" width="56" height="34" rx="4" class="box"/><rect x="506" y="34" width="56" height="34" rx="4" class="box-panel"/><rect x="576" y="34" width="56" height="34" rx="4" class="box-panel"/></g>
+        <g class="t-mono" text-anchor="middle" font-size="14"><text x="114" y="57">0</text><text x="184" y="57">0</text><text x="254" y="57">0</text><text x="324" y="57">0</text><text x="394" y="57">0</text><text x="464" y="57">0</text><text x="534" y="57">1</text><text x="604" y="57">1</text></g>
+        <text x="648" y="57" class="t-mono t-muted">= 0x03</text>
+        <text x="20" y="88" class="t-muted" font-size="11">channel 7 … channel 0. Here channels 0 and 1 are high.</text>
+      </svg>
+    </div>
+  </div>
+
+  <div class="build">
+    <header><span class="eyebrow">Step 2</span><h4>Do it on a fixed beat</h4></header>
+    <div class="body">
+      <p>Put that one instruction in a loop. With <code>.wrap</code> the loop costs nothing, so the state machine samples on <b>every single tick</b>. The sample rate is therefore the tick rate, which the clock divider sets:</p>
+      <pre>sample rate = 200 MHz ÷ divider        <span class="c"># divider 100 → 2 MSa/s, divider 4 → 50 MSa/s</span></pre>
+      <pre><span class="c">; node/capture/pio/la8.pio</span>
+<span class="k">.program</span> la8
+<span class="k">.wrap_target</span>
+    in pins, 8          <span class="c">; one sample per tick, forever</span>
+<span class="k">.wrap</span></pre>
+      <p class="muted">A divider can have a fraction (in 1/256 steps), but then some ticks are 5 ns longer than others. Whole-number dividers give perfectly even spacing, which is why pi5la prints a note when it has to use a fraction.</p>
+    </div>
+  </div>
+
+  <div class="build">
+    <header><span class="eyebrow">Step 3</span><h4>Collect four samples into one 32-bit word</h4></header>
+    <div class="body">
+      <p>The rest of the chip moves data in 32-bit <b>words</b>. One sample is only 8 bits, so sending each one alone would waste 75 % of every word. Instead, the ISR collects samples: each <code>in pins, 8</code> slides the earlier bits along by 8 and adds the new sample. After four samples the ISR is full (32 bits), and <b>autopush</b> moves it into the RX FIFO in the same tick. The ISR is then empty and the next tick starts a new word.</p>
+      <svg viewBox="0 0 700 120" role="img" aria-label="Four 8-bit samples packed into one 32-bit word">
+        <text x="10" y="20" class="t-muted" font-size="11">one 32-bit FIFO word (shift right: the first sample ends up lowest)</text>
+        <g><rect x="40" y="32" width="150" height="40" rx="4" class="box"/><rect x="190" y="32" width="150" height="40" rx="4" class="box"/><rect x="340" y="32" width="150" height="40" rx="4" class="box"/><rect x="490" y="32" width="150" height="40" rx="4" class="box-panel"/></g>
+        <g text-anchor="middle"><text x="115" y="57">sample 3 (newest)</text><text x="265" y="57">sample 2</text><text x="415" y="57">sample 1</text><text x="565" y="57">sample 0 (oldest)</text></g>
+        <g class="t-mono t-subtle" text-anchor="middle" font-size="11"><text x="115" y="90">bits 31–24</text><text x="265" y="90">bits 23–16</text><text x="415" y="90">bits 15–8</text><text x="565" y="90">bits 7–0</text></g>
+        <text x="10" y="114" class="t-muted" font-size="11">With 4, 2 or 1 channels a word holds 8, 16 or 32 samples instead: samples per word = 32 ÷ channels.</text>
+      </svg>
+    </div>
+  </div>
+
+  <div class="build">
+    <header><span class="eyebrow">Step 4</span><h4>Queue the words, and what happens when the queue is full</h4></header>
+    <div class="body">
+      <p>The RX FIFO holds 16 words, which is 64 samples on 8 channels. That is the only waiting room between the state machine and the rest of the chip. At 10 MSa/s it fills in 6.4 µs. If nothing empties it in time, autopush cannot complete, and the state machine <b>stalls</b>: it stops on the <code>in</code> instruction and stops sampling until there is room. Every tick spent stalled is a sample that was never taken.</p>
+      <div class="term"><span class="eyebrow">New word</span><b>RXSTALL</b>: a flag the hardware sets, and keeps set, the moment a state machine stalls because its RX FIFO is full. pi5la checks and clears it after every block of data. If it was set, samples were lost, and pi5la exits with status 2.</div>
+      <pre>time until the FIFO is full = 16 words × (32 ÷ channels) samples ÷ sample rate</pre>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Rate × channels</th><th class="r">Data rate</th><th class="r">FIFO full after</th></tr></thead>
+        <tbody>
+          <tr><td>2 MSa/s × 8</td><td class="r">2 MB/s</td><td class="r">32 µs</td></tr>
+          <tr><td>10 MSa/s × 8</td><td class="r">10 MB/s</td><td class="r">6.4 µs</td></tr>
+          <tr><td>50 MSa/s × 8</td><td class="r">50 MB/s</td><td class="r">1.28 µs</td></tr>
+        </tbody>
+      </table></div>
+      <p>Microseconds. So whatever empties the FIFO must never pause longer than that. That job is step 5.</p>
+    </div>
+  </div>
+
+  <div class="build">
+    <header><span class="eyebrow">Steps 5–7</span><h4>Courier, boxes, timestamps (preview)</h4></header>
+    <div class="body">
+      <p><b>5.</b> A <b>DMA</b> engine, the courier, takes each word out of the FIFO as soon as it arrives and writes it into memory (chapter 05). <b>6.</b> It writes into a ring of four large buffers and loops back to the first one forever, so it never stops (cyclic DMA, chapter 06). <b>7.</b> pi5la reads each buffer when it is full and gives its samples a wall-clock time (chapter 08).</p>
+    </div>
+  </div>
+
+  <h3 id="stepper">Watch it tick by tick</h3>
+  <p>The stepper below runs the real pi5la program on a made-up UART-like signal on channel 0, with channel 1 held high (as GPIO 3 is by its pull-up resistor). Press <b>Next tick</b> and read the log. Then set the courier to "too slow" or "paused", press <b>Run</b>, and watch the FIFO fill and the state machine stall (about 64 ticks when paused, 130 when too slow).</p>
+  <div class="widget wide" id="sm-widget">
+    <header><h4>State machine stepper</h4><span class="eyebrow">Interactive</span></header>
+    <div class="controls">
+      <div class="btns">
+        <button class="btn" type="button" id="sm-step">Next tick</button>
+        <button class="btn" type="button" id="sm-run">Run</button>
+        <button class="btn" type="button" id="sm-reset">Reset</button>
+      </div>
+      <label>Courier (DMA) speed
+        <select id="sm-dma">
+          <option value="2">1 word every 2 ticks (keeps up)</option>
+          <option value="4" selected>1 word every 4 ticks (just keeps up)</option>
+          <option value="8">1 word every 8 ticks (too slow)</option>
+          <option value="0">paused (a hand-over gap)</option>
+        </select>
+      </label>
+    </div>
+    <div class="out">
+      <div class="sm-grid">
+        <div class="sm-cell"><span class="eyebrow">Pins now · tick <span id="sm-tick" class="num">0</span></span><div class="pins" id="sm-pins"></div></div>
+        <div class="sm-cell"><span class="eyebrow">Program · <span id="sm-state">running</span></span>
+          <ol class="prog" id="sm-prog"><li>.wrap_target</li><li class="pc" id="sm-in">in pins, 8</li><li>.wrap</li></ol>
+        </div>
+        <div class="sm-cell"><span class="eyebrow">ISR · <span id="sm-isrn" class="num">0</span> of 4 samples</span>
+          <div class="isr" id="sm-isr"></div>
+          <div class="isr-label"><span>sample 3</span><span>sample 2</span><span>sample 1</span><span>sample 0</span></div>
+        </div>
+        <div class="sm-cell"><span class="eyebrow">RX FIFO · <span id="sm-fifon" class="num">0</span> of 16 words</span>
+          <div class="fifo" id="sm-fifo"></div>
+          <div class="meter"><i id="sm-fifom"></i></div>
+        </div>
+        <div class="sm-cell"><span class="eyebrow">DMA → memory</span>
+          <div><span class="mono num" id="sm-moved">0</span> words moved · last <span class="mono" id="sm-last">none</span></div>
+        </div>
+        <div class="sm-cell"><span class="eyebrow">Flags</span>
+          <span class="chip" id="sm-flag"><span class="dot"></span><span>RXSTALL clear</span></span>
+          <span class="mono num" style="margin-left:8px" id="sm-lost">0 samples lost</span>
+        </div>
+      </div>
+      <ul class="log" id="sm-log" aria-live="polite"></ul>
+      <p class="note">Simplified model: one tick here is one state machine tick; the real DMA moves words in bursts rather than on a fixed beat. The behaviour that matters is real: the FIFO is the only slack, and a full FIFO stalls sampling.</p>
+    </div>
+  </div>
+
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>pi5la's state machine runs <code>in pins, 8</code> on every tick, autopush packs four samples into each 32-bit word and drops it in a 16-word FIFO, and if nothing empties that FIFO within microseconds the state machine stalls and samples are lost.</p>
+    <h4>Check yourself</h4>
+    <ol>
+      <li>At 4 channels, how many samples does one FIFO word hold?</li>
+      <li>In the word <code>0x02020303</code>, which samples are <code>0x03</code> and which are <code>0x02</code>?</li>
+      <li>Why does a stall lose samples instead of delaying them?</li>
+    </ol>
+    <details><summary>Answers</summary><ol><li>32 ÷ 4 = 8 samples.</li><li>Shift right puts the oldest sample lowest, so samples 0 and 1 are <code>0x03</code> and samples 2 and 3 are <code>0x02</code>: channel 0 went from high to low between sample 1 and sample 2.</li><li>While stalled the state machine executes nothing, so it does not read the pins. The wire keeps changing; those readings simply never happen.</li></ol></details>
+  </div>
+</section>
+
+<!-- ===================================================== 04 -->
+<section class="chapter" id="examples">
+  <div class="chapter-head"><span class="eyebrow">04</span><h2>PIO in use: six examples</h2></div>
+  <p>PIO is not only for reading pins. These examples go from the code in our repository to common uses elsewhere. Read each program line by line against the instruction table in chapter 02.</p>
+
+  <h3>a. Capture: the la8 program (input)</h3>
+  <p>You have already met it: one instruction, one sample per tick. Everything about rate and channel count is configuration, not code: the clock divider sets the rate, the in base sets the first pin, and <code>in pins, N</code> sets the channel count. <code>src/progbuild.c</code> builds the instruction for 1, 2, 4 or 8 channels at run time.</p>
+
+  <h3>b. Trigger: wait before the first sample</h3>
+  <pre><span class="c">; node/capture/pio/la8_trig.pio</span>
+<span class="k">.program</span> la8_trig
+    wait 1 pin 0        <span class="c">; stall here until channel 0 (GPIO 2) is high</span>
+<span class="k">.wrap_target</span>
+    in pins, 8          <span class="c">; then sample forever, exactly as la8</span>
+<span class="k">.wrap</span></pre>
+  <p>The <code>wait</code> sits before <code>.wrap_target</code>, so it runs once. The state machine does nothing until the condition is true, then reacts within one tick. A rising edge is built as two waits: <code>wait 0 pin N</code> then <code>wait 1 pin N</code>. <code>progbuild.c</code> builds these for any channel, and pi5la checks at start-up that its built programs match the assembled reference files bit for bit.</p>
+
+  <h3>c. Test generator: a square wave (output)</h3>
+  <pre><span class="c">; node/capture/pio/sqwave.pio: output = 200 MHz ÷ (2 × divider)</span>
+<span class="k">.program</span> sqwave
+<span class="k">.wrap_target</span>
+    set pins, 1         <span class="c">; tick 1: drive the pin high</span>
+    set pins, 0         <span class="c">; tick 2: drive it low</span>
+<span class="k">.wrap</span></pre>
+  <p>pi5la runs this on a <b>second</b> state machine, on GPIO 20, while the first one captures. With a jumper from GPIO 20 to GPIO 2, the Pi records a signal whose shape is known exactly, which is how the team checks that no sample is ever lost (<code>--generator 100k</code>). Two state machines, one writing and one reading, each with its own program and clock.</p>
+  <figure>
+    <div class="fig-body">
+      <svg viewBox="0 0 700 110" role="img" aria-label="sqwave output: high for one tick, low for one tick">
+        <g class="ln-subtle"><line x1="60" y1="20" x2="60" y2="80"/><line x1="140" y1="20" x2="140" y2="80"/><line x1="220" y1="20" x2="220" y2="80"/><line x1="300" y1="20" x2="300" y2="80"/><line x1="380" y1="20" x2="380" y2="80"/><line x1="460" y1="20" x2="460" y2="80"/><line x1="540" y1="20" x2="540" y2="80"/><line x1="620" y1="20" x2="620" y2="80"/></g>
+        <path class="lvl" d="M60,30 H140 V70 H220 V30 H300 V70 H380 V30 H460 V70 H540 V30 H620 V70"/>
+        <g class="t-mono t-muted" font-size="11" text-anchor="middle"><text x="100" y="98">set 1</text><text x="180" y="98">set 0</text><text x="260" y="98">set 1</text><text x="340" y="98">set 0</text><text x="420" y="98">set 1</text><text x="500" y="98">set 0</text><text x="580" y="98">set 1</text></g>
+        <text x="4" y="54" class="t-muted" font-size="11">GPIO 20</text>
+      </svg>
+    </div>
+    <figcaption><b>One instruction per tick.</b> Each <code>set</code> holds the pin for one tick, so the output frequency is half the tick rate. Slow frequencies use a second program, <code>sqwave_slow.pio</code>, which counts a delay loop in X.</figcaption>
+  </figure>
+
+  <h3>d. A UART transmitter in PIO</h3>
+  <p>UART sends a byte as 10 bits on one wire: a <b>start bit</b> (low), 8 data bits (lowest bit first), and a <b>stop bit</b> (high). The line rests high between bytes. This program, from Raspberry Pi's public PIO examples, sends one byte per 32-bit word it pulls from the TX FIFO. The state machine runs at 8 ticks per bit, so its clock is set to 8 × the baud rate.</p>
+  <div class="term"><span class="eyebrow">New word</span><b>Baud rate</b>: bits per second on a UART wire. At 115200 baud one bit lasts 8.68 µs.</div>
+  <pre><span class="k">.program</span> uart_tx
+<span class="k">.side_set</span> 1 opt
+    pull       side 1 [7]   <span class="c">; get a byte; meanwhile hold the line high (stop bit / idle), 8 ticks</span>
+    set x, 7   side 0 [7]   <span class="c">; start bit: line low for 8 ticks; X = 7 counts 8 data bits</span>
+bitloop:
+    out pins, 1             <span class="c">; put the next data bit on the pin</span>
+    jmp x-- bitloop   [6]   <span class="c">; 1 + 1 + 6 delay = 8 ticks per bit; repeat while X counts down</span></pre>
+  <p>This shows side-set (the line level changes in the same tick as <code>pull</code> and <code>set</code>), delays (<code>[7]</code>) and a counted loop with <code>jmp x--</code>. The state machine produces exact bit timing no matter what Linux is doing. This is the kind of program the Node's future <b>Actions</b> function could use to send data to a DUT, always after the analyst confirms.</p>
+
+  <h3>e. A UART receiver in PIO</h3>
+  <pre><span class="k">.program</span> uart_rx
+start:
+    wait 0 pin 0            <span class="c">; idle until the start bit pulls the line low</span>
+    set x, 7        [10]    <span class="c">; wait 1.5 bits so we land in the middle of data bit 0</span>
+bitloop:
+    in pins, 1              <span class="c">; read one data bit</span>
+    jmp x-- bitloop [6]     <span class="c">; 8 ticks per bit, 8 times</span>
+    jmp pin good_stop       <span class="c">; stop bit must be high</span>
+    irq 4 rel               <span class="c">; it was low: signal a framing error</span>
+    wait 1 pin 0            <span class="c">; wait for the line to return to idle</span>
+    jmp start
+good_stop:
+    push                    <span class="c">; deliver the byte to the RX FIFO</span></pre>
+  <p>Compare this with pi5la. pi5la records <b>every</b> sample and decodes later, in software, so it can capture any protocol and keep the raw evidence. A UART receiver in PIO decodes <b>in hardware</b> and delivers only bytes: at 115200 baud, about 11.5 kB/s instead of 2 MB/s for raw capture at 2 MSa/s on 8 channels. But it understands only UART. Chapter 09 discusses using both.</p>
+
+  <h3>f. Other common uses</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Use</th><th>What the state machine does</th></tr></thead>
+    <tbody>
+      <tr><td>Addressable LEDs (WS2812)</td><td>Turns each bit into a pulse whose width encodes 0 or 1, at an exact 800 kHz.</td></tr>
+      <tr><td>SPI and I2C</td><td>Drives the clock pin with side-set and shifts data in and out, for buses the hardware peripherals do not cover.</td></tr>
+      <tr><td>Rotary encoders</td><td>Watches two pins and counts steps up or down without missing one.</td></tr>
+      <tr><td>Video (DPI, VGA)</td><td>Streams pixels to pins with exact timing.</td></tr>
+      <tr><td>Extra serial ports</td><td>Adds UARTs beyond the chip's built-in ones (examples d and e).</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>The same tiny instruction set can read pins (capture, triggers, UART receive) or drive them (square waves, UART transmit, LEDs), with timing exact to one tick, because each program runs on its own state machine and clock.</p>
+    <h4>Check yourself</h4>
+    <ol>
+      <li>In <code>uart_tx</code>, what clock rate does the state machine need for 115200 baud?</li>
+      <li>Why does <code>la8_trig</code> put <code>wait</code> before <code>.wrap_target</code>?</li>
+      <li>What does pi5la keep that a PIO UART receiver throws away?</li>
+    </ol>
+    <details><summary>Answers</summary><ol><li>8 × 115200 = 921.6 kHz, which needs a divider of about 217 (a fractional one).</li><li>So it runs only once; after the trigger the loop never returns to the wait.</li><li>The raw waveform: the exact timing of every edge, glitches, and any traffic that is not valid UART.</li></ol></details>
+  </div>
+</section>
+
+<!-- ===================================================== 05 -->
+<section class="chapter" id="dma">
+  <div class="chapter-head"><span class="eyebrow">05</span><h2>DMA: the courier</h2></div>
+  <div class="picture"><span class="eyebrow">Picture</span>The worker fills the small queue every few microseconds. Someone has to carry those words to the warehouse (memory) as fast as they arrive. You could ask the manager (the CPU) to do it, but the manager is busy and gets called away. So you hire a courier whose only job is to carry, and who starts walking the instant a word appears.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>DMA</b> (direct memory access): a hardware engine that copies data between a device and memory by itself, without the CPU executing an instruction for every word. The CPU only sets it up and is told when a whole block is done.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>DREQ</b> (data request): a signal from a device to the DMA engine saying "I have data for you". The RX FIFO raises it whenever it is not empty, so the DMA engine moves words exactly as fast as the state machine makes them.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Buffer</b>: a block of memory set aside to receive data. A DMA <b>transfer</b> fills one buffer, then raises an <b>interrupt</b> (a signal that wakes up the CPU) to say it is done.</div>
+
+  <h3>Why the CPU cannot do the carrying on a Pi 5</h3>
+  <p>The Pi 5 is built from two chips. The main chip (<b>BCM2712</b>) has the CPU and the memory. A second chip (<b>RP1</b>) has the pins, the PIO and its own DMA engine. They are joined by <b>PCIe</b>, a fast link like the one a graphics card uses.</p>
+  <div class="term"><span class="eyebrow">New word</span><b>PCIe</b>: the link between the two chips. Sending data across it is fast. Asking a question across it and waiting for the answer (a <i>read</i>) takes around a microsecond each time.</div>
+  <p>If the CPU read the FIFO itself, every word would be a question across PCIe: around a microsecond each, plus pauses whenever Linux runs something else. At 10 MSa/s the FIFO is full after 6.4 µs, so the CPU loses. pi5la keeps that method as <code>--mode naive</code>, only to show the failure. The RP1's DMA engine sits on the same chip as the FIFO and only ever <i>writes</i> across PCIe, which PCIe is good at.</p>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 900 190" role="img" aria-labelledby="f-path">
+        <title id="f-path">The data path from pins to pi5la across two chips</title>
+        <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" class="arrowhead"/></marker></defs>
+        <rect x="6" y="14" width="452" height="150" rx="10" class="box-panel"/>
+        <text x="20" y="34" class="t-b">RP1 chip</text><text x="86" y="34" class="t-muted">hardware timing</text>
+        <rect x="466" y="14" width="428" height="150" rx="10" class="box"/>
+        <text x="480" y="34" class="t-b">BCM2712 chip</text><text x="572" y="34" class="t-muted">Linux, can pause</text>
+        <g>
+          <rect x="20" y="62" width="78" height="56" rx="6" class="box"/><text x="59" y="86" text-anchor="middle" class="t-b">Pins</text><text x="59" y="104" text-anchor="middle" class="t-muted">GPIO 2–9</text>
+          <rect x="128" y="62" width="88" height="56" rx="6" class="box-strong"/><text x="172" y="86" text-anchor="middle" class="t-b">SM</text><text x="172" y="104" text-anchor="middle" class="t-mono t-muted" font-size="11">in pins, 8</text>
+          <rect x="246" y="62" width="84" height="56" rx="6" class="box"/><text x="288" y="86" text-anchor="middle" class="t-b">RX FIFO</text><text x="288" y="104" text-anchor="middle" class="t-muted">16 words</text>
+          <rect x="360" y="62" width="88" height="56" rx="6" class="box-strong"/><text x="404" y="86" text-anchor="middle" class="t-b">DMA</text><text x="404" y="104" text-anchor="middle" class="t-muted">dw-axi-dmac</text>
+          <rect x="500" y="62" width="120" height="56" rx="6" class="box"/><text x="560" y="86" text-anchor="middle" class="t-b">Memory</text><text x="560" y="104" text-anchor="middle" class="t-muted">buffers</text>
+          <rect x="650" y="62" width="100" height="56" rx="6" class="box"/><text x="700" y="86" text-anchor="middle" class="t-b">Kernel</text><text x="700" y="104" text-anchor="middle" class="t-mono t-muted" font-size="11">rp1-pio</text>
+          <rect x="780" y="62" width="100" height="56" rx="6" class="box-panel"/><text x="830" y="86" text-anchor="middle" class="t-b">pi5la</text><text x="830" y="104" text-anchor="middle" class="t-muted">copy, scan</text>
+        </g>
+        <g class="ln"><line x1="98" y1="90" x2="126" y2="90" marker-end="url(#ah3)"/><line x1="216" y1="90" x2="244" y2="90" marker-end="url(#ah3)"/><line x1="330" y1="90" x2="358" y2="90" marker-end="url(#ah3)"/><line x1="620" y1="90" x2="648" y2="90" marker-end="url(#ah3)"/><line x1="750" y1="90" x2="778" y2="90" marker-end="url(#ah3)"/></g>
+        <line x1="448" y1="90" x2="498" y2="90" class="ln-strong" stroke-width="4" marker-end="url(#ah3)"/>
+        <text x="474" y="140" text-anchor="middle" class="t-b" font-size="11">PCIe</text>
+        <text x="288" y="148" text-anchor="middle" class="t-muted" font-size="11">full → RXSTALL</text>
+        <text x="404" y="148" text-anchor="middle" class="t-muted" font-size="11">DREQ paces it</text>
+        <text x="700" y="148" text-anchor="middle" class="t-muted" font-size="11">interrupt per buffer</text>
+      </svg>
+    </div>
+    <figcaption><b>Two chips, one path.</b> Everything on the grey RP1 side runs on hardware clocks and cannot be paused by Linux. The DMA engine carries every word across PCIe exactly once. Linux only hears about whole buffers.</figcaption>
+  </figure>
+
+  <h3>How fast can the courier go?</h3>
+  <p>The team measured it. The PIO can sample at 200 MSa/s, but the DMA path reliably carries <b>50 MB/s</b> of packed samples. 66.7 MB/s works only some of the time and 100 MB/s always fails. So the speed limit of the whole Node is the courier, not the worker:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Channels</th><th class="r">Fastest rate with 0 lost samples</th><th class="r">Data rate</th><th>Limited by</th></tr></thead>
+    <tbody>
+      <tr><td>8</td><td class="r">50 MSa/s</td><td class="r">50 MB/s</td><td>DMA</td></tr>
+      <tr><td>4</td><td class="r">100 MSa/s</td><td class="r">50 MB/s</td><td>DMA</td></tr>
+      <tr><td>2</td><td class="r">200 MSa/s</td><td class="r">50 MB/s</td><td>DMA and PIO</td></tr>
+      <tr><td>1</td><td class="r">200 MSa/s</td><td class="r">25 MB/s</td><td>PIO clock</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">The PCIe link itself could carry far more (about 2 GB/s). The likely cause is that the DMA engine moves one small 32-bit word per request. The findings report proves the number, not the cause.</p>
+
+  <h3>The weakness of ordinary DMA</h3>
+  <p>An ordinary, <b>one-shot</b> transfer fills one buffer and stops. To keep going, software must notice the interrupt and start the next transfer. During that hand-over, nobody is emptying the FIFO. On the Pi 5 the hand-over goes through the kernel and the RP1 firmware, which takes far longer than 6.4 µs. The team saw it happen: with one-shot transfers, runs showed 245, 16 and 4 stalls with 64 KiB, 1 MiB and 4 MiB buffers. Bigger buffers mean fewer hand-overs, but never zero. Chapter 06 removes the hand-over altogether. (Set the stepper's courier to "paused" to see a hand-over gap in slow motion.)</p>
+
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>DMA is a hardware courier that moves each FIFO word into memory as soon as it appears, so the CPU never has to read across PCIe; but an ordinary one-shot transfer stops after each buffer, and that pause loses samples.</p>
+    <h4>Check yourself</h4>
+    <ol>
+      <li>What tells the DMA engine that there is a word to move?</li>
+      <li>Why is reading the FIFO from the CPU slow on a Pi 5 in particular?</li>
+      <li>What is the measured DMA limit, and what does it mean for 8 channels?</li>
+    </ol>
+    <details><summary>Answers</summary><ol><li>The DREQ signal from the RX FIFO.</li><li>The FIFO is in the RP1 chip; each CPU read crosses PCIe and waits for the answer, about a microsecond.</li><li>50 MB/s, which is 50 MSa/s on 8 channels.</li></ol></details>
+  </div>
+</section>
+
+<!-- ===================================================== 06 -->
+<section class="chapter" id="cyclic">
+  <div class="chapter-head"><span class="eyebrow">06</span><h2>Cyclic DMA: the courier that never stops</h2></div>
+  <div class="picture"><span class="eyebrow">Picture</span>Give the courier four boxes arranged in a circle. They fill box 0, then box 1, box 2, box 3, then box 0 again, forever, without asking anyone. Each time a box is full they ring a bell. pi5la's job is to empty each box before the courier comes round to it again.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Cyclic DMA</b>: a DMA transfer whose list of buffers loops back to the start, so the engine runs round the ring forever. It raises an interrupt after each buffer but never waits for software.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Period</b>: one buffer (one box) in the ring. pi5la's ring always has 4 periods. Each is 1 MiB when streaming and 4 MiB when writing to the SD card.</div>
+  <div class="term"><span class="eyebrow">New word</span><b>Descriptor</b>: a small record telling the DMA engine "write this many bytes at this address, then go to the next descriptor". In cyclic mode the last descriptor points back to the first.</div>
+
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 900 170" role="img" aria-labelledby="f-gap">
+        <title id="f-gap">One-shot transfers have gaps; cyclic DMA does not</title>
+        <text x="10" y="35" class="t-b">One-shot</text>
+        <g><rect x="110" y="18" width="200" height="26" rx="4" class="box-panel"/><rect x="310" y="18" width="50" height="26" rx="4" class="box-signal"/><rect x="360" y="18" width="200" height="26" rx="4" class="box-panel"/><rect x="560" y="18" width="50" height="26" rx="4" class="box-signal"/><rect x="610" y="18" width="200" height="26" rx="4" class="box-panel"/></g>
+        <g text-anchor="middle"><text x="210" y="35">buffer A</text><text x="335" y="35" class="t-signal" font-size="11">gap</text><text x="460" y="35">buffer B</text><text x="585" y="35" class="t-signal" font-size="11">gap</text><text x="710" y="35">buffer C</text></g>
+        <text x="335" y="62" text-anchor="middle" class="t-muted" font-size="11">interrupt, wake up, start next transfer: longer than the FIFO lasts → stall</text>
+        <text x="10" y="113" class="t-b">Cyclic</text>
+        <g><rect x="110" y="96" width="175" height="26" rx="4" class="box-panel"/><rect x="285" y="96" width="175" height="26" rx="4" class="box-panel"/><rect x="460" y="96" width="175" height="26" rx="4" class="box-panel"/><rect x="635" y="96" width="175" height="26" rx="4" class="box-panel"/></g>
+        <g text-anchor="middle"><text x="197" y="113">period 0</text><text x="372" y="113">period 1</text><text x="547" y="113">period 2</text><text x="722" y="113">period 3</text></g>
+        <path d="M810,124 C840,158 110,158 110,126" class="ln-dash"/>
+        <text x="460" y="166" text-anchor="middle" class="t-muted" font-size="11">the last descriptor points back to the first: no software in between, no gap</text>
+      </svg>
+    </div>
+    <figcaption><b>The hand-over disappears.</b> With cyclic DMA the stall count fell from 245 to 0.</figcaption>
+  </figure>
+
+  <h3>How pi5la sets it up</h3>
+  <p>piolib, the usual library for PIO on Linux, has no function for cyclic DMA, so pi5la asks the kernel driver directly. These are the two calls in <code>src/dmacyclic.c</code>:</p>
+  <pre><span class="k">int</span> dmacyclic_config(<span class="k">int</span> fd, <span class="k">unsigned</span> sm, uint32_t period_bytes, uint32_t periods)
+{
+    <span class="k">struct</span> rp1_pio_sm_config_xfer_v2_args args = {
+        .sm        = sm,
+        .dir       = RP1_PIO_DIR_FROM_SM,                <span class="c">/* FIFO → memory */</span>
+        .flags     = RP1_PIO_SM_CONFIG_XFER_FL_DMA_PREFER_HEAVY
+                   | RP1_PIO_SM_CONFIG_XFER_FL_DMA_CYCLE, <span class="c">/* loop the ring */</span>
+        .buf_size  = period_bytes,                       <span class="c">/* one box */</span>
+        .buf_count = periods,                            <span class="c">/* 4 boxes, the driver's maximum */</span>
+    };
+    <span class="k">return</span> ioctl(fd, RP1_PIO_IOC_SM_CONFIG_XFER_V2, &amp;args) &lt; 0 ? -1 : 0;
+}
+
+<span class="c">/* Wait until the next box is full, then copy it into buf.
+   Fails with EOVERFLOW if the courier came round to a box pi5la had not emptied. */</span>
+<span class="k">int</span> dmacyclic_read(<span class="k">int</span> fd, <span class="k">unsigned</span> sm, uint32_t period_bytes, <span class="k">void</span> *buf);</pre>
+  <p>And this is the heart of <code>capture_stream()</code> in <code>src/capture.c</code>, simplified:</p>
+  <pre>pio_sm_set_enabled(pio, sm, true);              <span class="c">/* the worker starts sampling */</span>
+<span class="k">while</span> (!stopped) {
+    dmacyclic_read(fd, sm, period, buf);        <span class="c">/* sleep until a box is full, copy it */</span>
+    period_realtime_ns = realtime_ns();         <span class="c">/* note the wall-clock time (chapter 08) */</span>
+    <span class="k">if</span> (take_rxstall(fd, sm)) report_drop();    <span class="c">/* did the worker ever stall? */</span>
+    sink(buf, period / 4);                      <span class="c">/* scan for bursts, write files */</span>
+}</pre>
+  <div class="term"><span class="eyebrow">New word</span><b>EOVERFLOW</b>: the error pi5la gets when it fell so far behind that the courier wrapped round onto a box still holding unread data. That data is overwritten, so the capture stops and pi5la exits with status 2.</div>
+
+  <h3>Choosing the box size: slack against latency</h3>
+  <p>Two numbers describe the ring. <b>Slack</b>: how long pi5la may be busy elsewhere before the courier catches up with unread boxes. <b>Latency</b>: how long the oldest sample in a box waits before pi5la can see it, which is one whole box.</p>
+  <pre>box duration = box size ÷ data rate
+slack        ≈ 3 to 4 × box duration   <span class="c"># 4 boxes, one is always being filled; plan on 3</span>
+latency      = 1 × box duration</pre>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Use</th><th class="r">Box</th><th class="r">Rate × ch</th><th class="r">Box duration</th><th class="r">Slack</th></tr></thead>
+    <tbody>
+      <tr><td><code>--stream</code></td><td class="r">1 MiB</td><td class="r">2 M × 8</td><td class="r">0.52 s</td><td class="r">1.6 s</td></tr>
+      <tr><td>Writing to SD card</td><td class="r">4 MiB</td><td class="r">2 M × 8</td><td class="r">2.1 s</td><td class="r">6.3 s</td></tr>
+      <tr><td>Writing to SD card</td><td class="r">4 MiB</td><td class="r">10 M × 8</td><td class="r">0.42 s</td><td class="r">1.3 s</td></tr>
+      <tr><td>Speed test</td><td class="r">1 MiB</td><td class="r">50 M × 8</td><td class="r">21 ms</td><td class="r">63 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p>Bigger boxes buy slack and cost latency in equal measure. File capture uses 4 MiB because an SD card can freeze for seconds: a 4 × 1 MiB ring at 2 MB/s overflowed after 7 s, while 4 × 4 MiB ran 30 s clean.</p>
+
+  <h3 id="ringsim">Try it: the cyclic ring simulator</h3>
+  <p>The ring below runs in slow motion. The black hand is the DMA courier writing; a shaded box holds data pi5la has not read yet. Press <b>Simulate SD card stall</b> to make pi5la busy at its next read, and watch the boxes, the slack and the timestamp error (chapter 08 explains the last part). With the defaults (4 MiB at 2 MSa/s, 2.1 s per period), a 4 s stall causes a backlog and a 10 s stall causes an overflow.</p>
+  <div class="widget wide" id="ringsim-widget">
+    <header><h4>Cyclic ring simulator</h4><span class="eyebrow">Interactive</span></header>
+    <div class="controls">
+      <label>Sample rate <select id="rs-rate"><option value="1e6">1 MSa/s</option><option value="2e6" selected>2 MSa/s</option><option value="10e6">10 MSa/s</option><option value="50e6">50 MSa/s</option></select></label>
+      <label>Channels <select id="rs-ch"><option>8</option><option>4</option><option>2</option><option>1</option></select></label>
+      <label>Period size <select id="rs-period"><option value="65536">64 KiB</option><option value="262144">256 KiB</option><option value="1048576">1 MiB</option><option value="4194304" selected>4 MiB</option><option value="16777216">16 MiB</option></select></label>
+      <label>Stall length <select id="rs-stall"><option value="0.5">0.5 s</option><option value="2">2 s</option><option value="4" selected>4 s</option><option value="10">10 s</option></select></label>
+      <div class="btns">
+        <button class="btn" type="button" id="rs-stallbtn">Simulate SD card stall</button>
+        <button class="btn" type="button" id="rs-run">Pause</button>
+        <button class="btn" type="button" id="rs-stepbtn">Step one period</button>
+        <button class="btn" type="button" id="rs-reset">Reset</button>
+      </div>
+    </div>
+    <div class="out">
+      <div class="ring-layout">
+        <svg viewBox="0 0 300 300" id="rs-svg" role="img" aria-label="Four-period DMA ring"></svg>
+        <div>
+          <p style="margin-bottom:12px"><span class="chip" id="rs-status"><span class="dot"></span><span>Running</span></span></p>
+          <dl class="kv">
+            <div><dt>Data rate</dt><dd id="rs-d">–</dd></div>
+            <div><dt>Period duration</dt><dd id="rs-t">–</dd></div>
+            <div><dt>Slack, plan on 3 periods</dt><dd id="rs-slack">–</dd></div>
+            <div><dt>Unread periods now</dt><dd id="rs-unread">–</dd></div>
+            <div><dt>Simulated time</dt><dd id="rs-time">–</dd></div>
+            <div><dt>pi5la</dt><dd id="rs-reader">–</dd></div>
+            <div><dt>Worst timestamp error, today</dt><dd id="rs-err-now">–</dd></div>
+            <div><dt>Worst timestamp error, envelope fix</dt><dd id="rs-err-env">–</dd></div>
+          </dl>
+          <p class="note" id="rs-note"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="why">
+    <div class="why-head"><strong>Pros and cons of cyclic DMA</strong></div>
+    <div class="grid-2" style="margin-bottom:0">
+      <div><p><b>Pros</b></p><ul>
+        <li>No gap between periods: the FIFO is always emptied (245 stalls → 0).</li>
+        <li>No set-up request per buffer, so no slow trips to the RP1 firmware while running.</li>
+        <li>Data arrives in fixed-size boxes at a fixed rate, which makes timing and loss checks simple.</li>
+        <li>The ring absorbs short pauses in pi5la, up to the slack.</li>
+      </ul></div>
+      <div><p><b>Cons</b></p><ul>
+        <li>If pi5la falls behind by more than the slack, data is overwritten and the capture must stop.</li>
+        <li>At most 4 periods, so more slack means bigger boxes and more latency.</li>
+        <li>Each box is copied once more, from the kernel into pi5la.</li>
+        <li>Uses a driver call that piolib does not wrap, available from kernel 6.18.</li>
+        <li>The driver says <i>that</i> a box is full, not <i>when</i> it filled (chapter 08).</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <details class="deeper">
+    <summary>Alternatives the team considered <span class="eyebrow">Going deeper</span></summary>
+    <div class="body">
+      <div class="table-wrap"><table>
+        <thead><tr><th>Approach</th><th>Verdict</th></tr></thead>
+        <tbody>
+          <tr><td>CPU reads the FIFO (<code>--mode naive</code>)</td><td>Each read crosses PCIe; loses samples at modest rates. Kept as a baseline.</td></tr>
+          <tr><td>One-shot DMA, restarted by software</td><td>Gap at every hand-over. Rejected.</td></tr>
+          <tr><td>Two buffers (ping-pong)</td><td>A cyclic ring with 2 periods: less slack, no gain.</td></tr>
+          <tr><td>Record only changes, in PIO</td><td>Much less data when the bus is quiet. Discussed in chapter 09.</td></tr>
+          <tr><td>Fewer channels</td><td>Already supported; halving channels doubles the rate.</td></tr>
+          <tr><td>Several state machines</td><td>They share the same DMA path, which is the limit. No gain.</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </details>
+
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>Cyclic DMA loops the courier round four boxes forever, so sampling never pauses; pi5la must empty each box before the courier returns, and the box size trades slack against latency.</p>
+    <h4>Check yourself</h4>
+    <ol>
+      <li>With 16 MiB boxes at 2 MSa/s × 8 channels, what are the slack and the latency?</li>
+      <li>What exactly does <code>EOVERFLOW</code> mean?</li>
+      <li>Why did bigger one-shot buffers reduce stalls but never remove them?</li>
+    </ol>
+    <details><summary>Answers</summary><ol><li>16 MiB ÷ 2 MB/s ≈ 8.4 s per box, so about 25 s of slack and 8.4 s of latency.</li><li>The DMA engine came round to a period that pi5la had not read yet and overwrote it; the capture stops.</li><li>Fewer buffers means fewer hand-overs, but every hand-over still leaves a gap longer than the FIFO lasts.</li></ol></details>
+  </div>
+</section>
+
+<!-- ===================================================== 07 -->
+<section class="chapter" id="uart">
+  <div class="chapter-head"><span class="eyebrow">07</span><h2>One UART test signal, from pin to event</h2></div>
+  <p>Now everything together. We send the 4-byte message <code>OK\r\n</code> from the Pi's own UART and follow it through every stage. The numbers are worked out for 115200 baud, captured at 2 MSa/s on 8 channels in monitor mode.</p>
+
+  <div class="critical">
+    <p class="eyebrow">Hardware safety</p>
+    <p>This test uses a <b>loopback jumper between two Pi header pins only</b>: GPIO 14 (pin 8, UART transmit) to GPIO 2 (pin 3, channel 0). That is the only safe bare-wire setup. Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant; overvoltage destroys the RP1 chip, which is soldered to the board, so the Pi is lost. Any external target must go through a 74LVC245 buffer with series resistors and a shared ground. Never connect pin 1 (3.3 V) or pins 2 and 4 (5 V) to a GPIO.</p>
+  </div>
+
+  <h3>The commands</h3>
+  <pre>sudo dtoverlay uart0                        <span class="c"># GPIO 14 = UART transmit, creates /dev/ttyAMA0</span>
+stty -F /dev/ttyAMA0 115200 raw -echo
+./pi5la --rate 2M --monitor /tmp/mon &amp;      <span class="c"># record only while the wire is active</span>
+printf 'OK\r\n' &gt; /dev/ttyAMA0               <span class="c"># send the test message</span></pre>
+
+  <h3>Stage by stage</h3>
+  <figure class="wide">
+    <div class="fig-body">
+      <svg viewBox="0 0 900 164" role="img" aria-labelledby="f-okframe">
+        <title id="f-okframe">The UART waveform of the letter O, 0x4F</title>
+        <line x1="40" y1="70" x2="880" y2="70" class="wire"/>
+        <text x="4" y="48" class="t-muted" font-size="11">high</text><text x="4" y="100" class="t-muted" font-size="11">low</text>
+        <g class="ln-subtle">
+          <line x1="100" y1="24" x2="100" y2="120"/><line x1="170" y1="24" x2="170" y2="120"/><line x1="240" y1="24" x2="240" y2="120"/><line x1="310" y1="24" x2="310" y2="120"/><line x1="380" y1="24" x2="380" y2="120"/><line x1="450" y1="24" x2="450" y2="120"/><line x1="520" y1="24" x2="520" y2="120"/><line x1="590" y1="24" x2="590" y2="120"/><line x1="660" y1="24" x2="660" y2="120"/><line x1="730" y1="24" x2="730" y2="120"/><line x1="800" y1="24" x2="800" y2="120"/>
+        </g>
+        <path class="uart" d="M40,44 H100 V96 H170 V44 H380 V96 H520 V44 H590 V96 H660 V44 H880"/>
+        <g text-anchor="middle" font-size="11" class="t-mono">
+          <text x="135" y="138">start</text><text x="205" y="138">d0=1</text><text x="275" y="138">d1=1</text><text x="345" y="138">d2=1</text><text x="415" y="138">d3=1</text><text x="485" y="138">d4=0</text><text x="555" y="138">d5=0</text><text x="625" y="138">d6=1</text><text x="695" y="138">d7=0</text><text x="765" y="138">stop</text>
+        </g>
+        <text x="100" y="16" text-anchor="middle" class="t-muted" font-size="11">first edge</text>
+        <text x="455" y="158" text-anchor="middle" class="t-muted" font-size="11">each bit 8.68 µs = 17.36 samples at 2 MSa/s · frame 86.8 µs = 173.6 samples</text>
+      </svg>
+    </div>
+    <figcaption><b>The byte <code>O</code> (<code>0x4F</code>) on the wire.</b> The line rests high. The start bit pulls it low, which is the <b>first edge</b> pi5la will timestamp. Data bits follow lowest bit first, then a high stop bit.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><div><b>On the wire.</b> 4 bytes × 10 bits = 40 bits = 347 µs of traffic, back to back.</div></li>
+    <li><div><b>In the state machine.</b> At 2 MSa/s there are 17.36 samples per bit, about 694 samples for the whole message. Channel 0 follows the UART line. Channel 1 (GPIO 3) reads high because of its pull-up; for clarity we take channels 2 to 7 as low. So an idle sample is <code>0x03</code> and a low UART sample is <code>0x02</code>.</div></li>
+    <li><div><b>Packed into words.</b> 4 samples per word: idle words read <code>0x03030303</code>. If the first edge falls between the second and third sample of a word, that word reads <code>0x02020303</code>. The message fills about 174 words. The UART explorer below shows the real words for any message.</div></li>
+    <li><div><b>Through the FIFO and DMA.</b> At 2 MB/s a word arrives every 2 µs; the courier moves each one into the period currently being filled. A 4 MiB period holds 4,194,304 samples, 2.1 s of time, so the whole message fits inside one period with plenty of room.</div></li>
+    <li><div><b>The period lands.</b> When the period is full, <code>dmacyclic_read()</code> returns and pi5la notes the wall-clock time. In the worst case that is 2.1 s after the message was sent: the box had to fill first.</div></li>
+    <li><div><b>The scan finds activity.</b> pi5la checks the period in 64 KiB chunks (33 ms each at this rate) for any change. Idle words cost one comparison each. The chunk with the start bit opens a <b>burst</b>.</div></li>
+    <li><div><b>The burst is cut.</b> pi5la keeps 10 ms before the first edge (<code>--pre</code>), the message itself, and 50 ms after the last change (<code>--post</code>). The burst closes once the wire has been quiet for 100 ms (<code>--gap</code>). Result: one file of about 60.4 ms, around 120,700 samples, plus an entry in <code>index.json</code> with <code>first_edge_time_ns</code>.</div></li>
+    <li><div><b>Decoded and sent.</b> The exporter <code>sr2es.py</code> decodes the burst as UART at 115200 baud, finds <code>4F 4B 0D 0A</code>, and sends the event to Fluent Bit on Core with the burst's time.</div></li>
+  </ol>
+
+  <h3 id="uartx">Try it: the UART explorer</h3>
+  <p>Type a message (use <code>\r</code>, <code>\n</code> or <code>\xNN</code> for special bytes) and change the settings. The explorer draws the bits, counts the samples, shows the packed FIFO words in hex, tells you which DMA period the message lands in, and works out the timestamp of its first edge.</p>
+  <div class="widget wide" id="uart-widget">
+    <header><h4>UART explorer</h4><span class="eyebrow">Interactive</span></header>
+    <div class="controls">
+      <label>Message <input type="text" id="ux-text" value="OK\r\n" maxlength="64" spellcheck="false"></label>
+      <label>Baud <select id="ux-baud"><option>9600</option><option selected>115200</option><option>921600</option><option>3000000</option></select></label>
+      <label>Sample rate <select id="ux-rate"><option value="1e6">1 MSa/s</option><option value="2e6" selected>2 MSa/s</option><option value="10e6">10 MSa/s</option><option value="50e6">50 MSa/s</option></select></label>
+      <label>Channels <select id="ux-ch"><option>8</option><option>4</option><option>2</option><option>1</option></select></label>
+      <label>Period size <select id="ux-period"><option value="1048576">1 MiB</option><option value="4194304" selected>4 MiB</option></select></label>
+      <label>First edge at sample <input type="number" id="ux-start" value="1000002" min="0" step="1"></label>
+    </div>
+    <div class="out">
+      <div id="ux-warn"></div>
+      <div class="wave-wrap"><svg id="ux-wave" role="img" aria-label="UART waveform of the message"></svg></div>
+      <dl class="kv" id="ux-kv"></dl>
+      <h4 style="margin:0 0 8px;font-size:15px">Packed FIFO words around the first edge</h4>
+      <div class="table-wrap"><table class="words" id="ux-words"></table></div>
+      <h4 style="margin:0 0 8px;font-size:15px">The first edge's timestamp</h4>
+      <pre id="ux-ts"></pre>
+      <p class="note">Model: channel 0 carries the UART line; with 2 or more channels, channel 1 reads high (GPIO 3 pull-up); other channels are taken as low. Bytes are sent back to back, 8 data bits, no parity, 1 stop bit. The sample number counts from the start of the capture; the wall-clock arrival time is an example.</p>
+    </div>
+  </div>
+
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>A 4-byte UART message becomes about 694 samples in about 174 FIFO words inside one DMA period; pi5la finds it by scanning, cuts a 60 ms burst around it, timestamps its first edge and hands it to the exporter.</p>
+    <h4>Check yourself</h4>
+    <ol>
+      <li>Why does the message reach pi5la up to 2.1 s after it was sent in this setup?</li>
+      <li>How many samples per bit do you get at 921600 baud and 2 MSa/s, and is that enough?</li>
+      <li>Which byte value does an idle 8-channel sample have in this model, and why?</li>
+    </ol>
+    <details><summary>Answers</summary><ol><li>The 4 MiB period must fill before the DMA reports it, and one period is 2.1 s at 2 MB/s.</li><li>About 2.2 samples per bit: too few to decode reliably. Use 10 MSa/s or more (16 to 20 samples per bit is comfortable).</li><li><code>0x03</code>: channel 0 (UART idle) and channel 1 (pull-up) are high.</li></ol></details>
+  </div>
+</section>
+
+<!-- ===================================================== 08 -->
+<section class="chapter" id="time">
+  <div class="chapter-head"><span class="eyebrow">08</span><h2>Timestamps: when did the edge happen?</h2></div>
+  <div class="picture"><span class="eyebrow">Picture</span>You receive a box of photos taken exactly one second apart, numbered 1 to 1000. You do not know when photo 1 was taken, but you know exactly when the box arrived, and you know photo 1000 was taken just before it was packed. Count backwards: photo 400 was taken 600 seconds before photo 1000.</div>
+  <p>pi5la does the same. No program runs at the instant of an edge, so nobody can look at a clock then. Instead, pi5la reads the wall clock the moment each period arrives, treats that as the time of the period's <b>last</b> sample, and counts backwards using the sample rate:</p>
+  <pre>time(sample) = arrival time − (last sample − sample) ÷ sample rate</pre>
+  <div class="term"><span class="eyebrow">New word</span><b>Wall clock</b> (<code>CLOCK_REALTIME</code>): the Linux clock that tells real-world time and is kept correct by NTP. Every Wiresploit event is placed on the timeline by this clock.</div>
+  <p>This happens in <code>sample_ns()</code> in <code>src/record.c</code>. When a burst opens, its <code>first_edge_time_ns</code> is computed straight away from the period that holds the edge.</p>
+
+  <h3>Why pin every period, not just the start?</h3>
+  <p>The PIO clock comes from a crystal that can be off by about 20 parts per million. Counting from the first sample alone would drift by up to 72 ms per hour, and would ignore NTP's corrections. Pinning each period to the wall clock limits the drift to one period (about 42 µs for a 2.1 s period) and keeps the timeline in step with NTP.</p>
+
+  <h3>How accurate is it?</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Source of error</th><th class="r">Size</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>One sample</td><td class="r">500 ns</td><td>At 2 MSa/s. Edges inside a burst keep their exact relative timing.</td></tr>
+      <tr><td>Crystal drift within a period</td><td class="r">≤ 42 µs</td><td>4 MiB period at 2 MSa/s.</td></tr>
+      <tr><td>Arrival delay (interrupt, wake-up, copy)</td><td class="r">≈ 0.1–1 ms</td><td>Estimate, not yet measured. Always late, roughly constant.</td></tr>
+      <tr><td>NTP error</td><td class="r">≈ 1–10 ms</td><td>Estimate; depends on the network and time source.</td></tr>
+      <tr><td><b>Backlog in the ring</b></td><td class="r"><b>up to 3 periods</b></td><td><b>Up to 6.3 s at 4 MiB and 2 MSa/s. See below.</b></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>The backlog flaw</h3>
+  <p>The method assumes a period has <i>just</i> filled when pi5la reads it. That is true while pi5la keeps up. If pi5la is stuck for 2 s, say on an SD card write, more periods fill and wait in the ring. When pi5la returns, it reads them immediately, one after the other, and notes the current time for each. They are stamped too late by however long they waited. No flag is raised. On the shared timeline, Node events would land up to seconds after the network events that caused them, exactly when the Node is busy. Press <b>Simulate SD card stall</b> in the <a href="#ringsim">ring simulator</a> to see the error.</p>
+  <h3>A fix: never trust a late arrival</h3>
+  <p>A period can be <i>read</i> late but never <i>filled</i> late, and periods fill at a known pace. So the previous pin plus one period duration is a second estimate, and the smaller of the two is the better one:</p>
+  <pre><span class="c">/* Proposal, not merged: in capture_stream(), after dmacyclic_read() returns. */</span>
+uint64_t now  = realtime_ns();
+uint64_t pred = prev_pin + period_ns;                <span class="c">/* period_ns = samples per period ÷ rate */</span>
+uint64_t pin  = (prev_pin &amp;&amp; pred &lt; now) ? pred : now;
+period_realtime_ns = pin;
+prev_pin = pin;</pre>
+  <p>It needs two guards: re-sync to <code>now</code> after a read that clearly waited for data, so crystal drift cannot build up, and restart if NTP steps the clock. The cleaner long-term fix is for the kernel driver to record the time when each period finishes and return it with the data.</p>
+
+  <div class="recap">
+    <h4>In one sentence</h4>
+    <p>A burst's timestamp refers to its first edge but is calculated backwards from the moment its DMA period reached pi5la, which is accurate to about a millisecond while pi5la keeps up and late by seconds when the ring backs up.</p>
+    <h4>Check yourself</h4>
+    <ol>
+      <li>Is <code>first_edge_time_ns</code> read from a clock at the moment of the edge?</li>
+      <li>Why can a late read never mean a late fill?</li>
+    </ol>
+    <details><summary>Answers</summary><ol><li>No. It is the period's arrival time minus (samples from the edge to the end of the period) ÷ rate.</li><li>The DMA engine fills periods on hardware timing regardless of pi5la; only the reading can be delayed.</li></ol></details>
+  </div>
+</section>
+
+<!-- ===================================================== 09 -->
+<section class="chapter" id="more">
+  <div class="chapter-head"><span class="eyebrow">09</span><h2>What more we can do</h2></div>
+  <p>Ideas for the Node, from smallest to largest. Each one builds on something explained above. None is implemented; they are starting points for team discussion, and any change to behaviour must update <code>node/AGENTS.md</code> and <code>decisions.md</code>.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Idea</th><th>Gain</th><th>Cost and risk</th><th>Effort</th></tr></thead>
+    <tbody>
+      <tr><td><b>Lower-envelope pinning</b> (chapter 08)</td><td>Removes the backlog timestamp error. Pure software, easy to unit-test.</td><td>Needs guards for NTP steps and long runs of predictions.</td><td>Small</td></tr>
+      <tr><td><b>Measure the arrival delay</b></td><td>Turns the 0.1–1 ms estimate into a number, so timestamps can state their confidence (for example ±40 µs).</td><td>Needs a reference: a GPIO edge driven at a known clock time.</td><td>Small</td></tr>
+      <tr><td><b>Kernel-side period timestamps</b></td><td>Exact completion time for every period; removes backlog and wake-up delay together.</td><td>A change to the <code>rp1-pio</code> driver; must be maintained across kernel updates or sent upstream.</td><td>Medium</td></tr>
+      <tr><td><b>Record only changes, in PIO</b></td><td>Quiet buses cost nothing. Each change carries a hardware tick count, so timing comes from the clock, not from counting samples.</td><td>Several instructions per loop, so a lower top rate (around 30–60 MSa/s); a very busy bus can produce more data than today.</td><td>Medium</td></tr>
+      <tr><td><b>Decode UART in PIO</b> (example e)</td><td>Live bytes with almost no data rate, on a spare state machine, alongside the raw capture.</td><td>UART only; settings must be known in advance; raw capture is still needed as evidence.</td><td>Medium</td></tr>
+      <tr><td><b>PIO output for the Actions function</b> (examples c and d)</td><td>Exact-timed UART, SPI or GPIO pulses to the DUT from the same Pi.</td><td>Changes the DUT, so it always needs the explicit confirmation step, and must go through the 74LVC245 front end.</td><td>Medium</td></tr>
+      <tr><td><b>Per-channel triggers on other state machines</b></td><td>Start or mark captures on conditions across several channels.</td><td>State machines and the 32 instruction slots are shared with the generator.</td><td>Medium</td></tr>
+      <tr><td><b>External RP2350 front end</b></td><td>Much higher rates and deeper buffers, own clock.</td><td>Another device to build, power and keep in time with the Pi.</td><td>Large</td></tr>
+    </tbody>
+  </table></div>
+  <div class="why">
+    <div class="why-head"><strong>Where to start</strong></div>
+    <p>Lower-envelope pinning and measuring the arrival delay are small, testable and directly improve what Wiresploit promises: correct placement on one timeline. Both fit a single task branch.</p>
+  </div>
+</section>
+
+<!-- ===================================================== 10 -->
+<section class="chapter" id="safety">
+  <div class="chapter-head"><span class="eyebrow">10</span><h2>Safety and further reading</h2></div>
+  <div class="critical">
+    <p class="eyebrow">Hardware safety</p>
+    <p>Raspberry Pi 5 GPIO is 3.3 V and not 5 V tolerant. Overvoltage destroys the RP1 chip, which is soldered to the board, so the Pi is lost. Any external target must go through a 74LVC245 buffer with series resistors (100–330 Ω) and a shared ground. The only safe bare-wire setup is a loopback jumper between Pi header pins. Details: <code>node/AGENTS.md</code> and the Node capture guide.</p>
+  </div>
+  <h3>In this repository</h3>
+  <ul>
+    <li><code>node/capture/pio/*.pio</code>: the capture, trigger and generator programs.</li>
+    <li><code>node/capture/src/capture.c</code>, <code>dmacyclic.c</code>, <code>record.c</code>, <code>progbuild.c</code>, <code>generator.c</code>.</li>
+    <li><code>docs/03_Documentation/Node/findings_report.md</code>: every measured number in this guide.</li>
+    <li><code>docs/03_Documentation/Node/monitor_mode.md</code>, <code>capture_guide.md</code>, <code>cheatsheet.md</code>, <code>decisions.md</code>.</li>
+    <li><code>docs/onboarding/index.html</code>: the Node onboarding guide.</li>
+  </ul>
+  <h3>Outside sources</h3>
+  <ul>
+    <li>RP2040 datasheet, chapter 3 (PIO): the full instruction set and state machine details.</li>
+    <li>RP1 peripherals datasheet and the Raspberry Pi 5 product brief.</li>
+    <li>Raspberry Pi <code>pico-examples</code>, PIO folder: the <code>uart_tx</code> and <code>uart_rx</code> programs and many more.</li>
+    <li>Raspberry Pi Linux tree: <code>drivers/misc/rp1-pio.c</code> and the DMA engine documentation on cyclic transfers.</li>
+  </ul>
+  <p class="footer">Wiresploit Node reference · November 2026 · Estimates are marked as such; all other figures come from the findings report or the source.</p>
+</section>
+
+</main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function $(id) { return document.getElementById(id); }
+  function hex(v, n) { var s = (v >>> 0).toString(16).toUpperCase(); while (s.length < n) s = "0" + s; return "0x" + s; }
+  function fmtTime(s) {
+    if (s >= 1) return s.toFixed(s >= 10 ? 1 : 2) + " s";
+    if (s >= 1e-3) return (s * 1e3).toFixed(s >= 0.1 ? 0 : 2) + " ms";
+    if (s >= 1e-6) return (s * 1e6).toFixed(2) + " µs";
+    return (s * 1e9).toFixed(0) + " ns";
+  }
+  function fmtRate(hz) { return hz >= 1e6 ? (hz / 1e6) + " MSa/s" : (hz / 1e3) + " kSa/s"; }
+  function fmtBytes(b) { return b >= 1048576 ? (b / 1048576) + " MiB" : (b / 1024) + " KiB"; }
+  function group(n) { return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+  /* ---------- theme ---------- */
+  var root = document.documentElement;
+  var themeBtn = $("theme-toggle");
+  function syncThemeLabel() { themeBtn.textContent = root.classList.contains("ws-dark") ? "Light theme" : "Dark theme"; }
+  themeBtn.addEventListener("click", function () {
+    root.classList.toggle("ws-dark");
+    try { localStorage.setItem("ws-onboarding-theme", root.classList.contains("ws-dark") ? "dark" : "light"); } catch (e) {}
+    syncThemeLabel();
+  });
+  syncThemeLabel();
+
+  /* ---------- contents ---------- */
+  var toc = $("toc"), tocBtn = $("toc-toggle");
+  tocBtn.addEventListener("click", function () {
+    var open = toc.classList.toggle("open");
+    tocBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  toc.addEventListener("click", function (e) {
+    if (e.target.closest("a")) { toc.classList.remove("open"); tocBtn.setAttribute("aria-expanded", "false"); }
+  });
+  var links = Array.prototype.slice.call(toc.querySelectorAll("a")), byId = {};
+  links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
+  if ("IntersectionObserver" in window) {
+    var visible = {};
+    var spy = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { visible[en.target.id] = en.isIntersecting; });
+      var first = null;
+      document.querySelectorAll("section.chapter").forEach(function (s) { if (!first && visible[s.id]) first = s.id; });
+      if (first) { links.forEach(function (a) { a.classList.remove("active"); }); byId[first].classList.add("active"); }
+    }, { rootMargin: "-64px 0px -60% 0px" });
+    document.querySelectorAll("section.chapter").forEach(function (s) { spy.observe(s); });
+  }
+
+  /* ---------- UART helpers ---------- */
+  function parseMessage(text) {
+    var out = [], i = 0;
+    while (i < text.length && out.length < 64) {
+      var c = text[i];
+      if (c === "\\" && i + 1 < text.length) {
+        var n = text[i + 1];
+        if (n === "r") { out.push(13); i += 2; continue; }
+        if (n === "n") { out.push(10); i += 2; continue; }
+        if (n === "t") { out.push(9); i += 2; continue; }
+        if (n === "\\") { out.push(92); i += 2; continue; }
+        if (n === "x" && /^[0-9a-fA-F]{2}$/.test(text.substr(i + 2, 2))) { out.push(parseInt(text.substr(i + 2, 2), 16)); i += 4; continue; }
+      }
+      out.push(c.charCodeAt(0) & 0xFF); i += 1;
+    }
+    return out;
+  }
+  function frameBits(b) { var bits = [0]; for (var k = 0; k < 8; k++) bits.push((b >> k) & 1); bits.push(1); return bits; }
+  /* UART level at time t (s) after the first edge; idle high outside the message */
+  function lineAt(bytes, t, baud) {
+    if (t < 0) return 1;
+    var bit = Math.floor(t * baud + 1e-9), f = Math.floor(bit / 10);
+    if (f >= bytes.length) return 1;
+    return frameBits(bytes[f])[bit % 10];
+  }
+
+  /* ---------- state machine stepper ---------- */
+  (function () {
+    var signal = [], i;  /* channel-0 level per tick: idle, then 'O' at 3 ticks per bit, then idle */
+    for (i = 0; i < 6; i++) signal.push(1);
+    frameBits(0x4F).forEach(function (b) { for (var k = 0; k < 3; k++) signal.push(b); });
+    for (i = 0; i < 40; i++) signal.push(1);
+    var st, timer = null;
+    function level(t) { return t < signal.length ? signal[t] : 1; }
+    function sample(t) { return (level(t) ? 1 : 0) | 2; }
+    function log(msg, bad) { st.log.unshift({ m: msg, bad: !!bad }); if (st.log.length > 7) st.log.pop(); }
+    function packIsr() { var w = 0; for (var k = 0; k < 4; k++) w |= (st.isr[k] & 0xFF) << (8 * k); return w >>> 0; }
+    function reset() { st = { tick: 0, isr: [], fifo: [], moved: 0, last: null, pending: false, rxstall: false, lost: 0, log: [] }; render(); }
+    function step() {
+      var t = st.tick, dmaEvery = parseInt($("sm-dma").value, 10), extra = "";
+      st.tick++;
+      if (dmaEvery > 0 && t > 0 && t % dmaEvery === 0 && st.fifo.length) {
+        st.last = st.fifo.shift(); st.moved++; extra = "; DMA moves " + hex(st.last, 8) + " to memory";
+      }
+      if (st.pending) {
+        if (st.fifo.length < 16) {
+          st.fifo.push(packIsr()); st.isr = []; st.pending = false;
+          log("Tick " + t + ": FIFO has room again, the stalled autopush completes" + extra);
+        } else {
+          st.lost++;
+          log("Tick " + t + ": stalled on a full FIFO. Channel 0 was " + level(t) + ", but nobody read it" + extra, true);
+        }
+        render(); return;
+      }
+      var s = sample(t);
+      st.isr.push(s);
+      var m = "Tick " + t + ": in pins, 8 reads " + hex(s, 2) + " (channel 0 = " + (s & 1) + ")";
+      if (st.isr.length === 4) {
+        if (st.fifo.length < 16) { var w = packIsr(); st.fifo.push(w); st.isr = []; m += "; ISR full, autopush moves " + hex(w, 8) + " to the FIFO"; }
+        else { st.pending = true; st.rxstall = true; log(m + "; ISR full but the FIFO is full: the state machine stalls and RXSTALL is set" + extra, true); render(); return; }
+      }
+      log(m + extra); render();
+    }
+    function render() {
+      $("sm-tick").textContent = st.tick;
+      var lv = level(st.tick), html = "", ch, k;
+      for (ch = 7; ch >= 0; ch--) {
+        var v = ch === 0 ? lv : (ch === 1 ? 1 : 0);
+        html += '<div class="pin' + (v ? " hi" : "") + (ch === 0 ? " uart" : "") + '">' + v + "<small>ch" + ch + "</small></div>";
+      }
+      $("sm-pins").innerHTML = html;
+      var isr = "";
+      for (k = 3; k >= 0; k--) isr += '<span class="' + (k < st.isr.length ? "full" : "") + '">' + (k < st.isr.length ? hex(st.isr[k], 2) : "··") + "</span>";
+      $("sm-isr").innerHTML = isr; $("sm-isrn").textContent = st.isr.length;
+      var f = "";
+      for (k = 0; k < 16; k++) f += '<span class="' + (k < st.fifo.length ? "full" : "") + '">' + (k < st.fifo.length ? hex(st.fifo[k], 8).slice(2) : "") + "</span>";
+      $("sm-fifo").innerHTML = f; $("sm-fifon").textContent = st.fifo.length;
+      $("sm-fifom").style.width = (st.fifo.length / 16 * 100) + "%";
+      $("sm-moved").textContent = st.moved; $("sm-last").textContent = st.last === null ? "none" : hex(st.last, 8);
+      var flag = $("sm-flag");
+      flag.className = "chip" + (st.rxstall ? " bad" : "");
+      flag.lastElementChild.textContent = st.rxstall ? "RXSTALL set: samples lost" : "RXSTALL clear";
+      $("sm-lost").textContent = st.lost + " samples lost";
+      $("sm-state").textContent = st.pending ? "stalled" : "running";
+      $("sm-in").className = "pc" + (st.pending ? " stalled" : "");
+      $("sm-log").innerHTML = st.log.length ? st.log.map(function (l) { return "<li" + (l.bad ? ' class="bad"' : "") + ">" + l.m + "</li>"; }).join("")
+        : "<li>Press Next tick. Each tick runs one instruction.</li>";
+    }
+    function stop() { if (timer) { clearInterval(timer); timer = null; } $("sm-run").textContent = "Run"; }
+    $("sm-step").addEventListener("click", function () { stop(); step(); });
+    $("sm-reset").addEventListener("click", function () { stop(); reset(); });
+    $("sm-run").addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      $("sm-run").textContent = "Pause";
+      timer = setInterval(function () { step(); if (st.tick > 400) stop(); }, reduce ? 600 : 120);
+    });
+    reset();
+  })();
+
+  /* ---------- UART explorer ---------- */
+  (function () {
+    var PIN_NS = BigInt(Date.UTC(2026, 10, 29, 21, 0, 3, 200)) * 1000000n; /* example arrival time */
+    function iso(ns) {
+      var ms = Number(ns / 1000000n), d = new Date(ms), frac = String(ns % 1000000000n).padStart(9, "0");
+      return d.toISOString().slice(0, 19).replace("T", " ") + "." + frac + " UTC";
+    }
+    function update() {
+      var bytes = parseMessage($("ux-text").value);
+      var baud = +$("ux-baud").value, rate = +$("ux-rate").value, ch = +$("ux-ch").value;
+      var period = +$("ux-period").value, startIn = Math.max(0, Math.floor(+$("ux-start").value || 0));
+      var spw = 32 / ch, spp = period * 8 / ch, bytesPerS = rate * ch / 8;
+      var spb = rate / baud, nBits = bytes.length * 10;
+      var msgSamples = nBits * spb, msgWords = msgSamples / spw;
+      var slack = 16 * spw / rate, periodS = spp / rate;
+      var periodIdx = Math.floor(startIn / spp), edge = startIn % spp;
+      var warn = "";
+      if (!bytes.length) warn += '<p class="warnline">Type at least one character.</p>';
+      if (spb < 4) warn += '<p class="warnline">Warning: ' + spb.toFixed(2) + " samples per bit is too few to decode reliably. Use a sample rate of at least 10 × the baud rate.</p>";
+      if (bytesPerS > 50e6) warn += '<p class="warnline">Warning: ' + (bytesPerS / 1e6) + " MB/s is above the measured 50 MB/s DMA limit. Expect RXSTALL and exit status 2.</p>";
+      if (edge + msgSamples > spp) warn += '<p class="warnline">Note: the message runs past the end of the period and continues in the next one.</p>';
+      $("ux-warn").innerHTML = warn;
+
+      var kv = [
+        ["Bit time", fmtTime(1 / baud)], ["Samples per bit", spb.toFixed(2)], ["Samples per frame", (10 * spb).toFixed(1)],
+        ["Message", bytes.length + " bytes, " + nBits + " bits"], ["Message duration", fmtTime(nBits / baud)],
+        ["Message samples", group(msgSamples)], ["Samples per word", spw], ["FIFO words", "≈ " + group(Math.ceil(msgWords))],
+        ["Data rate", (bytesPerS / 1e6) + " MB/s"], ["FIFO full after", fmtTime(slack)],
+        ["Period", fmtBytes(period) + " = " + group(spp) + " samples"], ["Period duration", fmtTime(periodS)],
+        ["Lands in", "period " + periodIdx + " (ring slot " + (periodIdx % 4) + ")"], ["Edge offset in period", "sample " + group(edge) + ", word " + group(Math.floor(edge / spw))]
+      ];
+      $("ux-kv").innerHTML = kv.map(function (p) { return "<div><dt>" + p[0] + "</dt><dd>" + p[1] + "</dd></div>"; }).join("");
+
+      /* waveform: up to 8 bytes */
+      var show = bytes.slice(0, 8), cell = 30, lead = 40, w = lead + Math.max(1, show.length) * 10 * cell + 40, h = 122;
+      var svg = $("ux-wave"); svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("width", w); svg.setAttribute("height", h);
+      var parts = ['<line x1="0" y1="58" x2="' + w + '" y2="58" class="wire"/>'];
+      var d = "M0,36 H" + lead, y = 36;
+      show.forEach(function (b, fi) {
+        frameBits(b).forEach(function (bit, bi) {
+          var x0 = lead + (fi * 10 + bi) * cell, ny = bit ? 36 : 80;
+          if (ny !== y) { d += " V" + ny; y = ny; }
+          d += " H" + (x0 + cell);
+          var lbl = bi === 0 ? "S" : (bi === 9 ? "P" : "d" + (bi - 1));
+          parts.push('<text x="' + (x0 + cell / 2) + '" y="98" text-anchor="middle" class="t-mono t-subtle" font-size="10">' + lbl + "</text>");
+          parts.push('<line x1="' + x0 + '" y1="28" x2="' + x0 + '" y2="88" class="ln-subtle"/>');
+        });
+        var xc = lead + fi * 10 * cell + 5 * cell;
+        var chr = b >= 32 && b < 127 ? String.fromCharCode(b) : (b === 13 ? "\\r" : b === 10 ? "\\n" : "·");
+        parts.push('<text x="' + xc + '" y="16" text-anchor="middle" class="t-mono" font-size="11">' + esc(chr) + "  " + hex(b, 2) + "</text>");
+      });
+      if (y !== 36) d += " V36";
+      d += " H" + w;
+      parts.push('<path d="' + d + '" class="uart"/>');
+      if (show.length) parts.push('<text x="' + lead + '" y="116" text-anchor="middle" class="t-muted" font-size="10">first edge</text>');
+      parts.push('<text x="' + (w - 8) + '" y="116" text-anchor="end" class="t-muted" font-size="10">S start · d0–d7 data, lowest first · P stop' + (bytes.length > 8 ? " · first 8 of " + bytes.length + " bytes shown" : "") + "</text>");
+      svg.innerHTML = parts.join("");
+
+      /* packed words around the first edge */
+      var firstWord = Math.floor(edge / spw), rows = [], wStart = Math.max(0, firstWord - 2), nRows = 10, wi, s;
+      var head = "<thead><tr><th>Word in period</th><th>Hex</th><th>Channel 0, oldest sample first</th><th>Note</th></tr></thead><tbody>";
+      for (wi = wStart; wi < wStart + nRows; wi++) {
+        var word = 0, bitsStr = "";
+        for (s = 0; s < spw; s++) {
+          var idx = wi * spw + s, t = (idx - edge) / rate, u = lineAt(bytes, t, baud);
+          var val = u | (ch >= 2 ? 2 : 0);
+          word = (word | (val << (s * ch))) >>> 0;
+          bitsStr += u;
+        }
+        var note = wi === firstWord ? "holds the first edge" : (wi < firstWord ? "idle" : "");
+        rows.push("<tr" + (wi === firstWord ? ' class="hl"' : "") + '><td class="r">' + group(wi) + "</td><td>" + hex(word, 8) + "</td><td>" + bitsStr.replace(/(.{8})/g, "$1 ").trim() + "</td><td>" + note + "</td></tr>");
+      }
+      $("ux-words").innerHTML = head + rows.join("") + "</tbody>";
+
+      /* timestamp, in exact integer nanoseconds */
+      var distSamples = spp - edge;
+      var backNs = BigInt(Math.round(distSamples / rate * 1e9));
+      var edgeNs = PIN_NS - backNs;
+      $("ux-ts").textContent =
+        "period " + periodIdx + " holds samples          " + group(periodIdx * spp) + " to " + group((periodIdx + 1) * spp - 1) + "\n" +
+        "first edge, offset in period     " + group(edge) + "\n" +
+        "samples to the end of the period " + group(distSamples) + " ÷ " + fmtRate(rate) + " = " + (distSamples / rate).toFixed(6) + " s\n" +
+        "period arrived (wall-clock pin)  " + iso(PIN_NS) + "\n" +
+        "first_edge_time_ns               " + iso(edgeNs) + "\n" +
+        "                                 = " + edgeNs.toString() + " ns";
+    }
+    ["ux-text", "ux-baud", "ux-rate", "ux-ch", "ux-period", "ux-start"].forEach(function (id) {
+      $(id).addEventListener("input", update); $(id).addEventListener("change", update);
+    });
+    update();
+  })();
+
+  /* ---------- cyclic ring simulator ---------- */
+  (function () {
+    var svg = $("rs-svg"), NS = "http://www.w3.org/2000/svg";
+    var CX = 150, CY = 145, R = 112, RW = 36, SCREEN_S = 1.2;
+    var st, running = !reduce, raf = null, lastTs = null;
+    var segs = [], hand, center2;
+    function cfg() {
+      var rate = +$("rs-rate").value, ch = +$("rs-ch").value, period = +$("rs-period").value;
+      var D = rate * ch / 8;
+      return { D: D, T: period / D, stall: +$("rs-stall").value };
+    }
+    function el(tag, attrs) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); svg.appendChild(e); return e; }
+    function arc(i) {
+      var r0 = R - RW, r1 = R;
+      var a0 = (i / 4) * 2 * Math.PI - Math.PI / 2 + 0.03, a1 = ((i + 1) / 4) * 2 * Math.PI - Math.PI / 2 - 0.03;
+      function p(r, a) { return (CX + r * Math.cos(a)).toFixed(2) + "," + (CY + r * Math.sin(a)).toFixed(2); }
+      return "M" + p(r1, a0) + " A" + r1 + "," + r1 + " 0 0 1 " + p(r1, a1) + " L" + p(r0, a1) + " A" + r0 + "," + r0 + " 0 0 0 " + p(r0, a0) + " Z";
+    }
+    function build() {
+      svg.innerHTML = ""; segs = [];
+      for (var i = 0; i < 4; i++) {
+        segs.push(el("path", { d: arc(i), "class": "box" }));
+        var a = ((i + 0.5) / 4) * 2 * Math.PI - Math.PI / 2;
+        var tx = el("text", { x: (CX + (R - RW / 2) * Math.cos(a)).toFixed(1), y: (CY + (R - RW / 2) * Math.sin(a) + 4).toFixed(1), "text-anchor": "middle", "class": "t-mono", "font-size": "12" });
+        tx.textContent = "slot " + i;
+      }
+      hand = el("line", { x1: CX, y1: CY, x2: CX, y2: CY - R - 6, "class": "ln-strong", "stroke-width": "2.5" });
+      el("circle", { cx: CX, cy: CY, r: 4, "class": "fill-text" });
+      var c1 = el("text", { x: CX, y: CY + 24, "text-anchor": "middle", "class": "t-muted", "font-size": "11" });
+      c1.textContent = "DMA writing";
+      center2 = el("text", { x: CX, y: CY + 40, "text-anchor": "middle", "class": "t-mono", "font-size": "11" });
+      var lg = el("text", { x: CX, y: 292, "text-anchor": "middle", "class": "t-muted", "font-size": "10" });
+      lg.textContent = "shaded = unread · bold = being written";
+    }
+    function reset() {
+      var c = cfg();
+      st = { t: 0, T: c.T, completed: 0, read: 0, busyUntil: 0, completions: [], prevPin: 0, errNow: null, errEnv: null, overflow: false, stallArmed: false, maxNow: 0, maxEnv: 0 };
+      $("rs-d").textContent = (c.D / 1e6) + " MB/s";
+      $("rs-t").textContent = fmtTime(c.T);
+      $("rs-slack").textContent = fmtTime(3 * c.T);
+      build(); render();
+    }
+    /* Event loop: the DMA completes a period every T; pi5la reads each completed
+       period as soon as it is free. A read takes the copy time, plus the stall
+       length once when a stall is armed. Overflow: the DMA finishes a period
+       while 4 periods are unread, so the next one would overwrite unread data. */
+    function advance(dt) {
+      var end = st.t + dt;
+      while (!st.overflow) {
+        var nextC = (st.completed + 1) * st.T;
+        var nextR = st.read < st.completed ? Math.max(st.busyUntil, st.completions[st.read]) : Infinity;
+        var nxt = Math.min(nextC, nextR);
+        if (nxt > end) break;
+        st.t = nxt;
+        if (nextC <= nextR) {
+          st.completions.push(nextC); st.completed++;
+          if (st.completed - st.read >= 4) { st.overflow = true; break; }
+        } else {
+          var done = st.completions[st.read], readAt = st.t;
+          var copy = Math.min(5e-4, st.T * 0.2);
+          if (st.stallArmed) { st.stallArmed = false; st.busyUntil = readAt + copy + cfg().stall; }
+          else st.busyUntil = readAt + copy;
+          var pinNow = readAt + copy;          /* the clock is read after the copy */
+          var pred = st.prevPin + st.T;
+          var pinEnv = (st.prevPin && pred < pinNow) ? pred : pinNow;
+          st.errNow = pinNow - done; st.errEnv = pinEnv - done; st.prevPin = pinEnv;
+          st.maxNow = Math.max(st.maxNow, st.errNow); st.maxEnv = Math.max(st.maxEnv, st.errEnv);
+          st.read++;
+        }
+      }
+      if (!st.overflow) st.t = end;
+    }
+    function render() {
+      var unread = st.completed - st.read, writing = st.completed % 4, i, k;
+      for (i = 0; i < 4; i++) {
+        var holdsUnread = false;
+        for (k = st.read; k < st.completed; k++) if (k % 4 === i) holdsUnread = true;
+        var cls = "box";
+        if (i === writing) cls = st.overflow ? "box-signal" : "box-strong";
+        segs[i].setAttribute("class", cls);
+        segs[i].style.fill = holdsUnread && !(st.overflow && i === writing) ? "var(--ws-text-subtle)" : "";
+        segs[i].style.fillOpacity = holdsUnread ? ".35" : "";
+      }
+      var frac = ((st.t / st.T) % 4) / 4, ang = frac * 2 * Math.PI - Math.PI / 2;
+      hand.setAttribute("x2", (CX + (R + 6) * Math.cos(ang)).toFixed(2));
+      hand.setAttribute("y2", (CY + (R + 6) * Math.sin(ang)).toFixed(2));
+      center2.textContent = "period " + st.completed + " → slot " + writing;
+      $("rs-unread").textContent = unread + " (overflow at 4)";
+      $("rs-time").textContent = st.t.toFixed(2) + " s";
+      var busy = st.busyUntil > st.t + st.T * 0.05;
+      $("rs-reader").textContent = st.overflow ? "stopped" : (busy ? "busy for " + fmtTime(st.busyUntil - st.t) : (st.stallArmed ? "stall at next read" : "keeping up"));
+      $("rs-err-now").textContent = st.errNow === null ? "–" : "+" + fmtTime(Math.max(st.maxNow, 1e-9));
+      $("rs-err-env").textContent = st.errEnv === null ? "–" : "+" + fmtTime(Math.max(st.maxEnv, 1e-9));
+      var chip = $("rs-status");
+      if (st.overflow) {
+        chip.className = "chip bad"; chip.lastElementChild.textContent = "Overflow: the ring wrapped over unread data. Capture stopped (EOVERFLOW)";
+      } else if (unread > 0 && busy) {
+        chip.className = "chip bad"; chip.lastElementChild.textContent = "Backlog: " + unread + " unread period" + (unread > 1 ? "s" : "") + " waiting";
+      } else {
+        chip.className = "chip good"; chip.lastElementChild.textContent = (running ? "Running" : "Paused") + ", no data lost";
+      }
+      $("rs-note").textContent = "Playback is slowed so one period takes about " + SCREEN_S + " s on screen. The copy into pi5la is modelled as 0.5 ms (an estimate), so 0.5 ms is the error when pi5la keeps up. Timestamp error = how late the period's wall-clock pin is.";
+    }
+    function frame(ts) {
+      if (lastTs === null) lastTs = ts;
+      var dt = Math.min(0.1, (ts - lastTs) / 1000); lastTs = ts;
+      advance(dt * st.T / SCREEN_S); render();
+      if (running && !st.overflow) raf = requestAnimationFrame(frame);
+      else { raf = null; lastTs = null; if (st.overflow) setRun(false); }
+    }
+    function setRun(on) {
+      running = on; $("rs-run").textContent = on ? "Pause" : "Run";
+      if (on && !raf && !st.overflow) { lastTs = null; raf = requestAnimationFrame(frame); }
+      if (!on && raf) { cancelAnimationFrame(raf); raf = null; lastTs = null; }
+      render();
+    }
+    $("rs-run").addEventListener("click", function () { setRun(!running); });
+    $("rs-stepbtn").addEventListener("click", function () { if (running) setRun(false); advance(st.T); render(); });
+    $("rs-stallbtn").addEventListener("click", function () { if (!st.overflow) { st.stallArmed = true; render(); } });
+    $("rs-reset").addEventListener("click", function () { reset(); setRun(!reduce); });
+    ["rs-rate", "rs-ch", "rs-period"].forEach(function (id) { $(id).addEventListener("change", function () { reset(); setRun(running); }); });
+    reset(); setRun(running);
+  })();
+})();
+</script>
+</body>
+</html>
