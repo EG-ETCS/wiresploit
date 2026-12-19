@@ -78,18 +78,36 @@ export default function HomeScreen() {
 
   // New session while a session is open: ask, close it, then open the setup.
   const [closePrompt, setClosePrompt] = useState(null)
+  // Decided once when the New session page is entered: 'open' shows the setup,
+  // 'blocked' asks first. A session the setup itself creates never re-asks.
+  const [setupState, setSetupState] = useState(null)
+  const captureErrorRef = useRef(null)
+  captureErrorRef.current = capture.captureError
+  useEffect(() => {
+    if (route.name !== ROUTE.NEW_SESSION) {
+      setSetupState(null)
+      setClosePrompt((prompt) => (prompt?.isPage ? null : prompt))
+    } else if (setupState === null && session.hasLoaded) {
+      const question = newSessionPrompt(session.current)
+      setSetupState(question === null ? 'open' : 'blocked')
+      // The address #/new-session reached with a session open: same question.
+      if (question !== null) setClosePrompt({ question, error: null, isBusy: false, isPage: true })
+    }
+  }, [route.name, setupState, session.hasLoaded, session.current])
   const startNewSession = useCallback(() => {
     const question = newSessionPrompt(session.current)
     if (question === null) show(ROUTE.NEW_SESSION)
-    else setClosePrompt({ question, error: null, isBusy: false })
+    else setClosePrompt({ question, error: null, isBusy: false, isPage: false })
   }, [session, show])
   const confirmClose = useCallback(async () => {
     setClosePrompt((prompt) => ({ ...prompt, error: null, isBusy: true }))
     const result = await closeThenSetup({
       current: session.current, closeSession: capture.closeSession, refresh: session.refresh,
+      getCaptureError: () => captureErrorRef.current,
     })
     if (result.ok) {
       setClosePrompt(null)
+      setSetupState('open')
       show(ROUTE.NEW_SESSION)
     } else {
       setClosePrompt((prompt) => ({ ...prompt, error: result.error, isBusy: false }))
@@ -147,7 +165,7 @@ export default function HomeScreen() {
           </div>
         )}
         {route.name === ROUTE.WELCOME && <Welcome onNew={startNewSession} onOpen={() => show(ROUTE.SESSIONS)} />}
-        {route.name === ROUTE.NEW_SESSION && (
+        {route.name === ROUTE.NEW_SESSION && setupState === 'open' && (
           <SessionSetupDialog isEmbedded session={session} onClose={goBack} onCreated={enterMain} />
         )}
         {route.name === ROUTE.SESSIONS && (
@@ -169,7 +187,9 @@ export default function HomeScreen() {
         {route.name === ROUTE.SETTINGS && <SettingsPage theme={theme} />}
       </main>
       {closePrompt && (
-        <CloseSessionDialog {...closePrompt} onCancel={() => setClosePrompt(null)} onConfirm={confirmClose} />
+        <CloseSessionDialog {...closePrompt}
+          onCancel={() => { setClosePrompt(null); if (closePrompt.isPage) go({ name: ROUTE.WELCOME }, { replace: true }) }}
+          onConfirm={confirmClose} />
       )}
     </div>
   )

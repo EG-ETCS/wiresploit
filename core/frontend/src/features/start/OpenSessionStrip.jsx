@@ -46,7 +46,10 @@ export function CloseSessionDialog({ question, error, isBusy, onCancel, onConfir
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !isBusy && onCancel()}>
       <div className="modal panel" role="dialog" aria-modal="true" aria-labelledby="close-session-title">
         <div className="modal-header">
-          <h2 id="close-session-title">{question}</h2>
+          <div>
+            <h2 id="close-session-title" className="close-dialog-title">Close the open session?</h2>
+            <p className="close-dialog-text">{question}</p>
+          </div>
         </div>
         {error && <div className="error-text" role="alert">{error}</div>}
         <div className="button-row modal-actions">
