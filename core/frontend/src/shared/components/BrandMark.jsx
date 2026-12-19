@@ -17,12 +17,14 @@ const BLOCK_RADIUS = 1.6
 // One row per wire, top to bottom: Network, UART, SPI, I2C. Each block is
 // [x, width] in a 48 x 32 box. The column at x = 27 is where every lane lines
 // up: the Communication Block.
-const MARK_ROWS = [
-  { y: 4, color: LANES.network.color, blocks: [[9, 8], [27, 8]] },
-  { y: 12, color: LANES.uart.color, blocks: [[13, 6], [27, 8], [38, 7]] },
-  { y: 20, color: LANES.spi.color, blocks: [[2, 5], [27, 8]] },
-  { y: 28, color: LANES.i2c.color, blocks: [[17, 7], [27, 8], [38, 7]] },
-]
+function markRows() {
+  return [
+    { y: 4, color: LANES.network.color, blocks: [[9, 8], [27, 8]] },
+    { y: 12, color: LANES.uart.color, blocks: [[13, 6], [27, 8], [38, 7]] },
+    { y: 20, color: LANES.spi.color, blocks: [[2, 5], [27, 8]] },
+    { y: 28, color: LANES.i2c.color, blocks: [[17, 7], [27, 8], [38, 7]] },
+  ]
+}
 
 /**
  * @param {object} props
@@ -39,7 +41,7 @@ export default function BrandMark({ hasWordmark = true, markHeightPx = 22 }) {
         role="img"
         aria-label="Wiresploit"
       >
-        {MARK_ROWS.map((row) => (
+        {markRows().map((row) => (
           <g key={row.y}>
             <line x1="0" y1={row.y} x2="48" y2={row.y} style={{ stroke: 'var(--logo-wire)' }} strokeWidth="1.4" />
             {row.blocks.map(([x, width]) => (

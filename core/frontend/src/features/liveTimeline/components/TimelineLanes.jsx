@@ -4,6 +4,7 @@
  * Owner: Full Stack team
  */
 import { useEffect, useMemo, useRef } from 'react'
+import { useAppContext } from '../../../app/AppContext.jsx'
 import { formatClockTime, getTimestampMs } from '../../../shared/lib/format.js'
 import { findLaneForName, LANES, NEUTRAL_MARK_COLOR } from '../../../shared/theme/lanes.js'
 
@@ -25,6 +26,7 @@ const RULER_WIDTH = 86
  */
 export default function TimelineLanes({ rows, selectedPacketId, onSelectPacket, shouldAutoScroll, emptyMessage }) {
   const scrollContainer = useRef(null)
+  const { theme } = useAppContext()
 
   const layout = useMemo(() => {
     if (rows.length === 0) return { lanes: [], ticks: [], height: 300 }
@@ -66,7 +68,7 @@ export default function TimelineLanes({ rows, selectedPacketId, onSelectPacket, 
     const ticks = []
     for (let top = 0; top <= height; top += tickStepPx) ticks.push({ top, elapsedMs: Math.round(top / PX_PER_SECOND * 1000) })
     return { lanes, ticks, height, startMs }
-  }, [rows])
+  }, [rows, theme.mode])
 
   useEffect(() => {
     if (shouldAutoScroll && scrollContainer.current) scrollContainer.current.scrollTop = scrollContainer.current.scrollHeight
