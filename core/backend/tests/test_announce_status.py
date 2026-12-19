@@ -235,3 +235,14 @@ def test_paired_node_default_name_is_its_announced_name(env):
     assert body["name"] == "Bench Pi"
     assert body["config"]["name"] == "Bench Pi"
     assert body["config"]["setup"]["node_name"] == "Bench Pi"
+
+
+def test_node_list_says_when_a_paired_node_was_last_heard_from(env, monkeypatch):
+    client, store, _ = env
+    times = iter(["2026-12-19T01:00:00+00:00", "2026-12-19T01:00:05+00:00"])
+    monkeypatch.setattr(store, "_clock", lambda: next(times))
+    paired = store.add("pi-a", "Bench Pi", "http://pi-a:8701")
+    assert status(client, "pi-a", paired.token).status_code == 200
+    entries = {n["node_id"]: n for n in client.get("/nodes").json()["nodes"]}
+    assert entries["pi-a"]["last_seen"] == "2026-12-19T01:00:05+00:00"
+    assert entries["env-a"]["last_seen"] is None
