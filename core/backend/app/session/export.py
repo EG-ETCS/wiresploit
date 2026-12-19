@@ -17,6 +17,7 @@ emoji, where this keeps more of the name.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -70,6 +71,18 @@ class SessionExporter:
         # One export at a time: two writes of one session would share a
         # partial folder.
         self._lock = asyncio.Lock()
+
+    @property
+    def export_dir(self) -> Path:
+        """The folder that holds one folder per exported session."""
+        return self._dir
+
+    @contextlib.asynccontextmanager
+    async def reading(self):
+        """Hold off exports while the caller reads a session's folder, so a
+        re-export cannot replace the folder part way through."""
+        async with self._lock:
+            yield
 
     def folder_for(self, session_id: str) -> Path | None:
         """The folder a session was exported to, or None if there is none."""

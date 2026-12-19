@@ -265,7 +265,7 @@ def test_export_dir_setting(monkeypatch):
 def test_sync_results_are_not_exported(tmp_path):
     _, service, _, _ = make(tmp_path, [stored_event(0)])
     written = []
-    marker = object()    # stands for a NodeResult: hashable, not a session ID
+    marker = object()  # stands for a NodeResult: hashable, not a session ID
 
     class Recording:
         async def write(self, session_id):
@@ -286,3 +286,68 @@ def test_sync_results_are_not_exported(tmp_path):
 
     run(one_turn())
     assert marker not in written
+
+
+# --- Routes (Task 13) ---------------------------------------------------------
+
+
+def make_routes(tmp_path, events=None, counted=True):
+    client, service, session, exporter = make(tmp_path, events, counted)
+    service.exporter = exporter
+    return client, session, exporter
+
+
+def test_export_route_returns_a_zip_and_writes_the_folder(tmp_path):
+    import io
+    import zipfile
+
+    client, session, exporter = make_routes(tmp_path, [stored_event(0)])
+    assert exporter.folder_for(session["session_id"]) is None
+    response = client.get(f"/sessions/{session['session_id']}/export")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    name = exporter.folder_for(session["session_id"]).name
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith(f'attachment; filename="{name}.zip"')
+    assert "filename*=UTF-8''Lock%20run%201_" in disposition
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert sorted(archive.namelist()) == [
+            f"{name}/SHA256SUMS",
+            f"{name}/events.ndjson",
+            f"{name}/session.json",
+        ]
+        assert len(archive.read(f"{name}/events.ndjson").splitlines()) == 1
+
+
+def test_export_route_ascii_filename_for_odd_names(tmp_path):
+    client, session, exporter = make_routes(tmp_path, [])
+    run(exporter.write(session["session_id"]))
+    folder = exporter.folder_for(session["session_id"])
+    folder.rename(folder.with_name('caf\u00e9"x_' + session["session_id"]))
+    response = client.get(f"/sessions/{session['session_id']}/export")
+    disposition = response.headers["content-disposition"]
+    assert 'filename="caf_' in disposition
+    assert "filename*=UTF-8''caf%C3%A9%22x_" in disposition
+
+
+def test_export_route_unknown_session_is_404(tmp_path):
+    client, _, _ = make_routes(tmp_path)
+    assert client.get("/sessions/S-nope/export").status_code == 404
+
+
+def test_export_route_open_session_is_409(tmp_path):
+    client, session, _ = make_routes(tmp_path, [], counted=False)
+    response = client.get(f"/sessions/{session['session_id']}/export")
+    assert response.status_code == 409
+    assert f"Session {session['session_id']} is not stored yet" in response.text
+
+
+def test_export_folder_route(tmp_path):
+    client, _, _ = make_routes(tmp_path)
+    assert client.get("/sessions/export-folder").json() == {"folder": str(tmp_path)}
+
+
+def test_export_routes_without_an_exporter_are_503(tmp_path):
+    client, _, session, _ = make(tmp_path)
+    assert client.get("/sessions/export-folder").status_code == 503
+    assert client.get(f"/sessions/{session['session_id']}/export").status_code == 503
