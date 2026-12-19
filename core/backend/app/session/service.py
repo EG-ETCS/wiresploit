@@ -750,7 +750,10 @@ class SessionService:
         """Write the folder of each of these sessions, except one being deleted.
 
         Does not hold the session lock. Every session is tried; the first
-        failure is raised after the others were written."""
+        failure is raised after the others were written.
+
+        A failed export is not retried until the next recount or the first
+        download (which writes on demand)."""
         if self.exporter is None:
             return
         failure: Exception | None = None
@@ -786,9 +789,16 @@ class SessionService:
         while True:
             await asyncio.sleep(interval_s)
             problem: str | None = None
-            for step in (self.sync, self.count_stopped_sessions, self._recount_if_due):
+            steps = (
+                (self.sync, False),    # returns NodeResults, not session IDs
+                (self.count_stopped_sessions, True),
+                (self._recount_if_due, True),
+            )
+            for step, returns_session_ids in steps:
                 try:
-                    await self._export(await step() or [])
+                    result = await step()
+                    if returns_session_ids:
+                        await self._export(result or [])
                 except (StorageUnavailable, NotFound, Conflict, OSError) as error:
                     problem = problem or str(error)
                 except Exception:

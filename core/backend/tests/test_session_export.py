@@ -259,3 +259,26 @@ def test_export_dir_setting(monkeypatch):
     assert load_settings().export_dir == Path("/x/sessions")
     monkeypatch.setenv("WIRESPLOIT_EXPORT_DIR", "/y")
     assert load_settings().export_dir == Path("/y")
+
+
+def test_sync_results_are_not_exported(tmp_path):
+    _, service, _, _ = make(tmp_path, [stored_event(0)])
+    written = []
+
+    class Recording:
+        async def write(self, session_id):
+            written.append(session_id)
+
+    async def fake_sync():
+        return [SimpleNamespace(node_id="pi-a")]
+
+    service.exporter = Recording()
+    service.sync = fake_sync
+
+    async def one_turn():
+        task = asyncio.create_task(service.run_sync(0))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    run(one_turn())
+    assert all(isinstance(item, str) for item in written)
