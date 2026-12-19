@@ -70,12 +70,12 @@
 
 /* Cards: Nodes and DUTs */
 .tile-grid {
-  --tile: 230px; --gap: 20px;
-  display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap);
-  max-width: calc(var(--cols) * (var(--tile) + var(--gap)));
+  --gap: 20px;
+  width: 100%;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); justify-content: start; align-content: start; gap: var(--gap);
 }
 .tile {
-  width: var(--tile); min-height: 150px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px;
+  min-width: 0; min-height: 150px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px;
   padding: 18px; text-align: left; font: inherit; color: var(--text);
   background: var(--bg2); border: 1px solid var(--border-soft); border-radius: var(--radius-lg); cursor: pointer;
 }
@@ -92,6 +92,7 @@
 .tile-facts dt { color: var(--text-faint); }
 .tile-facts dd { margin: 0; color: var(--text-dim); overflow-wrap: anywhere; }
 .tile-more { margin-top: auto; display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--text-faint); }
+.tile-line { max-width: 100%; font-size: var(--text-sm); color: var(--text-dim); overflow-wrap: anywhere; }
 .tile-dut:hover .tile-more { color: var(--signal); }
 
 /* One DUT */
@@ -104,6 +105,7 @@
 .dut-sessions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .link-button { background: none; border: 0; padding: 0; color: var(--signal); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .link-button:hover { text-decoration: underline; }
+.link-button.link-plain { color: var(--text); }
 .home-card-title { margin: 0 0 4px; font-size: var(--text-lg); }
 .home-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-4); }
 .home-segment { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
@@ -148,3 +150,20 @@
 .open-strip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modal-header h2.close-dialog-title { text-transform: none; letter-spacing: normal; }
 .close-dialog-text { margin: 4px 0 0; text-transform: none; letter-spacing: normal; }
+
+/* The Node card: colour dot with status light, name and state, three facts, Identify and Unpair */
+.tile-node { justify-content: flex-start; gap: 14px; cursor: pointer; }
+.tile-node .tile-head { gap: 12px; }
+.node-mark { position: relative; flex: none; width: 30px; height: 30px; }
+.node-mark-dot { display: block; width: 30px; height: 30px; box-sizing: border-box; border-radius: 50%; border: 2px solid; }
+.node-mark-dot.is-unpaired { border-style: dashed; background: transparent; }
+.node-mark-light { position: absolute; right: -3px; bottom: -3px; width: 13px; height: 13px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--bg2); }
+.node-title-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.node-state { font-size: var(--text-sm); font-weight: 600; }
+.tile-node .tile-facts { gap: 4px; }
+.tile-node .tile-facts > div { display: flex; justify-content: space-between; gap: var(--space-2); }
+.tile-node .tile-facts dd { text-align: right; }
+.tile-node .tile-actions { margin-top: auto; }
+.tile-node-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tile-node-wrap > .tile { flex: 1; }
+.group-heading { grid-column: 1 / -1; margin: var(--space-2) 0 0; font-size: var(--text-sm); font-weight: 600; color: var(--text-dim); }

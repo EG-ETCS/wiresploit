@@ -136,6 +136,8 @@ class NodeConfigurationResponse(BaseModel):
     address: str
     connection: Literal["online", "unreachable"] = "online"
     connection_note: str | None = None
+    # When the Node last sent a status report (ISO 8601 UTC); None if never paired.
+    last_seen: str | None = None
     state: NodeState = NodeState.ONLINE
     port: str = ""
     link: str = ""

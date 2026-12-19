@@ -71,7 +71,7 @@ export function isPaired(node) {
 
 /**
  * Split Nodes into paired and not paired. Input order is kept, except that
- * paired Nodes not heard from go after the connected ones.
+ * paired Nodes that are unreachable go after the connected ones.
  */
 export function groupNodes(nodes) {
   const paired = nodes.filter(isPaired)
@@ -80,13 +80,12 @@ export function groupNodes(nodes) {
   return { paired: [...heard, ...silent], notPaired: nodes.filter((n) => !isPaired(n)) }
 }
 
-/** The state of a Node in words. */
+/** The state of a Node in words: Online, Ready, Running or Unreachable (Not paired before pairing). */
 export function stateLabel(node) {
   if (!isPaired(node)) return 'Not paired'
-  if (node.status === NODE_STATUS.RUNNING) return 'Recording'
-  if (node.status === NODE_STATUS.READY) return 'Ready for session'
-  if (node.status === NODE_STATUS.UNREACHABLE) return 'Not heard from'
-  if (node.role === NODE_ROLES.NONE) return 'No role yet'
+  if (node.status === NODE_STATUS.RUNNING) return 'Running'
+  if (node.status === NODE_STATUS.READY) return 'Ready'
+  if (node.status === NODE_STATUS.UNREACHABLE) return 'Unreachable'
   return 'Online'
 }
 
@@ -98,15 +97,58 @@ export function stateTone(node) {
   return node.role === NODE_ROLES.NONE ? 'warn' : 'ok'
 }
 
-/** One line over the list, for example "3 paired, 1 not heard from". */
+/** One line over the list, for example "3 paired, 1 unreachable". */
 export function listSummary(nodes) {
   if (nodes.length === 0) return 'No Nodes'
   const { paired, notPaired } = groupNodes(nodes)
   const silent = paired.filter((n) => n.status === NODE_STATUS.UNREACHABLE).length
   const parts = [`${paired.length} paired`]
-  if (silent > 0) parts.push(`${silent} not heard from`)
+  if (silent > 0) parts.push(`${silent} unreachable`)
   if (notPaired.length > 0) parts.push(`${notPaired.length} not paired`)
   return parts.join(', ')
+}
+
+/**
+ * The colour of a Node everywhere it is shown: its LED colour when it has one,
+ * otherwise its configured colour.
+ * @param {{ledColor?: string | null, config: {color?: string}}} node
+ * @returns {string}
+ */
+export function nodeColor(node) {
+  return ledHex(node.ledColor) ?? node.config.color
+}
+
+/**
+ * The time since a Node last reported, in words: "2 s ago", "4 min ago" or
+ * "3 h ago". A time in the future (clock skew) reads "just now"; a missing or
+ * unreadable time reads "—".
+ * @param {string | null} lastSeenIso An ISO time, for example "2026-12-19T01:00:05+00:00".
+ * @param {number} nowMs The current time in milliseconds since the epoch.
+ * @returns {string}
+ */
+export function formatLastReport(lastSeenIso, nowMs) {
+  const seen = lastSeenIso ? Date.parse(lastSeenIso) : NaN
+  if (Number.isNaN(seen)) return '—'
+  const diff = nowMs - seen
+  if (diff < 0) return 'just now'
+  const seconds = Math.floor(diff / 1000)
+  if (seconds < 60) return `${seconds} s ago`
+  const minutes = Math.floor(diff / 60000)
+  if (minutes < 60) return `${minutes} min ago`
+  return `${Math.floor(diff / 3600000)} h ago`
+}
+
+/**
+ * The name of the open session when the Node takes part in it, else "—".
+ * @param {{id: string}} node
+ * @param {{node_id: string, session_id: string | null}[]} sessionNodes
+ * @param {{session_id: string, name: string} | null} current The open session.
+ * @returns {string}
+ */
+export function sessionNameFor(node, sessionNodes, current) {
+  const entry = sessionNodes.find((e) => e.node_id === node.id)
+  if (current && entry?.session_id != null && entry.session_id === current.session_id) return current.name
+  return '—'
 }
 
 /** Keep the selection if that Node is still listed, else the first one. */
@@ -201,6 +243,7 @@ export function toUiNode(node, index) {
     status: state,
     pairing: 'paired',
     ledColor: node.led_color ?? null,
+    lastSeen: node.last_seen ?? null,
     capabilities: node.capabilities ?? null,
     statusNote: node.connection_note || node.state === 'error' ? (node.connection_note || 'Node reported an error') : undefined,
     config: {

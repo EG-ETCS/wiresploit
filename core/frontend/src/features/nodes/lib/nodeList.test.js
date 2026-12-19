@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, displayName, groupNodes, isDirty, isPaired, LED_HEX, ledHex, listSummary, pickSelected, stateLabel, stateTone, toUiNode, unpairedNode,
+  dirtyNodeIds, draftOf, draftsAfterSave, firstProblem, footerNote, displayName, formatLastReport, groupNodes, isDirty, isPaired, LED_HEX, ledHex, listSummary, nodeColor, pickSelected, sessionNameFor, stateLabel, stateTone, toUiNode, unpairedNode,
 } from './nodeList.js'
 
 const n = (id, status = 'online', role = 'capture', extra = {}) => ({ id, status, role, config: {}, ...extra })
@@ -29,10 +29,10 @@ test('groupNodes of an empty list', () => {
 })
 
 test('stateLabel wording', () => {
-  assert.equal(stateLabel(n('a', 'running')), 'Recording')
-  assert.equal(stateLabel(n('a', 'ready')), 'Ready for session')
-  assert.equal(stateLabel(n('a', 'unreachable')), 'Not heard from')
-  assert.equal(stateLabel(n('a', 'online', 'none')), 'No role yet')
+  assert.equal(stateLabel(n('a', 'running')), 'Running')
+  assert.equal(stateLabel(n('a', 'ready')), 'Ready')
+  assert.equal(stateLabel(n('a', 'unreachable')), 'Unreachable')
+  assert.equal(stateLabel(n('a', 'online', 'none')), 'Online')
   assert.equal(stateLabel(n('a', 'online', 'capture')), 'Online')
 })
 
@@ -45,7 +45,7 @@ test('stateTone', () => {
 })
 
 test('listSummary', () => {
-  assert.equal(listSummary(three()), '3 paired, 1 not heard from')
+  assert.equal(listSummary(three()), '3 paired, 1 unreachable')
   assert.equal(listSummary([n('a'), n('b')]), '2 paired')
   assert.equal(listSummary([]), 'No Nodes')
   assert.equal(listSummary([n('a'), n('b', 'online', 'none', { pairing: 'none' })]), '1 paired, 1 not paired')
@@ -166,4 +166,30 @@ test('a paired Node with the default config shows its announced name, not its se
   }
   assert.equal(toUiNode(entry, 0).config.name, 'Bench Pi')
   assert.equal(toUiNode(entry, 0).ledColor, 'red')
+})
+
+test('the LED colour wins over the configured colour', () => {
+  assert.equal(nodeColor({ ledColor: 'red', config: { color: '#c4a1ff' } }), ledHex('red'))
+  assert.equal(nodeColor({ ledColor: null, config: { color: '#c4a1ff' } }), '#c4a1ff')
+})
+
+test('last report reads in seconds, then minutes, then hours', () => {
+  const now = Date.parse('2026-12-19T01:10:00Z')
+  assert.equal(formatLastReport('2026-12-19T01:09:58Z', now), '2 s ago')
+  assert.equal(formatLastReport('2026-12-19T01:06:00Z', now), '4 min ago')
+  assert.equal(formatLastReport('2026-12-18T22:10:00Z', now), '3 h ago')
+  assert.equal(formatLastReport(null, now), '—')
+  assert.equal(formatLastReport('2026-12-19T01:10:03Z', now), 'just now')
+})
+
+test('the session is named only for Nodes in it', () => {
+  const current = { session_id: 'S-1', name: 'Smart lock UART' }
+  assert.equal(sessionNameFor({ id: 'repi' }, [{ node_id: 'repi', session_id: 'S-1' }], current), 'Smart lock UART')
+  assert.equal(sessionNameFor({ id: 'pi-c' }, [{ node_id: 'pi-c', session_id: null }], current), '—')
+})
+
+test('toUiNode keeps last_seen as lastSeen', () => {
+  const entry = { node_id: 'serial1', connection: 'online', state: 'online', last_seen: '2026-12-19T01:00:05+00:00', config: {} }
+  assert.equal(toUiNode(entry, 0).lastSeen, '2026-12-19T01:00:05+00:00')
+  assert.equal(toUiNode({ ...entry, last_seen: undefined }, 0).lastSeen, null)
 })

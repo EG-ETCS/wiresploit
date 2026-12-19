@@ -8,8 +8,8 @@
  * Owner: Full Stack team
  *
  * Values Core does not have yet (serial, firmware, DUT profile, Blocks,
- * integrity, clock domain, active recon, storage) are shown as a dash, so the
- * gaps stay visible. Export is shown disabled for the same reason.
+ * integrity, clock domain, active recon, storage) are not shown as rows; one
+ * line under the details names them. Export is shown disabled for the same reason.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAppContext } from '../../../app/AppContext.jsx'
@@ -22,6 +22,8 @@ import {
   formatCount,
   formatDuration,
   formatRecorded,
+  missingLine,
+  splitDetails,
 } from '../lib/storedSessions.js'
 import { Icon } from '../../../shared/components/Icons.jsx'
 import '../session.css'
@@ -347,38 +349,31 @@ function SessionDetails({ session, summary }) {
     ['Integrity', NO_VALUE],
     ['Bus errors', describeSummary(summary, (data) => formatCount(data.bus_errors))],
     ['Clock domain', NO_VALUE],
+    ['Capture nodes', captureNodesValue(summary)],
+    ['Active recon', NO_VALUE],
+    ['Storage', NO_VALUE],
   ]
+  const { shown, missing } = splitDetails(rows)
+  const missingText = missingLine(missing)
   return (
     <aside className="open-session-details" aria-label="Session details">
       <h3 className="open-session-details-title">{session.name}</h3>
       <div className="hint mono">{session.session_id}</div>
       <dl className="kv-grid">
-        {rows.map(([label, value]) => (
+        {shown.map(([label, value]) => (
           <div className="open-session-row" key={label}>
             <dt>{label}</dt>
-            <dd className={value === NO_VALUE ? 'faint' : undefined}>{value}</dd>
+            <dd>{value}</dd>
           </div>
         ))}
-        <div className="open-session-row">
-          <dt>Capture nodes</dt>
-          <dd>
-            <CaptureNodes summary={summary} />
-          </dd>
-        </div>
-        <div className="open-session-row">
-          <dt>Active recon</dt>
-          <dd className="faint">{NO_VALUE}</dd>
-        </div>
-        <div className="open-session-row">
-          <dt>Storage</dt>
-          <dd className="faint">{NO_VALUE}</dd>
-        </div>
       </dl>
+      {missingText && <p className="hint">{missingText}</p>}
     </aside>
   )
 }
 
-function CaptureNodes({ summary }) {
+/** The capture Nodes cell: text while loading, a list when there are Nodes, else NO_VALUE. */
+function captureNodesValue(summary) {
   if (!summary || summary.status === 'loading') return 'Loading…'
   if (summary.status === 'error') return <span className="open-session-inline-error">{summary.error}</span>
   const nodes = summary.data.capture_nodes

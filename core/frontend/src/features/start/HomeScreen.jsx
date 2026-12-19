@@ -19,6 +19,7 @@ import SessionSetupDialog from '../session/components/SessionSetupDialog.jsx'
 import OpenSessionDialog from '../session/components/OpenSessionDialog.jsx'
 import NodesSidebar from '../nodes/components/NodesSidebar.jsx'
 import { listDuts, listStoredSessions } from '../session/api.js'
+import { summarizeDutSessions, dutUsageLine, dutSpecLine, isListCut } from '../session/lib/dutCards.js'
 import {
   chooseFolder, clearFolder, folderPermission, isFolderPickerSupported, loadFolder, requestFolderAccess,
   saveSession, readSavedIds,
@@ -246,23 +247,32 @@ function PageFrame({ title, hint, action, isTopLeft = false, children }) {
   )
 }
 
+/** The most DUTs the DUTs page asks the Backend for. */
+const DUT_LIMIT = 100
+
 /** The saved DUTs as cards, newest first. A DUT is never edited (C-01). */
 function DutsPage({ onSelect, notice = null }) {
   // Null while loading
   const [duts, setDuts] = useState(null)
   const [error, setError] = useState(null)
+  // Sessions per DUT; null while loading or when the sessions cannot be read.
+  const [summary, setSummary] = useState(null)
   const [isAdding, setIsAdding] = useState(false)
   // Changes after a DUT is added, to load the list again.
   const [reload, setReload] = useState(0)
   useEffect(() => {
     let isCurrent = true
-    listDuts(100)
+    listDuts(DUT_LIMIT)
       .then((list) => isCurrent && setDuts(list))
       .catch((cause) => {
         if (!isCurrent) return
         setDuts([])
         setError(String(cause.message || cause))
       })
+    // The usage line is optional: without the sessions it shows a dash.
+    listStoredSessions()
+      .then((list) => isCurrent && setSummary(summarizeDutSessions(list)))
+      .catch(() => isCurrent && setSummary(null))
     return () => {
       isCurrent = false
     }
@@ -275,7 +285,7 @@ function DutsPage({ onSelect, notice = null }) {
     </button>
   )
   return (
-    <PageFrame title="DUTs" hint="Devices under test saved on this Core. Click a DUT to see more." action={addButton}>
+    <PageFrame title="DUTs" hint="Devices under test saved on this Core. Click a DUT to see more." action={addButton} isTopLeft>
       {isAdding && (
         <AddDutDialog onClose={() => setIsAdding(false)} onAdded={() => { setIsAdding(false); setReload((count) => count + 1) }} />
       )}
@@ -283,16 +293,15 @@ function DutsPage({ onSelect, notice = null }) {
       {error && <div className="error-text" role="alert">Cannot load the DUTs: {error}</div>}
       {duts === null && <div className="empty-hint">Loading DUTs…</div>}
       {duts?.length === 0 && !error && <div className="empty-hint">No DUTs saved yet. They are saved with a session.</div>}
+      {duts && isListCut(duts, DUT_LIMIT) && <div className="empty-hint">Showing the newest {DUT_LIMIT} DUTs</div>}
       {duts?.length > 0 && (
-        <TileGrid count={duts.length}>
+        <TileGrid>
           {duts.map((dut) => (
             <button key={dut.dut_id} type="button" className="tile tile-dut" onClick={() => onSelect(dut)}>
               <span className="tile-title">{dut.name}</span>
-              <dl className="tile-facts">
-                <div><dt>Model / board</dt><dd>{dut.model || NO_VALUE}</dd></div>
-                <div><dt>Voltage</dt><dd className="mono">{dut.voltage_v} V</dd></div>
-                <div><dt>ID</dt><dd className="mono">{dut.dut_id}</dd></div>
-              </dl>
+              <span className="tile-line">{dutSpecLine(dut)}</span>
+              <span className="tile-line">{summary ? dutUsageLine(summary.get(dut.dut_id)) : NO_VALUE}</span>
+              <span className="tile-line mono faint">{dut.dut_id}</span>
               <span className="tile-more">See more <Icon name="chevron" size={13} /></span>
             </button>
           ))}
@@ -313,7 +322,7 @@ function DutDetailsRoute({ dutId, onSelect, onOpenSession }) {
   useEffect(() => {
     let isCurrent = true
     setDut(null)
-    listDuts(100)
+    listDuts(DUT_LIMIT)
       .then((list) => isCurrent && setDut(list.find((item) => item.dut_id === dutId) ?? 'missing'))
       .catch(() => isCurrent && setDut('missing'))
     return () => {
@@ -344,17 +353,15 @@ function DutDetailsPage({ dut, onOpenSession }) {
     }
   }, [dut.dut_id])
 
-  // The Backend keeps no description for a DUT yet: shown as a dash.
   const rows = [
     ['DUT name', dut.name],
     ['Model', dut.model || NO_VALUE],
     ['DUT ID', dut.dut_id],
     ['Operating voltages', `${dut.voltage_v} V`],
-    ['Description', NO_VALUE],
     ['Notes', dut.notes || NO_VALUE],
   ]
   return (
-    <PageFrame title={dut.name}>
+    <PageFrame title={dut.name} isTopLeft>
       <div className="dut-layout">
         <div className="panel dut-details">
           <dl className="dut-details-rows">
@@ -375,7 +382,7 @@ function DutDetailsPage({ dut, onOpenSession }) {
             <ul className="dut-sessions">
               {sessions.map((stored) => (
                 <li key={stored.session_id}>
-                  <button type="button" className="link-button" onClick={() => onOpenSession(stored)}
+                  <button type="button" className="link-button link-plain" onClick={() => onOpenSession(stored)}
                     title={`Load ${stored.name}`}>
                     {stored.name}
                   </button>
