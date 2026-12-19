@@ -38,7 +38,7 @@ export default function UnpairDialog({ name, onConfirm, onClose }) {
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !isWorking && onClose()}>
       <div className="modal panel" role="dialog" aria-modal="true" aria-labelledby="unpair-title">
         <div className="modal-header">
-          <h2 id="unpair-title">Unpair Node</h2>
+          <h2 id="unpair-title" className="close-dialog-title">Unpair Node</h2>
         </div>
         <p>{`Unpair ${name}? It needs its pairing code to pair again.`}</p>
         {error && <div className="error-text" role="alert">{error}</div>}

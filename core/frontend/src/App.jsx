@@ -15,7 +15,6 @@ import NodesSidebar from './features/nodes/components/NodesSidebar.jsx'
 import { LIVE_KEEP_BEHIND, LIVE_KEEP_SHOWN, useCapture } from './features/liveTimeline/hooks/useCapture.js'
 import { useSession } from './features/session/hooks/useSession.js'
 import { useSessionTabs } from './features/session/hooks/useSessionTabs.js'
-import { useAutoSave } from './features/session/hooks/useAutoSave.js'
 import HomeScreen from './features/start/HomeScreen.jsx'
 import { ROUTE, resolveStartRoute } from './app/homeRoute.js'
 import { useHashRoute } from './app/useHashRoute.js'
@@ -25,7 +24,6 @@ export default function App({ theme }) {
   // The session tabs along the bottom of the Live timeline: Live, then the
   // stored sessions opened from the Sessions page.
   const sessionTabs = useSessionTabs()
-  const autoSave = useAutoSave()
   // The analyst scrolled up on the Live tab: it reads from the database then
   // (LiveTimelineView), so the stream's packets are not on screen.
   const [isLiveScrolledUp, setIsLiveScrolledUp] = useState(false)
@@ -84,10 +82,9 @@ export default function App({ theme }) {
       sessionTabs,
       setIsLiveScrolledUp,
       theme,
-      autoSave,
       navigation: { activeViewId, showView: setActiveViewId, showPacket, showStart, route, go, back },
     }),
-    [capture, session, sessionTabs, activeViewId, showPacket, showStart, route, go, back, theme, autoSave],
+    [capture, session, sessionTabs, activeViewId, showPacket, showStart, route, go, back, theme],
   )
 
   const ActiveView = findViewById(activeViewId)?.component

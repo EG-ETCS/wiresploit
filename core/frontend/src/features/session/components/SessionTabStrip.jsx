@@ -3,7 +3,7 @@
  * Purpose: The session tabs along the bottom of the Live timeline, as in a
  *          logic analyzer: the Live tab (the session recording now) first,
  *          then one closable tab per stored session opened from
- *          File > Open session.
+ *          the Sessions page.
  * Owner: Full Stack team
  */
 import { useAppContext } from '../../../app/AppContext.jsx'

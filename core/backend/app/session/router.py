@@ -7,11 +7,19 @@ A saved DUT cannot be edited: sessions refer to it by dut_id, so changing it
 would change what every past session recorded. A different device (or the
 same one at another voltage) is a new DUT."""
 
+import asyncio
 import re
+import tempfile
+import zipfile
+from pathlib import Path as FsPath
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from urllib.parse import quote
 
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi.responses import StreamingResponse
+
+from app.errors import Conflict, NotFound
 from app.ids import ID_PATTERN
 from app.models.dut import Dut, DutInput
 from app.models.session import (
@@ -86,8 +94,11 @@ async def read_dut(dut_id: ResourceId, service: DutService = Depends(get_dut_ser
 
 # --- Sessions -----------------------------------------------------------------------
 
+
 @sessions.post("", response_model=SessionSetup, status_code=201)
-async def create_session(data: SessionInput, service: SessionService = Depends(get_session_service)):
+async def create_session(
+    data: SessionInput, service: SessionService = Depends(get_session_service)
+):
     """Save the session + DUT setup and send it to every configured node.
 
     201 even if a node refused: each node's answer is in "nodes", and Start
@@ -116,13 +127,96 @@ async def read_current_session(service: SessionService = Depends(get_session_ser
     return await service.current()
 
 
+def _exporter(service: SessionService):
+    exporter = service.exporter
+    if exporter is None:
+        raise HTTPException(503, "Session export is not configured")
+    return exporter
+
+
+@sessions.get("/export-folder")
+async def read_export_folder(service: SessionService = Depends(get_session_service)):
+    """Where Core writes each stored session's folder, for the web application
+    to show."""
+    return {"folder": str(_exporter(service).export_dir)}
+
+
+EXPORT_FILES = ("session.json", "events.ndjson", "SHA256SUMS")
+ZIP_SPOOL_BYTES = 32 * 1024 * 1024
+
+
+def _zip_folder(folder: FsPath):
+    """Zip a session folder's three files under its own name; returns the
+    spooled file, rewound."""
+    out = tempfile.SpooledTemporaryFile(max_size=ZIP_SPOOL_BYTES)
+    try:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in EXPORT_FILES:
+                archive.write(folder / name, f"{folder.name}/{name}")
+    except BaseException:
+        out.close()
+        raise
+    out.seek(0)
+    return out
+
+
+def _iter_and_close(out, chunk: int = 64 * 1024):
+    try:
+        while data := out.read(chunk):
+            yield data
+    finally:
+        out.close()
+
+
+@sessions.get("/{session_id}/export")
+async def export_session(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
+    """Download a stored session as a zip of its export folder.
+
+    Raises:
+        NotFound: The session is unknown (404).
+        Conflict: The session is not stored yet (409).
+    """
+    exporter = _exporter(service)
+    await service.get(session_id)  # 404 if unknown
+    out = None
+    for _ in range(3):
+        if exporter.folder_for(session_id) is None:
+            try:
+                await exporter.write(session_id)
+            except NotFound:
+                raise Conflict(f"Session {session_id} is not stored yet") from None
+        async with exporter.reading():
+            folder = exporter.folder_for(session_id)
+            if folder is not None:
+                out = await asyncio.to_thread(_zip_folder, folder)
+                break
+    if out is None:
+        raise HTTPException(503, "The session folder is not available; try again")
+    plain = re.sub(r'[^\x20-\x7e]|"', "_", folder.name)
+    disposition = (
+        f'attachment; filename="{plain}.zip"; '
+        f"filename*=UTF-8''{quote(folder.name + '.zip', safe='')}"
+    )
+    return StreamingResponse(
+        _iter_and_close(out),
+        media_type="application/zip",
+        headers={"Content-Disposition": disposition},
+    )
+
+
 @sessions.get("/{session_id}", response_model=Session)
-async def read_session(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+async def read_session(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
     return await service.get(session_id)
 
 
 @sessions.get("/{session_id}/events", response_model=SessionEvents)
-async def read_session_events(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+async def read_session_events(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
     """The session's events stored so far (Fluent Bit -> Elasticsearch), in
     time order. The live timeline loads them after a page reload."""
     return await service.events(session_id)
@@ -142,7 +236,9 @@ async def search_session_events(
 
 
 @sessions.get("/{session_id}/psf-keys")
-async def read_session_psf_keys(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+async def read_session_psf_keys(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
     return {"session_id": session_id, "keys": await service.psf_keys(session_id)}
 
 
@@ -259,13 +355,17 @@ async def delete_session(
 
 
 @sessions.post("/{session_id}/start", response_model=Session)
-async def start_session(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+async def start_session(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
     """Send the session + DUT info to every configured node, then start them."""
     return await service.start(session_id)
 
 
 @sessions.post("/{session_id}/stop", response_model=StopResult)
-async def stop_session(session_id: ResourceId, service: SessionService = Depends(get_session_service)):
+async def stop_session(
+    session_id: ResourceId, service: SessionService = Depends(get_session_service)
+):
     """Close a session and return its Nodes to Online."""
     return await service.stop(session_id)
 

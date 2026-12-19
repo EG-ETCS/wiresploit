@@ -30,7 +30,7 @@ the 5 newest saved DUTs; every DUT stays stored in `wiresploit-dut`.
 | 5. Recording | Watches the live timeline | Fluent Bit stores every event and passes a copy to the live timeline |
 | 6. Pause Capture | Stop capture | Stops Capture and leaves the session open. Node state: Recording → Ready. Capture can be started again |
 | 7. Close session | Close session | Stops Capture if needed, closes each Node session and returns Nodes to Online. The live timeline still takes late events for 10 s (C-10) |
-| 8. Count | Nothing to do | About 12 s after closing, saves the number of stored events (`event_count`). The session can now be opened from File › Open session. Core keeps the number correct afterwards (C-21) |
+| 8. Count | Nothing to do | About 12 s after closing, saves the number of stored events (`event_count`). The session can now be opened from the Sessions page on home. Core keeps the number correct afterwards (C-21) |
 
 A session can be set up before any Node is connected (C-05): each Node gets the
 session when it connects. Start needs at least one known Node.
@@ -87,7 +87,7 @@ The Node details "Retry connection" button remains open work (Q-06). See the
 ## The event count
 
 A session's `event_count` in `wiresploit-session` is the number of its events
-that everything uses: the Open session dialog and the Delete confirmation show
+that everything uses: the Sessions page and the Delete confirmation show
 it. It always means the number of documents in `wiresploit-event` with the
 session's `session_id`, copies of a resent event included (C-21).
 
@@ -111,7 +111,7 @@ and exits with 1 if any differs.
 
 ## Stored sessions
 
-File › Open session lists every completed session in the database: stopped
+The Sessions page on home lists every completed session in the database: stopped
 and counted, newest first, up to 1000, each with its DUT (C-15). The list holds
 every session in the shared Elasticsearch, whoever recorded it.
 
@@ -122,13 +122,16 @@ every session in the shared Elasticsearch, whoever recorded it.
 - The session summary shows the Nodes and buses that recorded it and its
   decode errors, worked out from its events (Nodes are never stored).
 - Values Core doesn't have yet (serial, firmware, DUT profile, Blocks and
-  others) show as a dash, and Export is disabled, so the gaps stay visible.
+  others) are listed on one "Not recorded yet: ..." line, so the gaps stay
+  visible. Download fetches a zip of the session's export folder from Core
+  (C-26); Core writes the folder on demand if it is missing.
 - Open tabs are kept across a page reload.
 
 ### Delete
 
 Delete removes a completed session and all its events, never its DUT (C-16).
-The web application asks for confirmation first.
+The web application asks for confirmation first. The session's export folder is
+kept (C-26, Q-09).
 
 - The events are deleted first, then the session record. A delete that fails
   part way leaves the session listed, and it can be tried again.
@@ -146,3 +149,4 @@ Set in `core/backend/.env`; `app/config.py` documents each one.
 | `SESSION_SYNC_S` | `5` | How often Core retries ordinary Node orders, observes heartbeat timeouts, stops Nodes still recording an ended session, and counts stopped sessions |
 | `NODE_TIMEOUT_S` | `5` | How long Core waits for one Node to answer |
 | `ES_URL`, `ES_API_KEY` | `http://localhost:9200`, none | Elasticsearch for DUTs, sessions and the event count. The key is a credential: only in `.env` or the environment |
+| `WIRESPLOIT_EXPORT_DIR` | `<WIRESPLOIT_DATA_DIR>/sessions` | Folder where Core writes each counted session as `session.json`, `events.ndjson` and `SHA256SUMS` (C-26) |

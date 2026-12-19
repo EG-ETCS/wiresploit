@@ -13,6 +13,9 @@ WIRESPLOIT_NODE_TOKEN  Bearer token shared with every Node agent (D-33): sent
                   Empty: orders are refused by the Nodes and reports with 401.
 NODE_TIMEOUT_S    How long the Core waits for one node to answer (default 5)
 WIRESPLOIT_DATA_DIR  Folder for Core's own files, such as core_id (default /data)
+WIRESPLOIT_EXPORT_DIR  Folder where each counted session is written as files
+                  (session.json, events.ndjson, SHA256SUMS), one subfolder per
+                  session (default <WIRESPLOIT_DATA_DIR>/sessions)
 WIRESPLOIT_MDNS   "on" (default) advertises Core by mDNS; "off" does not
 WIRESPLOIT_MDNS_INTERFACES  Optional, comma separated interface names (eth0,wlan0):
                   advertise only their addresses. Default: every interface
@@ -51,6 +54,7 @@ class Settings:
     events_port: int
     api_port: int
     mdns_interfaces: tuple[str, ...] = ()
+    export_dir: Path = Path("/data/sessions")
 
 
 def _mdns_setting(value: str) -> bool:
@@ -61,6 +65,7 @@ def _mdns_setting(value: str) -> bool:
 
 
 def load_settings() -> Settings:
+    data_dir = Path(os.environ.get("WIRESPLOIT_DATA_DIR", "/data"))
     return Settings(
         es_url=os.environ.get("ES_URL", "http://localhost:9200").rstrip("/"),
         es_api_key=(os.environ.get("ES_API_KEY") or os.environ.get("ES_API") or "").strip() or None,
@@ -70,7 +75,7 @@ def load_settings() -> Settings:
         node_token=os.environ.get("WIRESPLOIT_NODE_TOKEN", "").strip() or None,
         node_timeout_s=float(os.environ.get("NODE_TIMEOUT_S", "5")),
         session_sync_s=float(os.environ.get("SESSION_SYNC_S", "5")),
-        data_dir=Path(os.environ.get("WIRESPLOIT_DATA_DIR", "/data")),
+        data_dir=data_dir,
         mdns=_mdns_setting(os.environ.get("WIRESPLOIT_MDNS", "on")),
         events_port=int(os.environ.get("WIRESPLOIT_EVENTS_PORT", "9880")),
         api_port=int(os.environ.get("WIRESPLOIT_API_PORT", "8000")),
@@ -79,4 +84,5 @@ def load_settings() -> Settings:
             for name in os.environ.get("WIRESPLOIT_MDNS_INTERFACES", "").split(",")
             if name.strip()
         ),
+        export_dir=Path(os.environ.get("WIRESPLOIT_EXPORT_DIR") or data_dir / "sessions"),
     )

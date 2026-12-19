@@ -2,7 +2,7 @@
  * Module: sessionTabs
  * Purpose: The session tabs along the bottom of the Live timeline: the Live
  *          tab (the session recording now) first, then one tab per stored
- *          session the analyst opened from File > Open session. Pure
+ *          session the analyst opened from the Sessions page. Pure
  *          functions (never mutate their inputs), no I/O, so the rules are
  *          tested without React.
  * Owner: Full Stack team

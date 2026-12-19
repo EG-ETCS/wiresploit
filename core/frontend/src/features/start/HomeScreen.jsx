@@ -5,7 +5,8 @@
  *          switch at the bottom) stays in place while the rest of the page
  *          shows: the welcome buttons, the session setup (New session), the
  *          recorded sessions (Open session), or the menu page chosen. Every
- *          page but the welcome one has a back arrow to the welcome page.
+ *          page but the welcome one has a back arrow: Back goes to the
+ *          previous page (history), or up to the parent page.
  * Owner: Full Stack team
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -18,12 +19,9 @@ import { closeThenSetup, newSessionPrompt } from './openSession.js'
 import SessionSetupDialog from '../session/components/SessionSetupDialog.jsx'
 import OpenSessionDialog from '../session/components/OpenSessionDialog.jsx'
 import NodesSidebar from '../nodes/components/NodesSidebar.jsx'
-import { listDuts, listStoredSessions } from '../session/api.js'
+import { listDuts, listStoredSessions, readDut, readExportFolder } from '../session/api.js'
 import { summarizeDutSessions, dutUsageLine, dutSpecLine, isListCut } from '../session/lib/dutCards.js'
-import {
-  chooseFolder, clearFolder, folderPermission, isFolderPickerSupported, loadFolder, requestFolderAccess,
-  saveSession, readSavedIds,
-} from '../session/lib/saveFolder.js'
+import { classifyDutError } from '../session/lib/dutLookup.js'
 import AnalysisView from '../analysis/AnalysisView.jsx'
 import { Icon } from '../../shared/components/Icons.jsx'
 import { useResizable } from '../../shared/hooks/useResizable.js'
@@ -319,16 +317,29 @@ function DutsPage({ onSelect, notice = null }) {
 function DutDetailsRoute({ dutId, onSelect, onOpenSession }) {
   // Null while loading, 'missing' when the Backend has no such DUT.
   const [dut, setDut] = useState(null)
+  const [error, setError] = useState(null)
   useEffect(() => {
     let isCurrent = true
     setDut(null)
-    listDuts(DUT_LIMIT)
-      .then((list) => isCurrent && setDut(list.find((item) => item.dut_id === dutId) ?? 'missing'))
-      .catch(() => isCurrent && setDut('missing'))
+    setError(null)
+    readDut(dutId)
+      .then((found) => isCurrent && setDut(found))
+      .catch((cause) => {
+        if (!isCurrent) return
+        if (classifyDutError(cause) === 'missing') setDut('missing')
+        else setError(String(cause.message || cause))
+      })
     return () => {
       isCurrent = false
     }
   }, [dutId])
+  if (error) {
+    return (
+      <PageFrame title="DUT">
+        <div className="error-text" role="alert">Cannot load the DUT: {error}</div>
+      </PageFrame>
+    )
+  }
   if (dut === null) return <PageFrame title="DUT"><div className="empty-hint">Loading the DUT…</div></PageFrame>
   if (dut === 'missing') return <DutsPage onSelect={onSelect} notice="This DUT was not found." />
   return <DutDetailsPage dut={dut} onOpenSession={onOpenSession} />
@@ -423,113 +434,38 @@ function SettingsPage({ theme }) {
           ))}
         </div>
       </div>
-      <SaveFolderSetting />
+      <SessionFilesSetting />
     </PageFrame>
   )
 }
 
-/** Choose the folder each finished session is also saved in. */
-function SaveFolderSetting() {
-  const { autoSave } = useAppContext()
-  const isSupported = isFolderPickerSupported()
+/** Where Core writes each finished session. Read-only: the folder is set on Core. */
+function SessionFilesSetting() {
   const [folder, setFolder] = useState(null)
-  // 'granted' | 'prompt' | 'denied' | null (no folder)
-  const [permission, setPermission] = useState(null)
-  const [message, setMessage] = useState(null)
-  const [isBusy, setIsBusy] = useState(false)
-
-  const refreshFolder = useCallback(async () => {
-    const handle = await loadFolder()
-    setFolder(handle)
-    setPermission(handle ? await folderPermission(handle) : null)
-  }, [])
+  const [error, setError] = useState(null)
   useEffect(() => {
-    refreshFolder()
-  }, [refreshFolder, autoSave.lastSaved])
-
-  const run = async (task) => {
-    setIsBusy(true)
-    setMessage(null)
-    try {
-      await task()
-    } catch (error) {
-      setMessage(String(error?.message || error))
-    } finally {
-      setIsBusy(false)
+    let isCurrent = true
+    readExportFolder()
+      .then((result) => isCurrent && setFolder(result.folder))
+      .catch((failure) => isCurrent && setError(String(failure.message || failure)))
+    return () => {
+      isCurrent = false
     }
-  }
-
-  const choose = () => run(async () => {
-    const handle = await chooseFolder()
-    if (handle) setMessage('Folder chosen. Sessions that finish from now on are saved there.')
-    await refreshFolder()
-  })
-  const allowAccess = () => run(async () => {
-    await requestFolderAccess(folder)
-    await refreshFolder()
-    autoSave.checkNow()
-  })
-  const forget = () => run(async () => {
-    await clearFolder()
-    await refreshFolder()
-  })
-  // Sessions recorded before the folder was chosen are not saved by themselves.
-  const saveAllNow = () => run(async () => {
-    const saved = readSavedIds()
-    const stored = (await listStoredSessions()).filter((session) => !saved.has(session.session_id))
-    for (const session of stored) await saveSession(folder, session)
-    setMessage(stored.length === 0 ? 'Every session is already saved.' : `Saved ${stored.length} session(s).`)
-  })
-
+  }, [])
   return (
     <div className="panel home-setting-group">
-      <h3 className="home-card-title">Session save folder</h3>
-      <p className="hint">
-        Each finished session is also saved in this folder, as its own folder with the session details and all its
-        packets. The database keeps its copy too.
-      </p>
-
-      {!isSupported && (
-        <p className="error-text" role="alert">This browser cannot choose a folder. Use Chrome or Edge.</p>
-      )}
-
-      {isSupported && (
-        <>
-          <div className="home-folder-row">
-            <div className="home-folder-name">
-              <span className="hint">Folder</span>
-              <span className="mono">{folder ? folder.name : 'No folder chosen'}</span>
-            </div>
-            <button type="button" className="btn btn-primary" onClick={choose} disabled={isBusy}>
-              {folder ? 'Change folder' : 'Choose folder'}
-            </button>
-            {folder && (
-              <button type="button" className="btn" onClick={forget} disabled={isBusy}>Stop saving</button>
-            )}
-          </div>
-
-          {folder && permission !== 'granted' && (
-            <p className="hint" role="status">
-              The browser needs your permission to write to this folder again.{' '}
-              <button type="button" className="btn" onClick={allowAccess} disabled={isBusy}>Allow access</button>
-            </p>
+      <h3 className="home-card-title">Session files</h3>
+      <p className="hint">Core writes each finished session as a folder with session.json, events.ndjson and SHA256SUMS.</p>
+      <div className="home-folder-row">
+        <div className="home-folder-name">
+          <span className="hint">Folder on Core</span>
+          {error ? (
+            <span className="error-text" role="alert">Cannot read the folder: {error}</span>
+          ) : (
+            <span className="mono">{folder ?? 'Loading…'}</span>
           )}
-          {folder && permission === 'granted' && (
-            <p className="hint" role="status">
-              Ready. Sessions are saved when they finish, while Wiresploit is open in this browser.{' '}
-              <button type="button" className="btn" onClick={saveAllNow} disabled={isBusy}>
-                Save earlier sessions now
-              </button>
-            </p>
-          )}
-          {autoSave.lastSaved && <p className="hint">Last saved: <span className="mono">{autoSave.lastSaved}</span></p>}
-          {(message || autoSave.saveError) && (
-            <p className={autoSave.saveError && !message ? 'error-text' : 'hint'} role="status">
-              {message || `Could not save: ${autoSave.saveError}`}
-            </p>
-          )}
-        </>
-      )}
+        </div>
+      </div>
     </div>
   )
 }

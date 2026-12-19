@@ -92,6 +92,7 @@ each one.
 | `WIRESPLOIT_NODE_TOKEN` | empty | Legacy: bearer token shared with a Node set up by hand (`NODE_TOKEN` in `node.conf`, D-37). Paired Nodes use their own token (C-24). Empty: a shared-token report is refused |
 | `WIRESPLOIT_MDNS_INTERFACES` | all but virtual | Comma separated interface names to advertise (`eth0,wlan0`); by default every interface except loopback and docker, br-, veth and virbr ones |
 | `WIRESPLOIT_DATA_DIR` | `/data` | Folder for Core's own files: `core_id` and `paired_nodes.json` (mode 600). Keep it on a volume: deleting it gives Core a new `core_id` and every paired Node refuses it until reset (C-24) |
+| `WIRESPLOIT_EXPORT_DIR` | `<WIRESPLOIT_DATA_DIR>/sessions` | Folder where each counted session is written as `session.json`, `events.ndjson` and `SHA256SUMS` (C-26). Under the data volume by default, so it is kept across rebuilds |
 | `WIRESPLOIT_MDNS` | `on` | `on` advertises `_wiresploit-core._tcp` by mDNS; `off` does not, and each Node needs `CORE_URL` |
 | `WIRESPLOIT_API_PORT`, `WIRESPLOIT_EVENTS_PORT` | `8000`, `9880` | The API port and Fluent Bit's HTTP input port, both advertised to Nodes in the mDNS record |
 | `WIRESPLOIT_NODES` | empty | Optional `id=http://<pi-host>:8701,...`, only for a Node that cannot reach Core (D-37) |
@@ -165,6 +166,24 @@ These are load-bearing. Each links to the decision that explains it.
    10,000 packets, 2000 behind another tab (C-19). The web application builds
    a cursor from a live packet, so the cursor format (`encode_cursor`) and
    `storedWindow.js` `cursorFor` change together.
+
+### Screens and export
+
+- **Two screens, never merged.** Home (the workspace: Sessions, Nodes, DUTs,
+  Analysis Engines, Plugins, Settings) and the session screen (Live timeline,
+  Analysis, Injection). The address is the URL hash: `#/` and `#/<page>` for
+  Home, `#/session` for the session screen. Home is unreachable while Capture
+  runs: its button stays disabled with the title "Stop capture to leave this
+  page".
+- **Core writes the session exports** (C-26). After a session is counted Core
+  writes `session.json`, `events.ndjson` and `SHA256SUMS` to
+  `WIRESPLOIT_EXPORT_DIR`, and serves the same files as a zip at
+  `GET /sessions/{id}/export`; `GET /sessions/export-folder` names the folder.
+  The browser keeps no copy.
+- **One word set for Node state:** Online, Ready, Running, Unreachable, in
+  every view. Removing a pairing is always "Unpair".
+- **A Node's colour** is its LED colour when it has one, otherwise its
+  configured colour, in every view.
 
 ### Live timeline
 
@@ -251,7 +270,7 @@ or level shifter, never straight to the Pi. Details in `node/AGENTS.md`.
 | Fluent Bit | `backend/tools/fluent-bit/` | Compose file, `fluent-bit.conf`, the ingest pipeline |
 | Tests | `backend/tests/` | `test_session_dut.py`, `test_live_timeline.py`, `test_node_agent.py` |
 | Dev tools | `backend/tools/` | `dev_with_agents.py`, `watch_stream.py`, `late_demo.py`, `recording_session.py`; `check_event_counts.py` checks every stored event count (read only) |
-| UI: session | `frontend/src/features/session/`, `frontend/src/app/FileMenu.jsx` | Session dialog (the 5 newest DUTs, C-23), Node state list, session API calls; File menu, Open session dialog, session tabs (`lib/sessionTabs.js`) |
+| UI: session | `frontend/src/features/session/`, `frontend/src/app/homeRoute.js` | Session dialog (the 5 newest DUTs, C-23), Node state list, session API calls; the Sessions page's list and details (`OpenSessionDialog.jsx`), session tabs (`lib/sessionTabs.js`); the Home button, home pages and hash routes (`homeRoute.js`) |
 | UI: live timeline | `frontend/src/features/liveTimeline/` | Stream, ordering (`lib/packetOrder.js`), table drawing only visible rows (`lib/virtualRows.js`), stored tab pages (`lib/storedWindow.js`), event-type filter (`lib/eventFilter.js`), event type labels and colours (`lib/eventTypes.js`), details, Lanes and Packets views, PSF column picker |
 | UI: Nodes | `frontend/src/features/nodes/` | Nodes panel, Capture channels, settings |
 
