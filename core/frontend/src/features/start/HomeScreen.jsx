@@ -13,6 +13,8 @@ import { useAppContext } from '../../app/AppContext.jsx'
 import { VIEW_IDS } from '../../app/viewRegistry.js'
 import { ROUTE } from '../../app/homeRoute.js'
 import BrandMark from '../../shared/components/BrandMark.jsx'
+import OpenSessionStrip, { CloseSessionDialog } from './OpenSessionStrip.jsx'
+import { closeThenSetup, newSessionPrompt } from './openSession.js'
 import SessionSetupDialog from '../session/components/SessionSetupDialog.jsx'
 import OpenSessionDialog from '../session/components/OpenSessionDialog.jsx'
 import NodesSidebar from '../nodes/components/NodesSidebar.jsx'
@@ -49,7 +51,7 @@ const MENU_COMPACT_BELOW_PX = 150
  * has its own address and the browser's back button works.
  */
 export default function HomeScreen() {
-  const { session, sessionTabs, navigation, theme } = useAppContext()
+  const { session, sessionTabs, navigation, theme, capture } = useAppContext()
   const { route, go } = navigation
   const menuWidth = useResizable({ axis: 'x', min: MENU_MIN_PX, max: MENU_MAX_PX, storageKey: 'wiresploit.home.menuWidth' })
   const isCompact = (menuWidth.size ?? MENU_DEFAULT_PX) < MENU_COMPACT_BELOW_PX
@@ -73,6 +75,30 @@ export default function HomeScreen() {
     navigation.showView(VIEW_IDS.TIMELINE)
     onEnter()
   }, [sessionTabs, navigation, onEnter])
+
+  // New session while a session is open: ask, close it, then open the setup.
+  const [closePrompt, setClosePrompt] = useState(null)
+  const startNewSession = useCallback(() => {
+    const question = newSessionPrompt(session.current)
+    if (question === null) show(ROUTE.NEW_SESSION)
+    else setClosePrompt({ question, error: null, isBusy: false })
+  }, [session, show])
+  const confirmClose = useCallback(async () => {
+    setClosePrompt((prompt) => ({ ...prompt, error: null, isBusy: true }))
+    const result = await closeThenSetup({
+      current: session.current, closeSession: capture.closeSession, refresh: session.refresh,
+    })
+    if (result.ok) {
+      setClosePrompt(null)
+      show(ROUTE.NEW_SESSION)
+    } else {
+      setClosePrompt((prompt) => ({ ...prompt, error: result.error, isBusy: false }))
+    }
+  }, [session, capture, show])
+  const returnToSession = useCallback(() => {
+    sessionTabs.selectLive()
+    onEnter()
+  }, [sessionTabs, onEnter])
 
   return (
     <div className="home">
@@ -112,6 +138,7 @@ export default function HomeScreen() {
       <div {...menuWidth.handleProps} aria-label="Resize menu" />
 
       <main className="home-main">
+        <OpenSessionStrip current={session.current} onReturn={returnToSession} />
         {route.name !== ROUTE.WELCOME && (
           <div className="home-topbar">
             <button type="button" className="btn btn-icon" onClick={goBack} aria-label="Back" title="Back">
@@ -119,7 +146,7 @@ export default function HomeScreen() {
             </button>
           </div>
         )}
-        {route.name === ROUTE.WELCOME && <Welcome onNew={() => show(ROUTE.NEW_SESSION)} onOpen={() => show(ROUTE.SESSIONS)} />}
+        {route.name === ROUTE.WELCOME && <Welcome onNew={startNewSession} onOpen={() => show(ROUTE.SESSIONS)} />}
         {route.name === ROUTE.NEW_SESSION && (
           <SessionSetupDialog isEmbedded session={session} onClose={goBack} onCreated={enterMain} />
         )}
@@ -127,7 +154,7 @@ export default function HomeScreen() {
           <OpenSessionDialog isEmbedded
             onClose={() => { if (!hasEntered.current) goBack() }}
             onLoaded={() => { hasEntered.current = true; onEnter() }}
-            onCreate={() => show(ROUTE.NEW_SESSION)} />
+            onCreate={startNewSession} />
         )}
         {route.name === ROUTE.NODES && <NodesSidebar asPage />}
         {route.name === ROUTE.DUTS && (
@@ -141,6 +168,9 @@ export default function HomeScreen() {
         {route.name === ROUTE.PLUGINS && <PluginsPage />}
         {route.name === ROUTE.SETTINGS && <SettingsPage theme={theme} />}
       </main>
+      {closePrompt && (
+        <CloseSessionDialog {...closePrompt} onCancel={() => setClosePrompt(null)} onConfirm={confirmClose} />
+      )}
     </div>
   )
 }
