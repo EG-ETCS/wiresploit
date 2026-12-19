@@ -989,6 +989,10 @@ class SessionService:
         finally:
             self._deleting.discard(session_id)
 
+    def is_deleting(self, session_id: str) -> bool:
+        """Whether a delete of this session is under way."""
+        return session_id in self._deleting
+
     async def _create_unique(self, data: SessionInput) -> SessionRecord:
         for _ in range(ID_ATTEMPTS):
             record = SessionRecord(

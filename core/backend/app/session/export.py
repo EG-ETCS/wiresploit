@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -32,6 +33,8 @@ from app.session.service import SessionService, decode_cursor
 # How many events are read from storage at a time.
 EXPORT_PAGE_SIZE = 5000
 MAX_NAME_LENGTH = 60
+
+log = logging.getLogger(__name__)
 
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 # JavaScript's \s also matches U+FEFF, which Python's does not. (Python's also
@@ -91,7 +94,9 @@ class SessionExporter:
             found = sorted(
                 p
                 for p in self._dir.iterdir()
-                if p.is_dir() and not p.name.startswith(".") and p.name.endswith(suffix)
+                if p.is_dir()
+                and p.name.endswith(suffix)
+                and not p.name.endswith((".partial", ".old"))
             )
         except FileNotFoundError:
             return None
@@ -121,13 +126,31 @@ class SessionExporter:
             partial = self._dir / f".{name}.partial"
             await asyncio.to_thread(self._start_partial, partial)
             try:
-                await self._write_files(session, partial)
+                lines = await self._write_files(session, partial)
+                await self._check_still_stored(session, lines)
                 await self._swap(partial, final)
             except BaseException:
                 # Safe here: _swap returns only when its thread is finished.
                 await asyncio.to_thread(shutil.rmtree, partial, True)
                 raise
             return final
+
+    async def _check_still_stored(self, session: StoredSession, lines: int) -> None:
+        """Refuse to publish a folder whose session was deleted while it was
+        being written: the events may have been read only in part."""
+        session_id = session.session_id
+        if self._service.is_deleting(session_id):
+            raise NotFound(f"Session {session_id} is being deleted")
+        stored = await self._service.read_stored_sessions()
+        if not any(s.session_id == session_id for s in stored):
+            raise NotFound(f"Session {session_id} is not stored")
+        if session.event_count is not None and lines != session.event_count:
+            log.warning(
+                "Export of session %s wrote %d events; the session counts %d",
+                session_id,
+                lines,
+                session.event_count,
+            )
 
     async def _swap(self, partial: Path, final: Path) -> None:
         """Put the partial folder in place; a cancel waits for it to finish.
@@ -155,7 +178,7 @@ class SessionExporter:
         shutil.rmtree(partial, ignore_errors=True)  # left by a crash
         partial.mkdir()
 
-    async def _write_files(self, session: StoredSession, partial: Path) -> None:
+    async def _write_files(self, session: StoredSession, partial: Path) -> int:
         details = (session.model_dump_json(indent=2) + "\n").encode("utf-8")
         sums = {
             "session.json": await asyncio.to_thread(
@@ -163,6 +186,7 @@ class SessionExporter:
             )
         }
         digest = hashlib.sha256()
+        written = 0
         out = await asyncio.to_thread(open, partial / "events.ndjson", "wb")
         try:
             cursor = None
@@ -179,6 +203,7 @@ class SessionExporter:
                     for event in page.events
                 ).encode("utf-8")
                 digest.update(lines)
+                written += len(page.events)
                 await asyncio.to_thread(out.write, lines)
                 if page.next is None:
                     break
@@ -193,6 +218,7 @@ class SessionExporter:
         await asyncio.to_thread(
             _write_bytes, partial / "SHA256SUMS", text.encode("utf-8")
         )
+        return written
 
     def _put_in_place(self, partial: Path, final: Path) -> None:
         # os.replace cannot put a folder onto a full one, so the old one is

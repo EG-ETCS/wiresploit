@@ -351,3 +351,57 @@ def test_export_routes_without_an_exporter_are_503(tmp_path):
     client, _, session, _ = make(tmp_path)
     assert client.get("/sessions/export-folder").status_code == 503
     assert client.get(f"/sessions/{session['session_id']}/export").status_code == 503
+
+
+# --- Review fixes -------------------------------------------------------------
+
+
+def test_a_session_name_with_a_leading_dot_is_found_and_downloaded(tmp_path):
+    client, session, exporter = make_routes(tmp_path, [stored_event(0)])
+    service = client.app.state.session_service
+    session_id = session["session_id"]
+    record = run(service._repository.get(session_id))
+    run(service._repository.save(record.model_copy(update={"name": ".retest"})))
+    folder = run(exporter.write(session_id))
+    assert folder.name == f".retest_{session_id}"
+    assert exporter.folder_for(session_id) == folder
+    assert client.get(f"/sessions/{session_id}/export").status_code == 200
+    assert not list(tmp_path.glob(".*.partial"))
+
+
+def test_folder_for_ignores_partial_and_aside_folders(tmp_path):
+    _, _, session, exporter = make(tmp_path, [])
+    session_id = session["session_id"]
+    (tmp_path / f".x_{session_id}.partial").mkdir()
+    (tmp_path / f".x_{session_id}.old").mkdir()
+    assert exporter.folder_for(session_id) is None
+
+
+def test_a_delete_during_the_export_leaves_no_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(export, "EXPORT_PAGE_SIZE", 2)
+    _, service, session, exporter = make(tmp_path, [stored_event(n) for n in range(5)])
+    session_id = session["session_id"]
+    real = service.read_events_page
+    calls = []
+
+    async def deleting(sid, request):
+        calls.append(1)
+        if len(calls) == 2:
+            service._deleting.add(sid)
+        return await real(sid, request)
+
+    monkeypatch.setattr(service, "read_events_page", deleting)
+    with pytest.raises(NotFound):
+        run(exporter.write(session_id))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_count_mismatch_is_logged_not_fatal(tmp_path, caplog):
+    _, service, session, exporter = make(tmp_path, [stored_event(0)])
+    session_id = session["session_id"]
+    record = run(service._repository.get(session_id))
+    run(service._repository.save(record.model_copy(update={"event_count": 7})))
+    with caplog.at_level("WARNING"):
+        folder = run(exporter.write(session_id))
+    assert folder.is_dir()
+    assert "wrote 1 events; the session counts 7" in caplog.text
